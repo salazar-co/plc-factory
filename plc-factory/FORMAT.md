@@ -8,6 +8,8 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/sim.js` | Machine physics and field devices: `ConveyorCell` (belt, photo-eye, overload, packer) and `SorterCell` (belt, two photo-eyes, spring-return air cylinder with reed switches, air supply) | nothing |
 | `js/workorders.js` | Work orders, sorter I/O map, and headless commissioning tests | plc.js |
 | `js/scene.js` | Three.js 3D floor, first-person walking, overview camera; reads state only | three.js, plc, sim |
+| `js/wiring.js` | The 24 V control wiring behind each machine's prints: circuit, fault states, two-lead meter, hints, repairs, circuit breakdowns | nothing |
+| `js/meter.js` | The meter's buttons and readout in the panel close-up and on the prints | wiring.js |
 | `js/ladder.js` | Ladder editor UI | plc.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
@@ -147,3 +149,38 @@ Exported from the build planner's Share tab. Logic lives in `js/buildcore.js` (D
 - Part types: motor (always there), pbs, stack (fixed spots), pe, pusher, gate, dropper (in belt slots 0-11, 0.5 m apart, slot x = -2.75 + 0.5*slot).
 - Wires map `uid.point` to a terminal. The I/O map (tags/descriptions) is generated from the wires, so prints and the editor follow the wiring.
 - Belt 0.4 m/s. Gate plate 0.2 m past the slot centre, spring-up (ON lowers it). Pusher 0.25 s stroke, diverts if the box centre is within 0.15 m. Dropper: one part per rising edge, 0.5 s reload, 0.3 s fall, lands if the tote centre is within 0.25 m.
+
+## Control wiring and the meter (step 5, part 2)
+
+Every machine has a real 24 V DC control circuit, built by `js/wiring.js` from its I/O map (`m.io`, address to `{tag, desc}`), the same way the prints are drawn. The PLC, the machine model and the meter all read this one circuit: an input is ON only if enough current flows through the card's input, and an output's load only pulls in if it gets enough voltage. A breakdown changes one part of one loop, so what you measure is what the PLC sees.
+
+```
+PS1 + -> F2 (2 A) -> wire 200 -> field device -> field wire L -> X1-n -> panel wire L -> input I:0/k (3.3 kΩ) -> DC COM -> 0V
+PS1 + -> F3 (4 A) -> wire 300 -> card VDC -> output O:0/k -> panel wire L -> X1-n -> field wire L -> coil / valve / lamp -> return -> 0V
+```
+
+Input loop `i` uses wire number `201+i`, output loop `i` uses `301+i`; X1 terminals are numbered in the same order as the prints. 3-wire sensors (photo-eyes, proxes, encoders, cameras, scanners, transmitters) take their own power: brown to wire 200, blue to 0V, black is the signal. Inputs set from the HMI over the network have no field wiring. Devices "in the next machine" or "in the robot controller" are wired from another panel, so their device-side repairs are a cable change only.
+
+**Nodes** (where a meter lead can go): `PS+`, `0V`, `F2:L`, `200`, `F3:L`, `300`, `VDC`, `COM`; per input `L:p`, `L:o`, `L:n` (3-wire only), `Xn:f` (field wire end), `Xn` (X1 screw), `I:0/k:w` (wire end at the card), `I:0/k`; per output `O:0/k`, `O:0/k:w`, `Xn`, `Xn:f`, `L:a`, `L:b` (load terminals).
+
+**Elements** (`{id, a, b, kind, r}`): `w:*` panel wires 0.02 Ω, `cab:L:p|o|n|a|b` field cables 0.6 Ω, `scr:Xn` / `scr:I:0/k` screws, `fuse:F2|F3`, `dev:L` device contact (switch), `sen:L` sensor electronics 1.8 kΩ, `in:I:0/k` input 3.3 kΩ, `out:O:0/k` output switch 0.25 Ω, `load:L` the load. Loads: contactor coil 96 Ω, relay coil 1440 Ω, solenoid 72 Ω, pilot light 1200 Ω, drive input 4.7 kΩ.
+
+**Voltages**: supply 24.1 V (19.2 V when weak, dipping to 14.8 V under load). An input card channel switches on between 14 and 15.6 V (each channel differs a little). A coil pulls in at 16 V. A 3-wire sensor needs 10 V to work. A fuse blows after 0.3 s above 1.5 times its rating.
+
+**Solver**: nodes joined by near-zero parts are merged, then the rest is solved as a conductance matrix (Gaussian elimination). Each scan solves every loop on its own against the bus voltages and keeps the result until the fault state changes, so the cost per scan is small. The meter does a full solve of the whole panel.
+
+**Fault state** lives on the machine as `m.elec`:
+
+```json
+{ "cx": { "scr:X3": "open", "cab:203:o": "inter", "sen:205": "dead", "out:O:0/2": "stuck", "load:302": "short" },
+  "f2": false, "f3": false, "psuLow": false }
+```
+
+`open` (broken wire, loose screw, burnt coil), `inter` (opens and closes at random: loose connector), `dead` (sensor or output that does nothing), `stuck` (output stuck on), `short` (cable crushed between +24V and 0V, or a shorted coil: the fuse blows). Older authored breakdowns still set `f2`, `f3`, `deadOut`, `flicker`, `short`, `psuLow`, and a few machine flags map onto circuit parts (`stopWire`, `dsWire` to the input screw, `solBurnt` / `coil` to the load).
+
+**Meter**: `measure(m, red, black, 'V' | 'R')`. Volts between any two points. Ohms only with the machine locked out (otherwise it reads `LIVE`): it injects 1 A at the red lead and reads the voltage, `OL` when open, beeps under 10 Ω. Devices can be held by hand (`m.hold`) while measuring, so you can work a limit switch and watch the reading change.
+
+**Circuit breakdowns**: `circuitFaults(m)` lists every useful breakdown on a machine: for each wired loop, a loose X1 screw, a broken field cable, a loose wire on the card, a loose connector (intermittent), a dead device, a failed input, a crushed cable that blows F2, a broken blue wire; for outputs, a loose X1 screw, a burnt coil, a loose card screw, a broken field wire or return, a dead output, a shorted coil that blows F3. Ids are `<machine>-<address>-<cause>`, with a `level` (1 Apprentice, 2 Technician, 3 Controls engineer) and a call text written from what the operator would see. Loops where a break would not stop production (lamps, spares, alarms, low-level switches, NO pushbuttons) are left out.
+
+**Hints and repairs**: `nextHint(m, addr)` says where to measure next from the readings taken so far (supply, fuse, then half-splitting the loop), never the answer. `repairs(m, point)` lists the work you can do at a point (re-terminate a screw, replace a wire, cable, connector, device, fuse, card or the power supply); `repair(m, id)` does it and reports what it fixed. On a shift, repairs need a lockout and a wrong one costs points.
+

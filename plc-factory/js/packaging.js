@@ -116,7 +116,7 @@
     hasAir() { return !this.dumped; }
     next() { return this.line.stations[this.idx + 1] || null; }
     prev() { return this.line.stations[this.idx - 1] || null; }
-    dsReady() { if (this.flt.dsWire) return false; const n = this.next(); return n ? n.readyOut : !this.dsHold; }
+    dsReady() { const n = this.next(); return n ? n.readyOut : !this.dsHold; }
     pe(x) { const a = this.lx(x); return this.line.items.some(b => b.state === 'belt' && b.x - b.L / 2 <= a + 0.01 && b.x + b.L / 2 >= a - 0.01); }
     at(x, tol) { const a = this.lx(x); return this.line.items.find(b => b.state === 'belt' && Math.abs(b.x - a) <= tol); }
     hold(b) { return this.def && this.def.hold ? this.def.hold(this, b) : false; }
@@ -520,12 +520,12 @@
       call: 'The case erector will not run. The loader is running and says it is ready, but the erector just sits there with its amber light on.',
       hint: 'The loader turns READY (its O:0/4) on, but at the erector DS_READY (I:0/7) is 0 V. The handshake wire between the two panels has come out of the erector\'s terminal. Measure both ends, lock out, reconnect it.',
       fix: { part: 'panel', action: 'rewire' },
-      inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; } },
+      inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; }, fixed(m) { return !m.sim.flt.dsWire; } },
     { id: 'k5-coil', print: 'O:0/1', cell: 'k5', level: 2, title: 'Label pad valve coil burnt out',
       call: 'Shipping says cases are arriving on the pallets without labels.',
       hint: 'APPLY (O:0/1) comes on at the right time, but the pad never moves. The valve coil has 24 V across it but is open circuit inside. Lock out, dump the air, replace the coil.',
       fix: { part: 'pad', action: 'replace' },
-      inject(m) { m.sim.flt.coil = true; }, repair(m) { m.sim.flt.coil = false; } },
+      inject(m) { m.sim.flt.coil = true; }, repair(m) { m.sim.flt.coil = false; }, fixed(m) { return !m.sim.flt.coil; } },
     { id: 'k6-barsw', print: 'I:0/3', cell: 'k6', level: 2, title: 'Seal bar up switch out of position',
       call: 'The shrink-wrapper sealed a case and then stopped. The whole line before it is blocked.',
       hint: 'The belt rung needs BAR_UP (I:0/3). The bar is up, but the switch never makes: its bracket slipped. Lock out, dump the air, adjust the switch.',
@@ -550,7 +550,10 @@
   // Inspectable parts on each machine (the 3D model has an 'inspect:<part>' spot for each, except the panel)
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal. Its ferrule is hanging loose.' : 'All the terminal screws are tight.',
-    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
+    meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
+  // What this line calls its items and stacks (the palletizer is reused in other plants)
+  const words = s => { const l = (s.line && s.line.opts && s.line.opts.labels) || {}, items = l.items || 'cases', unit = (l.units || 'pallets').replace(/s$/, '');
+    const cap = t => t[0].toUpperCase() + t.slice(1); return { items, item: l.item || 'case', unit, Items: cap(items), Unit: cap(unit) }; };
   const PARTS_BY_TYPE = {
     erector: { cups: { name: 'Forming vacuum cups', actions: [['replace', 'Replace the vacuum cups']],
         look: s => s.flt.cups ? 'Two of the four rubber cups are split. When the arm comes out you can hear air leaking, and the blank slips off.' : 'The rubber cups are soft and grip the blank firmly.',
@@ -582,6 +585,12 @@
     palletizer: { paleye: { name: 'PAL_PRESENT photo-eye', actions: [['realign', 'Realign'], ['clean', 'Clean the lens'], ['replace', 'Replace the sensor']],
         look: s => s.flt.palEye ? 'The bracket is bent: the beam points over the pallet instead of at it. Fork marks on the guard.' : 'The beam lands on the pallet edge.',
         meter: s => [['Sensor output', V(s.pallet.state === 'in' && !s.flt.palEye)]] },
+      pallet: { name: 'Pallet and stack', actions: [],
+        // After a missed PLACED signal the PLC's count is behind the real stack. A real crew takes the cases off by hand.
+        ops: [['unload', 'Take everything off the stack by hand', m => { const p = m.sim.pallet; if (p.state === 'in') { p.cases = 0; p.good = 0; } }, { loto: true }]],
+        look: s => { const p = s.pallet, w = words(s); if (p.state !== 'in') return `The ${w.unit} conveyor is changing the ${w.unit}.`;
+          return `${p.cases} of ${K.PER_PALLET} ${w.items} on the ${w.unit}.` + (p.cases >= K.PER_PALLET ? ` It is full. If the robot keeps stacking onto it, the PLC has counted fewer ${w.items} than are really there: take them off by hand, clear the dropped ${w.item}, then restart.` : ''); },
+        meter: s => { const w = words(s); return [[`${w.Items} on the ${w.unit}`, `${s.pallet.state === 'in' ? s.pallet.cases : 0} of ${K.PER_PALLET}`], [`${w.Unit} conveyor`, s.out[2] ? 'Running' : 'Stopped']]; } },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_PICK', 2], ['PLACED', 3], ['PAL_PRESENT', 4], ['JAM_OK', 5]]) }
   };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['k' + (i + 1)] = PARTS_BY_TYPE[t]; });
@@ -590,7 +599,17 @@
   const runningOK = (m, base) => { const c = counters(m); return c.bad <= base.bad && c.a >= base.a + 2; };
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);
 
-  const api = { PACK: { K, TYPES, NAMES, Line, Station, ioFor, program, bench, WO, machines, stationTest, FAULTS, PARTS, counters, runningOK, PLAN, lineToWorld, DEFS, FEED_ITEM, IO, NAMES_ALL: NAMES, rung, ote, otl, otu, ton, runRung, ready, lights, c, cmp, base } };
+  // Reword a work order for another plant that reuses this machine (the palletizer as a tray stacker or a rack loader).
+  // pairs: [[regex, replacement], ...] applied to every text the player reads, rung comments and the test's result lines.
+  function reword(w, pairs) {
+    const f = t => typeof t === 'string' ? pairs.reduce((s, [a, b]) => s.replace(a, b), t) : t;
+    const prog = p => p && Object.assign({}, p, { rungs: p.rungs.map(r => Object.assign({}, r, { comment: f(r.comment) })) });
+    const o = Object.assign({}, w, { title: f(w.title), brief: f(w.brief), req: (w.req || []).map(f), learn: (w.learn || []).map(f), hints: (w.hints || []).map(f), starter: prog(w.starter), answer: prog(w.answer) });
+    if (w.test && w.test.checks) { const ck = w.test.checks; o.test = Object.assign({}, w.test, { checks: s => ck(s).map(r => [r[0], f(r[1]), f(r[2])]) }); }
+    return o;
+  }
+
+  const api = { PACK: { K, TYPES, NAMES, Line, Station, ioFor, program, bench, WO, machines, reword, stationTest, FAULTS, PARTS, counters, runningOK, PLAN, lineToWorld, DEFS, FEED_ITEM, IO, NAMES_ALL: NAMES, rung, ote, otl, otu, ton, runRung, ready, lights, c, cmp, base } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'packaging'); if (p) p.built = true; }

@@ -2,75 +2,16 @@
  * Each cell gets three sheets drawn from its I/O map: power distribution, PLC inputs, PLC outputs.
  * Rungs carry line numbers, wires carry the line number as their wire number, devices carry
  * cross-references (a coil lists the line its contacts are on). Tap a device for its details,
- * or jump to it in the control panel. Meter readings taken in the panel are pencilled onto the print. */
+ * or jump to it in the control panel. Small rings are test points: tap one to put the meter's lead on it.
+ * Readings taken with the black lead on 0V are pencilled next to the point. */
 (function (root) {
   'use strict';
   const P = root.PLCF, G = P.game;
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const W = 1100, H = 760, INK = '#16202a', RED = '#c0262d';
 
-  // ---------- Devices from the I/O map ----------
-  const sortAddr = (a, b) => +a.split('/')[1] - +b.split('/')[1];
-  function classifyIn(tag, desc) {
-    const d = desc.toLowerCase(), nc = /\bnc\b|fail-safe|on when healthy|on above|on while|when clear/.test(d) && !/\bno\b/.test(d);
-    if (/pushbutton/.test(d)) return { kind: 'pb', pre: 'PB', nc: /\bnc\b/.test(d) };
-    if (/relay from vfd/.test(d)) return { kind: 'rly', pre: 'VFD1', nc: false, fixed: 'VFD1' };
-    if (/overload/.test(d)) return { kind: 'ol', pre: 'OL', nc: true };
-    if (/photo-eye/.test(d)) return { kind: 'pe', pre: 'PE', nc: false };
-    if (/light curtain|safety relay/.test(d)) return { kind: 'sr', pre: 'SR', nc: false };
-    if (/limit switch/.test(d)) return { kind: 'ls', pre: 'LS', nc: false };
-    if (/prox/.test(d)) return { kind: 'prx', pre: 'PRX', nc: false };
-    if (/reed/.test(d)) return { kind: 'prx', pre: 'RS', nc: false };
-    if (/pressure/.test(d)) return { kind: 'ps', pre: 'PS', nc: false };
-    if (/vacuum/.test(d)) return { kind: 'ps', pre: 'VS', nc: false };
-    if (/level|overflow/.test(d)) return { kind: 'fs', pre: 'FS', nc: /overflow/.test(d) };
-    if (/compliance/.test(d)) return { kind: 'ls', pre: 'LS', nc: false };
-    return { kind: 'ls', pre: 'S', nc };
-  }
-  function classifyOut(tag, desc) {
-    const d = desc.toLowerCase();
-    if (/\(to vfd1/.test(d)) return { kind: 'drv', pre: 'VFD1', fixed: 'VFD1', dterm: ((d.match(/terminal (\w+)/) || [])[1] || 'DI').toUpperCase() };
-    if (/stack light|light/.test(d) && /light/.test(tag.toLowerCase() + d)) return { kind: 'lt', pre: 'LT', color: /green/.test(d) ? 'G' : /amber/.test(d) ? 'A' : /red/.test(d) ? 'R' : 'W' };
-    if (/traverse/.test(d)) return { kind: 'cr', pre: 'CR' };
-    if (/contactor|motor/.test(d)) return { kind: 'k', pre: 'K' };
-    if (/valve|solenoid|lower the head/.test(d)) return { kind: 'sol', pre: 'Y' };
-    return { kind: 'cr', pre: 'CR' };
-  }
-  // Power loads per cell (motor starters and the heater) for sheet 1
-  const LOADS = {
-    c1: [{ k: 'K1', ol: 'OL1', load: 'M1', what: 'CONVEYOR MOTOR', rating: '0.75 kW  FLA 4.0 A', out: 'O:0/0' }],
-    c2: [{ k: 'K2', ol: 'OL2', load: 'M1', what: 'CONVEYOR MOTOR', rating: '0.55 kW  FLA 1.4 A', out: 'O:0/0' }],
-    c3: [{ k: 'K1', ol: 'OL1', load: 'M1', what: 'INFEED CONVEYOR', rating: '0.37 kW', out: 'O:0/0' },
-      { k: 'K2', ol: 'OL2', load: 'M2', what: 'PALLET CONVEYOR', rating: '0.75 kW', out: 'O:0/5' },
-      { k: 'VFD1', load: 'M3', what: 'GANTRY TRAVERSE', rating: '1.1 kW  VIA DRIVE', drive: true, out: 'O:0/1' }],
-    c4: [{ k: 'K1', ol: 'OL1', load: 'M1', what: 'AGITATOR MOTOR', rating: '2.2 kW  FLA 3.4 A', out: 'O:0/2' },
-      { k: 'K2', load: 'HTR1', what: 'IMMERSION HEATER', rating: '9 kW', heater: true, out: 'O:0/3' }],
-    c5: [{ k: 'VFD1', load: 'M1', what: 'LABELER CONVEYOR', rating: '0.75 kW  VIA DRIVE', drive: true, out: 'O:0/0' }],
-    c6: [{ k: 'K1', ol: 'OL1', load: 'M1', what: 'INFEED CONVEYOR', rating: '0.37 kW', out: 'O:0/0' },
-      { k: 'K2', ol: 'OL2', load: 'M2', what: 'TUNNEL CONVEYOR', rating: '0.37 kW', out: 'O:0/2' },
-      { k: 'K3', load: 'HTR1', what: 'TUNNEL HEATERS', rating: '6 kW', heater: true, out: 'O:0/3' }]
-  };
-
-  function devices(m) {
-    const io = m.io, ins = Object.keys(io).filter(a => a.startsWith('I:0')).sort(sortAddr), outs = Object.keys(io).filter(a => a.startsWith('O:0')).sort(sortAddr);
-    const count = {}, id = pre => pre + (count[pre] = (count[pre] || 0) + 1);
-    const loads = LOADS[m.id] || m.loads || [];
-    const I = ins.map((a, i) => {
-      const c = classifyIn(io[a].tag, io[a].desc), line = 201 + i;
-      let dev = c.fixed || (c.kind === 'ol' ? (loads.find(l => l.ol) || {}).ol || id('OL') : id(c.pre));
-      if (c.kind === 'ol') count.OL = Math.max(count.OL || 0, 1);
-      return Object.assign(c, { addr: a, tag: io[a].tag, desc: io[a].desc, line, wire: String(line), term: i + 1, dev });
-    });
-    const usedK = {};
-    const O = outs.map((a, i) => {
-      const c = classifyOut(io[a].tag, io[a].desc), line = 301 + i;
-      const ld = loads.find(l => l.out === a);
-      let dev = c.fixed || (ld && !ld.drive ? ld.k : null);
-      if (!dev) { if (c.kind === 'k') { let n = 1; while (usedK['K' + n] || loads.some(l => l.k === 'K' + n)) n++; dev = 'K' + n; usedK[dev] = 1; } else dev = id(c.pre); }
-      return Object.assign(c, { addr: a, tag: io[a].tag, desc: io[a].desc, line, wire: String(line), term: ins.length + i + 1, dev, load: ld });
-    });
-    return { I, O, loads };
-  }
+  // ---------- Devices from the I/O map (the same circuit the meter reads: wiring.js) ----------
+  const WR = P.wiring, devices = m => WR.devices(m);
 
   // ---------- Drawing helpers ----------
   const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 13}" fill="${o.c || INK}" text-anchor="${o.a || 'start'}" font-family="${o.f || 'Arial, Helvetica, sans-serif'}"${o.w ? ' font-weight="700"' : ''}>${esc(s)}</text>`;
@@ -78,6 +19,14 @@
   const Rc = (x, y, w, h, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${o.f || 'none'}" stroke="${o.c || INK}" stroke-width="${o.w || 1.6}"${o.d ? ` stroke-dasharray="${o.d}"` : ''}/>`;
   const C = (x, y, r, o = {}) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${o.f || 'none'}" stroke="${o.c || INK}" stroke-width="${o.w || 1.6}"/>`;
   const dot = (x, y) => `<circle cx="${x}" cy="${y}" r="3" fill="${INK}"/>`;
+  const PENCIL = '"Comic Sans MS", "Segoe Print", cursive';
+  // A test point: a ring you can put a meter lead on, with the last reading pencilled beside it
+  function TP(m, x, y, node, o = {}) {
+    const l = P.meter ? P.meter.lead(m, node) : null, col = l === 'red' ? RED : l === 'black' ? '#111' : null, mk = P.meter ? P.meter.marks(m)[node] : null;
+    return `<g data-tp="${node}" class="tp"><circle cx="${x}" cy="${y}" r="13" fill="transparent"/><circle cx="${x}" cy="${y}" r="${o.r || 4.5}" fill="#fff" stroke="${col || '#3f6f9f'}" stroke-width="${col ? 3.2 : 1.6}"/>`
+      + (col ? `<path d="M${x + 4} ${y - 4} l10 -13" stroke="${col}" stroke-width="3.2" stroke-linecap="round"/>` : '')
+      + (mk ? T(x + (o.mx || 6), y + (o.my || -10), mk, { s: 14, c: RED, f: PENCIL, a: o.ma || 'start' }) : '') + '</g>';
+  }
 
   // A contact sits on a horizontal wire between x and x+40, centred on y. NO = two plates, NC adds the slash.
   function contact(x, y, nc) { return L(x, y, x + 14, y) + L(x + 14, y - 9, x + 14, y + 9) + L(x + 26, y - 9, x + 26, y + 9) + L(x + 26, y, x + 40, y) + (nc ? L(x + 10, y + 10, x + 30, y - 10) : ''); }
@@ -167,6 +116,7 @@
     s += T(tx + 54, 382, 'T1  480/120 VAC 250 VA', { s: 10 }) + L(tx, 388, tx, 420) + L(tx + 24, 388, tx + 24, 420);
     s += Rc(tx - 16, 420, 74, 56, { f: '#fff' }) + T(tx + 21, 442, 'PS1', { a: 'middle', w: 1 }) + T(tx + 21, 458, '24 V DC 5 A', { a: 'middle', s: 10 });
     s += L(tx, 476, tx, 600) + L(tx + 36, 476, tx + 36, 620) + `<g data-p="psu" class="hot">` + Rc(tx - 16, 420, 74, 56, { f: 'transparent', c: 'transparent' }) + '</g>';
+    s += T(tx - 6, 492, '+', { s: 12, w: 1, a: 'end' }) + T(tx + 42, 492, '−', { s: 12, w: 1 }) + TP(m, tx, 498, 'PS+', { mx: -8, ma: 'end' }) + TP(m, tx + 36, 498, '0V');
     s += L(tx, 600, tx - 20, 600) + L(tx + 36, 620, tx - 20, 620) + T(tx - 24, 604, '+24V  TO 200 (SH 2), 300 (SH 3)', { s: 10.5, w: 1, a: 'end' }) + T(tx - 24, 624, '0V  (DC COM)  TO SH 2, SH 3', { s: 10.5, w: 1, a: 'end' });
     s += T(60, 690, 'All lines dead when DS1 is OFF. Lock and tag DS1, then test for zero energy (try START) before touching anything.', { s: 11, c: RED });
     return s;
@@ -177,25 +127,36 @@
     let s = sheetFrame(m, 2, 3, 'PLC INPUTS  I:0');
     const rows = D.I, y0 = 160, rowH = Math.min(56, (m.io['I:1.0'] ? 380 : 450) / Math.max(1, rows.length)), mx = 760;
     s += T(70, 54, '+24V DC', { w: 1 }) + T(70, 70, 'FROM PS1 (SH 1)', { s: 10 }) + lineNo(y0 - 46, 200);
-    s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  2 A', { s: 10 });
+    s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  2 A', { s: 10 }) + TP(m, 90, 88, 'F2:L', { mx: -8, ma: 'end' }) + TP(m, 90, 126, '200', { mx: -8, ma: 'end' });
     s += L(90, 118, 90, y0 + rowH * (rows.length - 1)) + wireNo(108, y0 - 22, 200);
     s += Rc(mx, y0 - 30, 110, rowH * rows.length + 50, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 38, 'DC INPUT  I:0', { a: 'middle', w: 1, s: 12 }) + T(mx + 55, y0 - 54, '16 PT SINKING', { a: 'middle', s: 10 });
     rows.forEach((d, i) => {
       const y = y0 + i * rowH, on = hl === d.addr;
       s += `<g data-p="${d.addr}" class="hot${on ? ' hl' : ''}">`;
       if (on) s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="#ffd54a55" stroke="none"/>`;
+      void i;
       s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="transparent"/>`;
+      if (d.kind === 'hmi') {
+        s += lineNo(y, d.line) + T(220, y + 4, 'SET FROM THE HMI OVER THE NETWORK  ·  NO FIELD WIRING', { s: 10.5 }) + L(545, y, mx, y, { d: '4 4', w: 1 });
+        s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, d.addr, { s: 12, w: 1 }) + T(mx + 184, y + 4, d.tag, { s: 11 }) + '</g>';
+        return;
+      }
       s += lineNo(y, d.line) + dot(90, y) + L(90, y, 220, y) + inSym(d, 220, y) + L(280, y, 540, y) + term(540, y, d.term) + L(545, y, mx, y);
       s += T(212, y - 7, d.dev, { a: 'end', w: 1, s: 12 });
       s += wireNo(130, y, 200) + wireNo(420, y, d.wire) + wireNo(650, y, d.wire);
       s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, d.addr, { s: 12, w: 1 }) + T(mx + 184, y + 4, d.tag, { s: 11 });
       if (d.kind === 'ol') s += T(296, y + 4, '(SH 1)', { s: 9 });
-      const mk = marks && marks[d.addr];
-      if (mk) s += T(300, y + 19, mk, { s: 16, c: RED, f: '"Comic Sans MS", "Segoe Print", cursive' });
+      if (d.ext) s += T(250, y - 14, 'IN THE ' + d.ext.toUpperCase(), { s: 8.5, a: 'middle' });
+      // test points: device +24V side and output side (3-wire sensors also have their 0V wire), X1, the card
+      const L0 = d.line;
+      s += TP(m, 220, y, L0 + ':p', { mx: -4, my: -12, ma: 'end' }) + TP(m, 280, y, L0 + ':o');
+      if (d.wires === 3) s += L(261, y + 17, 268, y + 17) + TP(m, 272, y + 17, L0 + ':n', { r: 3.5, my: 14 }) + T(279, y + 26, 'BU 0V', { s: 8 });
+      s += TP(m, 524, y, 'X' + d.term + ':f', { mx: -6, ma: 'end' }) + TP(m, 540, y, 'X' + d.term, { r: 5 }) + TP(m, mx - 14, y, d.addr + ':w', { mx: -6, ma: 'end' }) + TP(m, mx, y, d.addr);
       s += '</g>';
     });
     const ey = y0 + rowH * rows.length;
     s += T(mx + 8, ey + 4, 'DC COM', { s: 11 }) + L(mx, ey, 600, ey) + L(600, ey, 600, ey + 40) + T(590, ey + 56, '0V  (DC COM) FROM PS1', { s: 10.5, w: 1, a: 'middle' });
+    s += TP(m, mx, ey, 'COM') + TP(m, 600, ey + 40, '0V', { mx: 8 });
     if (m.io['I:1.0']) {
       const ay = Math.min(H - 150, ey + 70);
       s += `<g data-p="ana" class="hot${hl === 'I:1.0' ? ' hl' : ''}">` + (hl === 'I:1.0' ? `<rect x="60" y="${ay - 26}" width="${mx + 270}" height="52" fill="#ffd54a55"/>` : `<rect x="60" y="${ay - 26}" width="${mx + 270}" height="52" fill="transparent"/>`);
@@ -211,9 +172,10 @@
     let s = sheetFrame(m, 3, 3, 'PLC OUTPUTS  O:0');
     const rows = D.O, rowH = Math.min(52, 520 / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
     s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  4 A', { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
+    s += TP(m, mx + 55, 72, 'F3:L', { mx: -8, ma: 'end' }) + TP(m, mx + 55, 106, '300', { mx: -8, ma: 'end' }) + TP(m, mx + 75, y0 - 40, 'VDC', { my: -6 });
     s += lineNo(y0 - 50, 300) + T(mx + 40, y0 - 46, '300', { s: 10.5, a: 'end' });
     s += Rc(mx, y0 - 40, 110, rowH * rows.length + 30, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 22, 'DC OUTPUT  O:0', { a: 'middle', w: 1, s: 12 }) + T(mx + 55, y0 - 8, 'VDC', { a: 'middle', s: 10 });
-    s += T(rr - 10, 70, '0V', { w: 1, a: 'end' }) + T(rr - 10, 86, '(DC COM)', { s: 10, a: 'end' }) + L(rr, 76, rr, y0 + rowH * (rows.length - 1));
+    s += T(rr - 10, 70, '0V', { w: 1, a: 'end' }) + T(rr - 10, 86, '(DC COM)', { s: 10, a: 'end' }) + L(rr, 76, rr, y0 + rowH * (rows.length - 1)) + TP(m, rr, 92, '0V', { mx: 8 });
     rows.forEach((d, i) => {
       const y = y0 + i * rowH, on = hl === d.addr;
       s += `<g data-p="${d.addr}" class="hot${on ? ' hl' : ''}">`;
@@ -223,8 +185,8 @@
       s += wireNo(300, y, d.wire) + wireNo(600, y, d.wire) + T(730, y - 18, d.dev, { a: 'middle', w: 1, s: 12 }) + T(790, y - 6, d.tag, { s: 10.5 });
       const ref = d.load ? (d.load.drive ? 'drive input' : `contacts ${103 + D.loads.indexOf(d.load)}`) : '';
       if (ref) s += T(790, y + 15, ref, { s: 9.5 });
-      const mk = marks && marks[d.addr];
-      if (mk) s += T(488, y + 19, mk, { s: 16, c: RED, f: '"Comic Sans MS", "Segoe Print", cursive' });
+      s += TP(m, mx + 110, y, d.addr, { my: -9 }) + TP(m, mx + 128, y, d.addr + ':w', { my: 18 }) + TP(m, 470, y, 'X' + d.term, { r: 5, my: -12 }) + TP(m, 486, y, 'X' + d.term + ':f', { my: 18 });
+      s += TP(m, 700, y, d.line + ':a', { mx: -4, my: 20, ma: 'end' }) + TP(m, 760, y, d.line + ':b', { my: 20 });
       s += '</g>';
     });
     return s;
@@ -234,9 +196,10 @@
   const box = document.createElement('div'); box.id = 'prints'; box.hidden = true; box.setAttribute('role', 'dialog');
   box.innerHTML = `<div class="pr-bar"><b class="pr-t"></b><span class="pr-tabs"></span><span class="sp"></span>
     <button data-z="-1" aria-label="Zoom out">−</button><button data-z="1" aria-label="Zoom in">+</button><button data-key>Symbols</button><button data-x>Close</button></div>
-    <div class="pr-main"><div class="pr-sheet"></div><div class="pr-side" hidden></div></div>`;
+    <div class="pr-main"><div class="pr-sheet"></div><div class="pr-side" hidden><div class="pr-meter"></div><div class="pr-info"></div></div></div>`;
   document.body.appendChild(box);
-  const sheetEl = box.querySelector('.pr-sheet'), side = box.querySelector('.pr-side');
+  const sheetEl = box.querySelector('.pr-sheet'), side = box.querySelector('.pr-side'), meterEl = box.querySelector('.pr-meter'), infoEl = box.querySelector('.pr-info');
+  let infoHtml = '', meterHtml = '';
   let m = null, sheet = 1, zoom = 1, sel = null;
   const marks = {}; // m.id -> addr -> text pencilled on the print
 
@@ -248,13 +211,15 @@
     return c ? c.f.print : null;
   }
   function draw() {
-    const D = devices(m), hl = hlAddr(), mk = marks[m.id] || {};
+    const D = devices(m), hl = hlAddr(), mk = {};
     const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : outputSheet(m, D, hl, mk);
     sheetEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:${zoom * 100}%">${body}</svg>`;
     box.querySelector('.pr-t').textContent = m.short + ' prints';
     box.querySelector('.pr-tabs').innerHTML = ['Power', 'Inputs', 'Outputs'].map((n, i) => `<button data-sh="${i + 1}" aria-pressed="${sheet === i + 1}">${i + 1}. ${n}</button>`).join('');
   }
-  function showSide(html) { side.hidden = !html; side.innerHTML = html || ''; }
+  const meterOn = () => !!(P.meter && m && (P.meter.S(m).red || P.meter.S(m).next));
+  function showSide(html) { if (html !== undefined) { infoHtml = html || ''; infoEl.innerHTML = infoHtml; } refreshMeter(); side.hidden = !infoHtml && !meterOn(); }
+  function refreshMeter() { const h = meterOn() ? P.meter.html(m) : ''; if (h !== meterHtml) { meterEl.innerHTML = h; meterHtml = h; } }
   function info(addr) {
     const D = devices(m), d = D.I.concat(D.O).find(x => x.addr === addr);
     if (addr === 'ana') return showSide(`<h4>TT1 temperature transmitter</h4><p>Loop powered, 4-20 mA into analog input I:1.0. 4 mA is 0 °C, 20 mA is 150 °C. A broken wire reads 0 mA.</p><button data-panel="ana">Measure it in the panel</button>`);
@@ -265,17 +230,20 @@
       <table class="meter"><tr><td>PLC address</td><td><b>${esc(d.addr)}</b></td></tr><tr><td>Line / wire number</td><td><b>${d.line}</b></td></tr>
       <tr><td>Terminal</td><td><b>X1-${d.term}</b></td></tr><tr><td>Contact</td><td><b>${isIn ? (d.nc ? 'Normally closed (NC)' : 'Normally open (NO)') : d.kind === 'lt' ? 'Pilot light' : d.kind === 'sol' ? 'Solenoid' : 'Coil'}</b></td></tr></table>
       <p>${esc(d.desc)}.</p>
-      <p class="small">${isIn ? `With the device made, 24 V flows from +24V through F2, ${esc(d.dev)}, wire ${d.wire} and terminal X1-${d.term} into ${esc(d.addr)}. Measure at both ends of wire ${d.wire} to find where it stops.` : `When ${esc(d.addr)} turns on, the card sends 24 V out on wire ${d.wire} through X1-${d.term} to ${esc(d.dev)}, and back to 0V.`}</p>
+      <p class="small">${d.kind === 'hmi' ? 'This bit is set from the HMI screen over the network. There is nothing to measure.' : isIn ? `With the device made, 24 V flows from +24V through F2, ${esc(d.dev)}, wire ${d.wire} and terminal X1-${d.term} into ${esc(d.addr)}. Black lead on 0V, then tap the rings along line ${d.line}: where the 24 V stops, the fault is just before.` : `When ${esc(d.addr)} turns on, the card sends 24 V out on wire ${d.wire} through X1-${d.term} to ${esc(d.dev)}, and back to 0V. Tap the rings along line ${d.line} to follow it.`}</p>
       <button data-panel="${esc(d.addr)}">Find it in the panel</button>`);
   }
 
   function open(machine, at) {
-    m = machine; sel = null; showSide('');
+    m = machine; sel = null; meterHtml = ''; showSide('');
     if (at) { sel = at; sheet = at.startsWith('O') ? 3 : at === 'psu' ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; draw(); if (at) info(at);
   }
-  function close() { m = null; box.hidden = true; }
+  function close() { if (m && P.meter) P.meter.release(m); m = null; box.hidden = true; }
+  // keep the meter's reading live while the prints are open
+  let lastT = 0;
+  (function loop(t) { if (m && !box.hidden && t - lastT > 300) { lastT = t; refreshMeter(); } requestAnimationFrame(loop); })(0);
 
   box.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -283,8 +251,16 @@
       if (b.dataset.x !== undefined) return close();
       if (b.dataset.sh) { sheet = +b.dataset.sh; sel = null; showSide(''); return draw(); }
       if (b.dataset.z) { zoom = Math.max(1, Math.min(3, zoom + (+b.dataset.z) * 0.5)); return draw(); }
-      if (b.dataset.key !== undefined) return showSide(side.hidden || !side.querySelector('.key') ? KEY_HTML : '');
+      if (b.dataset.key !== undefined) return showSide(!infoEl.querySelector('.key') ? KEY_HTML : '');
+      if (P.meter && P.meter.handle(m, b)) { draw(); return showSide(); }
       if (b.dataset.panel && P.cabinet) { const mm = m; close(); return P.cabinet.open(mm, b.dataset.panel); }
+      return;
+    }
+    const tp = e.target.closest('[data-tp]');
+    if (tp && m && P.meter) {
+      P.meter.place(m, tp.getAttribute('data-tp'));
+      const lp = WR.loopAt(m, P.meter.S(m).red); if (lp) sel = lp.d.addr;
+      draw(); if (lp) info(lp.d.addr); else showSide();
       return;
     }
     const g = e.target.closest('[data-p]'); if (!g || !m) return;
@@ -299,7 +275,9 @@
     <li><b>Circle</b> = coil: K contactor, CR control relay. A coil lists the line its contacts are on.</li>
     <li><b>Circle with rays</b> = pilot light (G green, A amber, R red). <b>Box with zigzag</b> = solenoid Y.</li>
     <li><b>Line numbers</b> are down the left. Every wire is numbered with the line it starts on, and its number is printed on the wire sleeve in the panel.</li>
-    <li><b>X1-n</b> = terminal n on terminal strip X1. <b>Red pencil</b> = your own meter readings.</li></ul></div>`;
+    <li><b>X1-n</b> = terminal n on terminal strip X1.</li>
+    <li><b>Small rings</b> = test points. Tap one to put the waiting meter lead on it. The same points are in the panel.</li>
+    <li><b>Red pencil</b> = your own meter readings, written where you took them.</li></ul></div>`;
 
   P.prints = {
     open, close, isOpen: () => !!m, devices,

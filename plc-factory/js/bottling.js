@@ -349,11 +349,11 @@
     { id: 'b1-dswire', print: 'I:0/7', cell: 'b1', level: 3, title: 'Broken handshake wire',
       call: 'The unscrambler will not run. The rinser is running and ready, but the unscrambler sits there with its amber light on.',
       hint: 'The rinser turns READY (its O:0/4) on, but at the unscrambler DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.',
-      fix: { part: 'panel', action: 'rewire' }, inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; } }
+      fix: { part: 'panel', action: 'rewire' }, inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; }, fixed(m) { return !m.sim.flt.dsWire; } }
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
-    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
+    meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
   const PARTS_BY_TYPE = {
     unscrambler: { hoppereye: { name: 'Hopper level sensor', actions: [['clean', 'Clean the sensor'], ['replace', 'Replace the sensor']],
         look: s => s.flt.hopperEye ? 'The sensor face is coated in dried, sticky drink. It cannot see the bottles behind it.' : `The sensor face is clean. About ${s.hopper} bottles in the hopper.`,

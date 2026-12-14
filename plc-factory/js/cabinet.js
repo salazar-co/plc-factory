@@ -1,10 +1,11 @@
 /* PLC Factory - control panel close-up.
  * Opening a cell's cabinet shows the inside full size: breaker, 24 V supply, PLC with its input and output cards,
  * the motor starter (contactor K1 + overload OL1 on Cell 1) and the terminal strip where the field wires land.
- * Tap a terminal to measure it with the meter. Works in Free play and on a shift (repairs go through the shift rules). */
+ * Tap the test points (small rings on the supply, fuses, cards and terminal strip) to put the meter's leads on them.
+ * Works in Free play and on a shift (repairs go through the shift rules). */
 (function (root) {
   'use strict';
-  const P = root.PLCF, G = P.game, F = P.faults;
+  const P = root.PLCF, G = P.game, F = P.faults, WR = P.wiring, MT = () => P.meter;
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const toast = G.toast;
   const W = 640, H = 440;
@@ -21,24 +22,23 @@
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
-  function close() { m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
+  function close() { if (m && MT()) MT().release(m); m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
 
   // ----- Signals -----
   const addrs = (pre) => Object.keys(m.io).filter(a => a.startsWith(pre)).sort((a, b) => +a.split('/')[1] - +b.split('/')[1]);
   const powered = () => !m.loto || m.loto.power !== false;
-  const looseStop = () => m.id === 'c1' && m.sim.flt && m.sim.flt.stopWire;
+  // A field wire that has come loose on X1 (shown hanging at the Apprentice level)
+  const looseAt = n => WR && !!WR.modes(m)['scr:X' + n] && (!P.shiftUI || P.shiftUI.level === 1);
   function inputs() { const s = m.sim, i = s.inputs ? s.inputs() : []; return i; }
   // What the wire coming from the field device carries, and what actually reaches the PLC terminal.
   const E = () => (F && F.elec ? F.elec(m) : {});
   function inputSides(k) {
     if (!powered()) return { field: false, plc: false };
     const raw = !!inputs()[k];
-    let field = raw && !E().f2;
-    if (m.id === 'c1' && k === 1) field = !m.sim.stopHeld && !E().f2; // the STOP button contact itself
     const plc = m.plc.field ? !!m.plc.field[k] : raw;
-    return { field, plc };
+    return { field: raw, plc };
   }
-  const outs = () => { const o = m.plc.out() || []; return F && F.elecOut ? F.elecOut(m, o) : o; };
+  const outs = () => { const o = m.plc.out() || []; return F && F.elecOut ? F.elecOut(m, o, 0) : o; };
   const outOn = k => powered() && !!outs()[k];
   const supply = () => powered() ? (F && F.psuV ? F.psuV(m) : 24.1) : 0;
   const volts = on => on ? supply().toFixed(1) + ' V DC' : '0.0 V DC';
@@ -72,6 +72,11 @@
   // ----- Drawing -----
   const T = (x, y, txt, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 12}" fill="${o.c || '#1d2328'}" text-anchor="${o.a || 'start'}"${o.w ? ' font-weight="700"' : ''}${o.r ? ` transform="rotate(${o.r} ${x} ${y})"` : ''}>${esc(txt)}</text>`;
   const R = (x, y, w, h, fill, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx || 3}" fill="${fill}"${o.st ? ` stroke="${o.st}" stroke-width="${o.sw || 1.5}"` : ''}${o.d ? ` data-p="${o.d}" class="hot${o.d === probe ? ' sel' : ''}"` : ''}/>`;
+  // A test point: a small ring you can put a meter lead on (big invisible target for fingers)
+  const TP = (x, y, node, r) => {
+    const l = MT() ? MT().lead(m, node) : null, col = l === 'red' ? '#e3262d' : l === 'black' ? '#111' : null;
+    return `<g data-tp="${node}" class="tp"><circle cx="${x}" cy="${y}" r="${(r || 4) + 7}" fill="transparent"/><circle cx="${x}" cy="${y}" r="${r || 4}" fill="#c9cdd1" stroke="${col || '#555'}" stroke-width="${col ? 3 : 1}"/>${col ? `<path d="M${x + 3} ${y - 3} l9 -12" stroke="${col}" stroke-width="3" stroke-linecap="round"/>` : ''}</g>`;
+  };
   const LED = (x, y, on, col) => `<circle cx="${x}" cy="${y}" r="5" fill="${on ? col : '#3a3326'}" stroke="#111" stroke-width="1"/>`;
 
   function draw() {
@@ -83,17 +88,19 @@
     // Row 1: breaker, supply, PLC
     o += `<g${ring('q1')}>${R(22, 22, 52, 140, '#2f3439', { d: 'q1' })}</g>` + R(40, pw ? 50 : 80, 16, 30, pw ? '#d42020' : '#6c1d1d');
     o += T(48, 120, 'Q1', { c: '#fff', a: 'middle', w: 1 }) + T(48, 136, pw ? 'ON' : 'OFF', { c: pw ? '#7cff9a' : '#ff8a8a', a: 'middle', s: 11 });
-    o += `<g${ring('psu')}>${R(82, 22, 70, 140, '#d9dde0', { st: '#6b737a', d: 'psu' })}</g>` + T(117, 44, '24 V DC', { a: 'middle', w: 1 }) + T(117, 60, 'supply', { a: 'middle', s: 11 }) + LED(117, 80, pw, '#3dff6e') + T(117, 98, 'DC OK', { a: 'middle', s: 10 });
+    o += R(82, 22, 70, 140, '#d9dde0', { st: '#6b737a' }) + T(117, 44, '24 V DC', { a: 'middle', w: 1 }) + T(117, 60, 'PS1', { a: 'middle', s: 11 }) + LED(117, 80, pw && WR.psuV(m) > 21, '#3dff6e') + T(117, 98, 'DC OK', { a: 'middle', s: 10 });
+    o += T(100, 128, '+', { a: 'middle', w: 1, s: 13 }) + T(134, 128, '−', { a: 'middle', w: 1, s: 13 }) + TP(100, 144, 'PS+') + TP(134, 144, '0V');
     o += R(160, 22, 80, 140, '#2a2f35') + T(200, 42, 'PLC CPU', { c: '#fff', a: 'middle', w: 1 });
     o += LED(176, 62, run, '#3dff6e') + T(186, 66, 'RUN', { c: '#ddd', s: 11 }) + LED(176, 82, pw && plc.hasForces && plc.hasForces(), '#ffb000') + T(186, 86, 'FORCE', { c: '#ddd', s: 11 });
     o += LED(176, 102, pw && plc.mode !== 'RUN', '#ff3a3a') + T(186, 106, 'PROG', { c: '#ddd', s: 11 }) + T(200, 150, pw ? plc.mode : 'no power', { c: '#9fb3c4', a: 'middle', s: 11 });
     const card = (x, w, title, list, isIn) => {
       let c = R(x, 22, w, 140, '#3a414a') + T(x + w / 2, 38, title, { c: '#fff', a: 'middle', w: 1, s: 12 });
-      const rowH = Math.min(15, 116 / Math.max(1, list.length));
+      const rowH = Math.min(15, 104 / Math.max(1, list.length)), r = Math.max(2.5, Math.min(4, rowH / 2 - 2));
       list.forEach((a, i) => {
         const k = +a.split('/')[1], on = isIn ? inputSides(k).plc : outOn(k), y = 54 + i * rowH;
-        c += LED(x + 12, y - 4, on, isIn ? '#ffd23a' : '#ffd23a') + T(x + 22, y, `${a.slice(2)} ${(m.io[a] || {}).tag || ''}`, { c: '#e8eef3', s: Math.min(11, rowH - 2) });
+        c += TP(x + 9, y - 4, a, r) + LED(x + 22, y - 4, on, '#ffd23a') + T(x + 31, y, `${a.slice(2)} ${(m.io[a] || {}).tag || ''}`, { c: '#e8eef3', s: Math.min(11, rowH - 2) });
       });
+      c += isIn ? T(x + 18, 156, 'DC COM', { c: '#e8eef3', s: 10 }) + TP(x + 9, 152, 'COM') : T(x + 18, 156, 'VDC (+24V in)', { c: '#e8eef3', s: 10 }) + TP(x + 9, 152, 'VDC');
       return c;
     };
     o += card(248, 190, 'Input card I:0', ins, true) + card(446, 172, 'Output card O:0', outs, false);
@@ -130,26 +137,26 @@
       o += T(40, 250, 'Tap any terminal on the strip below to measure it.', { s: 12 });
     }
     [0, 1, 2, 3].forEach(i => {
-      const id = i === 1 ? 'f2' : i === 2 ? 'f3' : null, blown = id && E()[id];
-      o += R(W - 140 + i * 28, 206, 20, 70, '#2f3439', id ? { d: id } : {}) + R(W - 136 + i * 28, 224, 12, 30, '#e7e1c9', { rx: 2 }) + T(W - 130 + i * 28, 290, 'F' + (i + 1), { a: 'middle', s: 10 });
-      if (id) o += `<circle cx="${W - 130 + i * 28}" cy="214" r="3.5" fill="${blown && pw ? '#ff3030' : '#4a2222'}"/>`;
+      const id = i === 1 ? 'f2' : i === 2 ? 'f3' : null, blown = id && E()[id], cx = W - 130 + i * 28;
+      o += R(W - 140 + i * 28, 206, 20, 70, '#2f3439') + R(W - 136 + i * 28, 224, 12, 30, '#e7e1c9', { rx: 2 }) + T(cx, 290, 'F' + (i + 1), { a: 'middle', s: 10 });
+      if (id) o += `<circle cx="${cx}" cy="262" r="3.5" fill="${blown && pw ? '#ff3030' : '#4a2222'}"/>` + TP(cx, 214, id === 'f2' ? 'F2:L' : 'F3:L', 3.5) + TP(cx, 270, id === 'f2' ? '200' : '300', 3.5);
     });
     o += T(W - 102, 201, 'F2 inputs · F3 outputs', { a: 'middle', s: 9 });
     o += R(22, 300, W - 44, 18, '#8d959b');
     // Row 3: terminal strip
     const terms = ins.concat(outs), n = terms.length, tw = Math.min(56, (W - 60) / n), x0 = (W - tw * n) / 2;
-    o += T(22, 336, 'X1', { w: 1, s: 12 });
+    o += T(22, 336, 'X1', { w: 1, s: 12 }) + T(W - 22, 336, 'top: panel wire · bottom: field wire', { a: 'end', s: 9 });
     terms.forEach((a, i) => {
       const x = x0 + i * tw, isIn = a.startsWith('I'), k = +a.split('/')[1];
-      const loose = isIn && k === 1 && looseStop();
+      const loose = looseAt(i + 1);
       const hilite = loose && P.shiftUI && P.shiftUI.level === 1;
       o += `<line x1="${x + tw / 2}" y1="318" x2="${x + tw / 2}" y2="344" stroke="${isIn ? '#2a6edb' : '#d42020'}" stroke-width="3"/>`;
-      o += `<g${ring(a)}>${R(x + 2, 344, tw - 4, 56, isIn ? '#4b8be0' : '#e0e3e6', { st: '#36404a', sw: 1, d: a, rx: 2 })}</g>`;
-      o += `<circle cx="${x + tw / 2}" cy="352" r="4" fill="#c9cdd1" stroke="#555"/>`;
-      o += `<circle cx="${x + tw / 2}" cy="${loose ? 386 : 392}" r="4" fill="#c9cdd1" stroke="${hilite ? '#ffb000' : '#555'}" stroke-width="${hilite ? 3 : 1}"/>`;
-      o += T(x + tw / 2 + 3, 372, a.slice(2), { a: 'middle', s: 9, c: isIn ? '#fff' : '#222', r: -90 });
+      o += R(x + 2, 344, tw - 4, 56, isIn ? '#4b8be0' : '#e0e3e6', { st: '#36404a', sw: 1, rx: 2 });
+      o += TP(x + tw / 2, 352, 'X' + (i + 1));
+      o += hilite ? `<circle cx="${x + tw / 2}" cy="386" r="6" fill="none" stroke="#ffb000" stroke-width="3"/>` + TP(x + tw / 2, 386, 'X' + (i + 1) + ':f') : TP(x + tw / 2, loose ? 386 : 392, 'X' + (i + 1) + ':f');
+      o += T(x + tw / 2 + 3, 372, String(i + 1), { a: 'middle', s: 9, c: isIn ? '#fff' : '#222', r: -90 });
       if (loose) o += `<path d="M${x + tw / 2} 400 C ${x + tw / 2 + 4} 414, ${x + tw / 2 + 22} 412, ${x + tw / 2 + 26} 428" fill="none" stroke="${hilite ? '#ffb000' : '#2a6edb'}" stroke-width="3"/><circle cx="${x + tw / 2 + 26}" cy="428" r="2.5" fill="#c08a2a"/>`;
-      else o += `<line x1="${x + tw / 2}" y1="400" x2="${x + tw / 2}" y2="430" stroke="${isIn ? '#2a6edb' : '#d42020'}" stroke-width="3"/>`;
+      else o += `<line x1="${x + tw / 2}" y1="400" x2="${x + tw / 2}" y2="430" stroke="${isIn ? '#2a6edb' : '#d42020'}" stroke-width="3"/>` + R(x + tw / 2 - 9, 410, 18, 11, '#f4f1e6', { rx: 2 }) + T(x + tw / 2, 419, String((isIn ? 201 + ins.indexOf(a) : 301 + outs.indexOf(a))), { a: 'middle', s: 8 });
     });
     if (!pw) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });
     return o + '</svg>';
@@ -158,26 +165,36 @@
   function sideInfo() {
     const L = m.loto, sh = P.shift && P.shift.active;
     const part = F && F.PARTS[m.id] && F.PARTS[m.id].panel;
-    const r = probeReading();
+    const r = probe && !/^[IO]:0\/|^(psu|f2|f3)$/.test(probe) ? probeReading() : null;
     return `<div class="ih2"><b>${esc(m.short)} control panel</b><button class="x" data-x aria-label="Close">✕</button></div>
       <p class="small">${sh && P.shiftUI ? P.shiftUI.lotoLine(m) : (L && L.power === false ? 'Power is off.' : 'Door open, power on. Measuring is fine; hands off the wiring.')}</p>
-      <div class="dmm"><div class="dmm-lcd">${r ? esc(r.main) : '- - -'}</div><div class="dmm-t">${r ? esc(r.title) : 'Tap a terminal, the supply, or a card to measure'}</div></div>
-      ${r && r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
-      ${r && r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}
-      ${part ? `<h4>You look closely</h4><p>${esc(part.look(m.sim, m))}</p>` : ''}`;
+      ${MT() ? MT().html(m) : ''}
+      ${r ? `<div class="dmm"><div class="dmm-lcd">${esc(r.main)}</div><div class="dmm-t">${esc(r.title)}</div></div>
+      ${r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
+      ${r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}` : ''}
+      <h4>You look closely</h4><p>${esc(lookText(part))}</p>`;
+  }
+  // What you see at the terminals: a loose wire shows at the Apprentice level, is a vague doubt at Technician
+  function lookText(part) {
+    const md = WR ? WR.modes(m) : {}, lv = P.shiftUI ? P.shiftUI.level : 1, N = WR && WR.net(m);
+    const loose = N && N.loops.find(l => l.d && !l.hmi && (md['scr:X' + l.d.term] || md['scr:' + l.d.addr] || md['w:' + l.d.line]) === 'open');
+    if (loose && lv === 1) { const d = loose.d, where = md['scr:X' + d.term] ? `the X1-${d.term} screw` : md['scr:' + d.addr] ? `the ${d.addr} screw on the card` : `its terminals (the panel wire itself feels broken inside the insulation)`; return `Wire ${d.line} (${d.tag}) is loose under ${where}: it pulls out with a gentle tug.`; }
+    if (loose && lv === 2 && !md['w:' + loose.d.line]) return 'Most screws look tight, but one wire on the strip or the cards does not look fully seated. You cannot tell which from here: measure.';
+    return part && !loose ? part.look(m.sim, m) : 'All the terminal screws look tight.';
   }
   function sideActs() {
     const sh = P.shift && P.shift.active, b = [];
-    if (P.prints) b.push(`<button data-a="prints">Open the prints${probe && /^[IO]:/.test(probe) ? ' at ' + esc(probe) : ''}</button>`);
+    const lpr = WR && MT() ? WR.loopAt(m, MT().S(m).red) : null;
+    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : ''}</button>`);
     if (m.id === 'c1') b.push('<button data-a="olreset">Reset overload OL1</button>');
     if (m.sim.vfd) {
       const p = m.sim.vfd.p, row = (k, name, v) => `<tr><td>${name}</td><td><button data-par="${k}" data-dir="-1" aria-label="Lower">−</button> <b>${v}</b> <button data-par="${k}" data-dir="1" aria-label="Raise">+</button></td></tr>`;
       b.unshift(`<div class="kp"><h4>VFD1 keypad</h4><table class="meter">${row('acc', 'P041 Accel time', p.acc.toFixed(1) + ' s')}${row('dec', 'P042 Decel time', p.dec.toFixed(1) + ' s')}${row('lo', 'A410 Preset 1 (slow)', p.lo + ' Hz')}${row('hi', 'A411 Preset 2 (fast)', p.hi + ' Hz')}</table>
         <button data-a="vfdreset">Keypad: reset fault</button><p class="help">Factory settings: accel 2.0 s, decel 2.0 s, presets 30 and 60 Hz.</p></div>`);
     }
-    if (sh) b.push('<button data-a="rewire">Reconnect a loose wire</button>', '<button data-a="fuse2">Replace fuse F2</button>', '<button data-a="fuse3">Replace fuse F3</button>', '<button data-a="card">Replace the output card</button>', '<button data-a="psu">Replace power supply PS1</button>');
+    if (!sh && MT() && m.kind !== 'custom') b.push(`<button data-a="practice">${m.practice && !m.practice.done ? 'Give up: show me the fault' : 'Practice fault: break something'}</button>`);
     return `<div class="acts2">${b.join('')}</div>
-      <p class="help">Inputs are 24 V DC: 24 V means ON, 0 V means OFF. Blue terminals are inputs, grey are outputs. ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken; on a shift, faults show up in here.'}</p>`;
+      <p class="help">Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs. ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
   }
 
   function render() {
@@ -188,25 +205,6 @@
     if (c !== lastActs) { acts.innerHTML = c; lastActs = c; }
   }
 
-  // Write the reading on the print in red pencil, like a tech marking up drawings
-  function pencil() {
-    if (!P.prints || !probe) return;
-    if (/^[IO]:0\//.test(probe)) {
-      const r = probeReading(); if (!r) return;
-      const v = x => x.replace(/\.0 V DC/, 'V');
-      P.prints.mark(m, probe, r.rows.length > 1 && r.rows[0][1] !== r.rows[1][1] ? `wire ${v(r.rows[1][1])} / PLC ${v(r.rows[0][1])}` : v(r.main));
-    }
-  }
-  // Swapping panel parts: needs lockout like any repair; swapping a good part costs you.
-  function panelPart(a) {
-    const e = E();
-    if (!P.shiftUI.work(m)) return;
-    const was = a === 'fuse2' ? e.f2 : a === 'fuse3' ? e.f3 : a === 'card' ? e.deadOut != null : e.psuLow;
-    if (a === 'fuse2') e.f2 = false; if (a === 'fuse3') e.f3 = false; if (a === 'card') e.deadOut = null; if (a === 'psu') e.psuLow = false;
-    const name = { fuse2: 'fuse F2', fuse3: 'fuse F3', card: 'the output card', psu: 'power supply PS1' }[a];
-    if (was) toast(`${m.short}: you replaced ${name}.${a.startsWith('fuse') && e.short ? ' Careful: if something is still shorted, it will blow again when the power comes back.' : ''}`, 'ok');
-    else P.shiftUI.wasted(m, name);
-  }
   function olReset() {
     const s = m.sim;
     if (!s.ol) return;
@@ -216,15 +214,19 @@
     else toast('OL1 is still too hot to reset. Give it a minute to cool.', 'warn');
   }
   art.addEventListener('pointerdown', e => {
+    const tp = e.target.closest('[data-tp]');
+    if (tp && m && MT()) { e.preventDefault(); MT().place(m, tp.getAttribute('data-tp')); probe = null; render(); return; }
     const t = e.target.closest('[data-p]'); if (!t || !m) return;
     e.preventDefault();
     const p = t.getAttribute('data-p');
-    if (p === 'olreset') olReset(); else { probe = p; pencil(); }
+    if (p === 'olreset') olReset(); else probe = p;
     render();
   });
   box.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !m) return;
     if (b.dataset.x !== undefined) return close();
+    if (MT() && MT().handle(m, b)) return render();
+    if (b.dataset.a === 'practice' && MT()) MT().practice(m);
     if (b.dataset.a === 'olreset') olReset();
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {
@@ -232,9 +234,7 @@
       if (k === 'acc' || k === 'dec') { const L = [0.2, 0.5, 1, 1.5, 2, 3, 5, 8]; let i = L.findIndex(x => x >= p[k] - 1e-9); if (i < 0) i = L.length - 1; p[k] = L[Math.max(0, Math.min(L.length - 1, i + dir))]; }
       else p[k] = Math.max(10, Math.min(60, p[k] + dir * 5));
     }
-    if (b.dataset.a === 'prints' && P.prints) { const mm = m, at = probe && /^[IO]:|^psu$|^ana$/.test(probe) ? probe : null; close(); return P.prints.open(mm, at); }
-    if (b.dataset.a === 'rewire' && P.shiftUI) P.shiftUI.doFix(m, 'panel', 'rewire');
-    if (/^(fuse2|fuse3|card|psu)$/.test(b.dataset.a || '') && P.shiftUI) panelPart(b.dataset.a);
+    if (b.dataset.a === 'prints' && P.prints) { const mm = m, lp = WR && MT() ? WR.loopAt(mm, MT().S(mm).red) : null, at = lp ? lp.d.addr : probe && /^ana$/.test(probe) ? probe : null; close(); return P.prints.open(mm, at); }
     render();
   });
 

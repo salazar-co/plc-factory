@@ -2,7 +2,7 @@
  * Also the inspect and lockout panels, which work in Free play too (without faults or scoring). */
 (function (root) {
   'use strict';
-  const P = root.PLCF, G = P.game, F = P.faults, PR = P.profiles;
+  const P = root.PLCF, G = P.game, F = P.faults, PR = P.profiles, WR = P.wiring;
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const $ = s => document.querySelector(s);
   const toast = G.toast;
@@ -70,8 +70,8 @@
       <h4>You look closely</h4><p>${esc(part.look(s, m))}</p>
       <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>
       ${sh ? `<h4>Work on it</h4><p class="small">${lotoLine(m)}</p>` : ''}`,
-      acts: sh ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
-        : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>' };
+      acts: (part.ops ? `<div class="acts2">${part.ops.map(([id, label]) => `<button data-op="${id}">${esc(label)}</button>`).join('')}</div>` : '') + (sh && part.actions.length ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
+        : sh ? '' : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>') };
   }
   panel.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !view) return;
@@ -83,6 +83,7 @@
     if (b.dataset.loto === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${m.short}: your lock and a tag saying "${prof.name}, do not operate" are on the disconnect.`, 'ok'); }
     if (b.dataset.loto === 'unlock') { L.lock = false; L.tried = false; toast(m.short + ': your lock is off. The disconnect is still OFF.'); }
     if (b.dataset.fix) doFix(m, view.part, b.dataset.fix);
+    if (b.dataset.op && view.kind === 'part') { const op = (F.PARTS[m.id][view.part].ops || []).find(o => o[0] === b.dataset.op); if (op && !(op[3] && op[3].loto && SH.active && !work(m))) { op[2](m); toast(m.short + ': ' + op[1].replace(/ \(.*\)$/, '') + '.', 'ok'); } }
     render();
   });
 
@@ -90,13 +91,22 @@
   const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false };
   P.shift = SH;
   const COUNTS = { 1: 2, 2: 3 + (Math.random() < 0.5 ? 1 : 0), 3: 5 };
+  // What the line makes, for the operators' words ("cannot see the bottles")
+  function itemsOf(m) { const LB = m.line && m.line.opts && m.line.opts.labels; return LB && LB.items ? { items: LB.items } : { items: { packaging: 'cases', bottling: 'bottles' }[G.PLANT] || 'boxes' }; }
   function plan() {
     const pool = FL.filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5);
-    const n = Math.min(COUNTS[LEVEL], pool.length), chosen = [];
+    // About half the calls are faults in the 24 V wiring of a machine on this shift (a loose screw, a dead sensor, a burnt coil...)
+    const cells = new Set(FL.map(f => f.cell));
+    const circ = WR ? G.MACHINES.filter(m => cells.has(m.id)).flatMap(m => WR.circuitFaults(m, itemsOf(m)).filter(f => f.level <= LEVEL)).sort(() => Math.random() - 0.5) : [];
+    const n = Math.min(COUNTS[LEVEL], pool.length + circ.length), chosen = [];
+    let nc = Math.min(circ.length, Math.max(1, Math.round(n / 2)));
     // Spread cells out: avoid the same cell twice in a row where possible
-    while (chosen.length < n && pool.length) {
-      const i = pool.findIndex(f => !chosen.length || f.cell !== chosen[chosen.length - 1].cell);
-      chosen.push(pool.splice(i < 0 ? 0 : i, 1)[0]);
+    while (chosen.length < n && (pool.length || circ.length)) {
+      const from = nc > 0 && (Math.random() < 0.5 || !pool.length) ? circ : pool;
+      if (from === circ) nc--;
+      const i = from.findIndex(f => !chosen.length || f.cell !== chosen[chosen.length - 1].cell);
+      chosen.push(from.splice(i < 0 ? 0 : i, 1)[0]);
+      if (!pool.length && !nc && chosen.length < n) nc = 1; // ran out of hand-written calls
     }
     const first = 40, last = SH.len - 200, gap = n > 1 ? (last - first) / (n - 1) : 0;
     chosen.forEach((f, i) => {
@@ -150,6 +160,18 @@
       toast(`${m.short}: done. ${call.f.repairNote || ''} Now remove your lock, restore power and air, and restart the machine.`, 'ok');
     } else wasted(m);
   }
+  // A repair at a point of the circuit (from the meter): lockout first; mending something that was fine costs you.
+  function circuitFix(m, id, label) {
+    if (!work(m)) return;
+    const res = WR.repair(m, id);
+    if (P.sound) P.sound.play('click', m);
+    if (res.none) { wasted(m, (label || 'that part').replace(/^(Replace|Re-terminate and tighten|Tighten|Reseat) /, '').replace(/^the /, 'the ')); return; }
+    toast(`${m.short}: you fixed ${res.fixed.join(', ')}.${/fuse/.test(id) && WR.anyFault(m) ? ' If something is still shorted, it will blow again when the power comes back.' : ''}`, 'ok');
+    const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id);
+    if (call && call.f.fixed && call.f.fixed(m)) { repaired(call, m); toast(`${m.short}: that looks fixed. Remove your lock, restore power and air, and restart the machine.`, 'ok'); }
+  }
+  // Meter hints cost points at the Technician level
+  function charge(pts, why) { if (SH.active && SH.started && !SH.over) penalty(pts, why); }
   function repaired(call, m) {
     call.state = 'repaired'; call.base = CNT(m);
     if (call.f.fix.program) { m.save.plcProg = P.clone(m.plc.program); }
@@ -294,7 +316,7 @@
     inspect(m, part) { if (F.PARTS[m.id] && F.PARTS[m.id][part]) openPanel({ kind: 'part', m, part }); },
     loto(m) { openPanel({ kind: 'loto', m }); },
     isOpen: () => !!view, close,
-    doFix: (m, part, action) => doFix(m, part, action), lotoLine, level: LEVEL, work, wasted,
+    doFix: (m, part, action) => doFix(m, part, action), lotoLine, level: LEVEL, work, wasted, circuitFix, charge,
     start() { if (!SH.active || SH.started) return; SH.started = true; toast(PACKED ? `Plant shift started, ${PR.DIFFS[DIFF].name}. The operators are starting the line. Keep it running for 15 minutes: you are scored on the calls and on the line's OEE.` : `Shift started, ${PR.DIFFS[DIFF].name}. The operators are starting every cell. Keep them running for 15 minutes.`, 'ok'); renderHud(true); },
     endNow: endShift
   };

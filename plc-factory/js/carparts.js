@@ -235,7 +235,8 @@
       starter: program('inspect', { direct: true }), answer: program('inspect'),
       test: { kind: 'run', seconds: 60, script: startOnly,
         checks: s => { const out = outP(s), bad = out.filter(b => partBad(b)).length; return [[out.length + s.rejBad + s.rejGood >= 12, `${out.length + s.rejBad + s.rejGood} parts inspected`, 'Too few parts.'], [bad === 0, 'No bad parts got through', `${bad} bad parts got past the diverter.`], [s.rejGood === 0, 'No good parts rejected', `${s.rejGood} good parts were rejected.`]]; } } }],
-    palletizer: PK.WO.palletizer.map(w => Object.assign({}, w, { id: 'a6a', num: 'WO-11601', title: w.title.replace(/pallet/gi, m => m[0] === 'P' ? 'Rack' : 'rack'), brief: 'Finished brackets arrive from inspection and the robot loads them into shipping racks. ' + w.brief }))
+    palletizer: PK.WO.palletizer.map(w => { const o = PK.reword(w, [[/\bcases\b/g, 'brackets'], [/\bCases\b/g, 'Brackets'], [/\bcase\b/g, 'bracket'], [/\bCase\b/g, 'Bracket'], [/\bpallets\b/g, 'racks'], [/\bpallet\b/g, 'rack'], [/\bPallet\b/g, 'Rack'], [/\bPAL_/g, 'RACK_'], [/\bpalletizer\b/g, 'rack loader'], [/\bwrapper\b/g, 'vision station']]);
+      return Object.assign(o, { id: 'a6a', num: 'WO-11601', from: 'Shipping', brief: 'Finished brackets arrive from inspection and the robot loads them into shipping racks. ' + o.brief }); })
   };
   WO.coil[0].test.Sim = bench('coil');
   WO.press[0].test.Sim = bench('press', 1.4);
@@ -245,7 +246,7 @@
 
   // ---------- Breakdowns ----------
   const V = on => on ? '24 V DC' : '0 V DC';
-  const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, extra || {});
+  const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('a2-align', 'a2', 1, 'Light curtain knocked out of line', 'The press has stopped with its amber light on. Nobody is near it.',
       'LC_A and LC_B (I:0/3, I:0/4) are both off with nobody in the curtain. A forklift clipped the receiver column. Lock out, realign the curtain until both channel LEDs are green.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
@@ -270,7 +271,7 @@
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
-    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat(s.next() ? [['Handshake wire at the next machine\'s READY terminal', V(s.next().readyOut)]] : []); } });
+    meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat(s.next() ? [['Handshake wire at the next machine\'s READY terminal', V(s.next().readyOut)]] : []); } });
   const part2 = (name, act, bad, good, meter) => ({ name, actions: act, look: s => bad(s) || good(s), meter });
   const PB = {
     coil: { loopsw: part2('Loop pit sensors', [['clean', 'Clean the sensor'], ['replace', 'Replace the sensor']], s => s.flt.loopSw && 'The LOOP_HIGH sensor lens is coated in oil and dust.', () => 'Both loop sensors are clean; their LEDs follow the strip.', s => [['LOOP_LOW', V(s.inputs()[2])], ['LOOP_HIGH', V(s.inputs()[3])], ['Loop depth', Math.round(s.loop * 100) + ' %']]),
@@ -285,7 +286,7 @@
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_GUN', 2], ['EXHAUST_OK', 3], ['DS_READY', 7]]) },
     inspect: { encoder: part2('Belt encoder', [['tighten', 'Tighten the coupling'], ['replace', 'Replace the encoder']], s => s.flt.enc && 'The coupling set screw is loose: the encoder shaft slips behind the belt pulley.', () => 'The coupling is tight.', s => [['ENCODER', V(s.inputs()[4])]]),
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_CAM', 2], ['BAD', 3], ['ENCODER', 4], ['DS_READY', 7]]) },
-    palletizer: PK.PARTS.k7
+    palletizer: Object.assign({}, PK.PARTS.k7, { pallet: Object.assign({}, PK.PARTS.k7.pallet, { name: 'Rack and its load' }) })
   };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['a' + (i + 1)] = PB[t]; });
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);

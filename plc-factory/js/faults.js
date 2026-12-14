@@ -50,7 +50,7 @@
       call: 'Cell 1 will not start. The operator says START does nothing.',
       hint: 'STOP_PB (I:0/1) is off even though nobody is pressing STOP. Measure at the pushbuttons and at the PLC terminal to find where the 24 V gets lost.',
       fix: { part: 'panel', action: 'rewire' },
-      inject(m) { m.sim.flt.stopWire = true; }, repair(m) { m.sim.flt.stopWire = false; } },
+      inject(m) { m.sim.flt.stopWire = true; }, repair(m) { m.sim.flt.stopWire = false; }, fixed(m) { return !m.sim.flt.stopWire; } },
     { id: 'c2-air', print: 'I:0/6', cell: 'c2', level: 1, title: 'Air supply shut off',
       call: 'Cell 2: the red light is on and tall boxes are going to shipping.',
       hint: 'AIR_OK (I:0/6) is off. Someone closed the hand valve on the air supply. Open it, then press STOP and START to clear the fault.',
@@ -65,7 +65,7 @@
       call: 'Cell 2: the red light is on and tall boxes are going to shipping, but the air is on.',
       hint: 'The PLC turns on O:0/1 but the cylinder never moves, and AIR_OK is on. Force O:0/1 and watch the cylinder, then measure at the solenoid. The coil has burnt out.',
       fix: { part: 'sol', action: 'replace' },
-      inject(m) { m.sim.flt.solBurnt = true; }, repair(m) { m.sim.flt.solBurnt = false; } },
+      inject(m) { m.sim.flt.solBurnt = true; }, repair(m) { m.sim.flt.solBurnt = false; }, fixed(m) { return !m.sim.flt.solBurnt; } },
     { id: 'c3-cup', print: 'I:0/7', cell: 'c3', level: 2, title: 'Torn vacuum cup',
       call: 'Cell 3: boxes keep dropping off the gantry on the way to the pallet.',
       hint: 'VAC_OK (I:0/7) comes on, then drops out while the box is moving. Look at the vacuum cup. It is torn.',
@@ -104,7 +104,7 @@
       call: 'Cell 1: every now and then a box runs into the packer late, or the belt stutters. It comes and goes.',
       hint: 'Watch PE1 (I:0/2) in the I/O table while a box sits in front of it: the light flickers off and on. A flickering input usually means a loose connection. Reseat the connector at the sensor.',
       fix: { part: 'pe1', action: 'reseat' },
-      inject(m) { elec(m).flicker = 2; }, repair(m) { elec(m).flicker = null; } },
+      inject(m) { elec(m).flicker = 2; }, repair(m) { elec(m).flicker = null; }, fixed(m) { return elec(m).flicker == null; } },
     { id: 'c4-coupling', cell: 'c4', level: 2, title: 'Worn agitator coupling',
       call: 'Cell 4: quality says the last batch was not mixed, but the agitator motor is running.',
       hint: 'The PLC turns on AGITATOR and the motor hums, but the blades in the tank are not turning. Listen at the top of the tank and look at the coupling between the motor and the shaft.',
@@ -161,36 +161,18 @@
       inject(m) { elec(m).psuLow = true; }, repair(m) { elec(m).psuLow = false; }, fixed(m) { return !elec(m).psuLow; } }
   ];
 
-  // ---------- Electrical layer between the field and the PLC (fuses, cards, supply, connectors) ----------
-  // m.elec: f2 (input fuse blown), f3 (output fuse blown), deadOut (output index with a dead card point),
-  // flicker (input index with a loose connector), short (cable shorted to 0V: blows F2), psuLow (supply sags).
-  function elec(m) { return m.elec || (m.elec = { f2: false, f3: false, deadOut: null, flicker: null, short: false, psuLow: false, dip: 0, fl: 0, flT: 0, shortT: 0 }); }
+  // ---------- Electrical layer: the 24 V control wiring between the field and the PLC (wiring.js) ----------
+  // m.elec keeps the fuses, supply and older fault flags; wiring.js works out what every point carries.
+  const W = () => P.wiring || (root.PLCF && root.PLCF.wiring);
+  function elec(m) { return W().elec(m); }
   // Supply voltage right now (with the main disconnect on)
-  function psuV(m) { const e = elec(m); return e.psuLow ? (e.dip > 0 ? 15.5 : 19.2) : 24.1; }
-  function step(m, dt) {
-    const e = elec(m);
-    const on = !m.loto || m.loto.power !== false;
-    if (e.short && on && !e.f2) { e.shortT += dt; if (e.shortT > 0.4) { e.f2 = true; e.shortT = 0; if (m.sim.events) m.sim.events.push('Bang. Fuse F2 blew again.'); } } else e.shortT = 0;
-    if (e.psuLow && on) { e.dip -= dt; if (e.dip < -2 - Math.random() * 5) e.dip = 0.25 + Math.random() * 0.3; }
-    if (e.flicker != null) { e.flT -= dt; if (e.flT <= 0) { e.fl = !e.fl && Math.random() < 0.5; e.flT = e.fl ? 0.1 + Math.random() * 0.3 : 1.2 + Math.random() * 2.5; } }
-  }
-  // Inputs as the PLC card sees them
-  function elecIn(m, raw, dt) {
-    const e = elec(m); step(m, dt || 0.01);
-    if (e.f2) return raw.map(() => false);
-    return raw.map((v, i) => {
-      if (e.flicker === i && e.fl) return !v; // a loose connector makes and breaks: the signal glitches both ways
-      if (!v) return false;
-      if (e.psuLow && e.dip > 0 && (i % 2 === 0)) return false;
-      return true;
-    });
-  }
-  // Outputs as they reach the field devices
-  function elecOut(m, out) {
-    const e = elec(m);
-    if (e.f3) return out.map(() => false);
-    return out.map((v, i) => !!v && e.deadOut !== i && !(e.psuLow && e.dip > 0 && i % 2 === 1));
-  }
+  function psuV(m) { return W().psuV(m); }
+  // Inputs as the PLC card sees them (dt: seconds since the last scan)
+  function elecIn(m, raw, dt) { return W().inputs(m, raw, dt); }
+  // Outputs as they reach the field devices (dt 0 = just looking, nothing heats up)
+  function elecOut(m, out, dt) { return W().outputs(m, out, dt); }
+  // Voltage at a point of the circuit, for the part descriptions
+  const at = (m, node, on) => (m && W() && node ? W().volts(m, node) : V(on));
 
   // What each inspectable part looks like up close, what the meter reads, and what you can do to it.
   const PARTS = {
@@ -203,7 +185,7 @@
         meter: s => [['Motor current', s.current.toFixed(1) + ' A']] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: s => s.flt.stopWire ? 'A wire is hanging loose under terminal I:0/1. Its screw has backed out.' : 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return [['PLC terminal I:0/0 START', V(i[0])], ['PLC terminal I:0/1 STOP', V(i[1])], ['PLC terminal I:0/2 PE1', V(i[2])], ['PLC terminal I:0/3 OL_OK', V(i[3])], ['STOP button contact (at the pushbutton box)', V(!s.stopHeld)]]; } }
+        meter: (s, m) => { const i = s.inputs(); return [['PLC terminal I:0/0 START', at(m, 'I:0/0', i[0])], ['PLC terminal I:0/1 STOP', at(m, 'I:0/1', i[1])], ['PLC terminal I:0/2 PE1', at(m, 'I:0/2', i[2])], ['PLC terminal I:0/3 OL_OK', at(m, 'I:0/3', i[3])], ['STOP button contact (at the pushbutton box)', at(m, m && W().nodeAt(m, 'I:0/1', 'dev'), !s.stopHeld)]]; } }
     },
     c2: {
       petall: { name: 'PE_TALL high photo-eye', actions: [['realign', 'Realign'], ['clean', 'Clean the lens'], ['replace', 'Replace the sensor']],
@@ -214,7 +196,7 @@
         meter: s => [['Coil terminals', V(s.sol)], ['Coil resistance (power off)', s.flt.solBurnt ? 'open circuit' : '480 Ω']] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return ['START', 'STOP', 'PE_TALL', 'PE_PUSH', 'CYL_HOME', 'CYL_EXT', 'AIR_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]); } }
+        meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'PE_TALL', 'PE_PUSH', 'CYL_HOME', 'CYL_EXT', 'AIR_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }
     },
     c3: {
       cup: { name: 'Vacuum cup', actions: [['replace', 'Replace the vacuum cup']],
@@ -228,7 +210,7 @@
         meter: s => [['Switch output', V(s.head.z >= 1.895 && !s.flt.headSw)]] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return ['START', 'STOP', 'BOX_AT_PICK', 'AT_PICK', 'AT_PLACE', 'HEAD_UP', 'HEAD_DOWN', 'VAC_OK', 'PAL_IN_POS', 'CURTAIN_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]); } }
+        meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'BOX_AT_PICK', 'AT_PICK', 'AT_PLACE', 'HEAD_UP', 'HEAD_DOWN', 'VAC_OK', 'PAL_IN_POS', 'CURTAIN_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }
     },
     c5: {
       belt: { name: 'Labeler belt', actions: [['clearjam', 'Clear the jam']],
@@ -239,7 +221,7 @@
         meter: s => [['Tamp valve coil', s.out[2] ? '24 V' : '0 V'], ['TAMP_HOME reed switch', s.tamp < 0.05 ? '24 V' : '0 V']] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return ['START', 'STOP', 'PE_BOX', 'VFD_OK', 'AT_SPEED', 'TAMP_HOME', 'LABEL_LOW', 'RESET'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]); } }
+        meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'PE_BOX', 'VFD_OK', 'AT_SPEED', 'TAMP_HOME', 'LABEL_LOW', 'RESET'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }
     },
     c6: {
       heater: { name: 'Tunnel heater elements', actions: [['replace', 'Replace the burnt element']],
@@ -250,18 +232,22 @@
         meter: s => [['Safety relay output (GUARD_OK)', V(s.guardOK())], ['Door', s.guardOpen ? 'Open' : 'Closed']] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return ['START', 'STOP', 'PE_SEAL', 'BAR_UP', 'GUARD_OK', 'RESET'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]); } }
+        meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'PE_SEAL', 'BAR_UP', 'GUARD_OK', 'RESET'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }
     },
     c4: {
       agit: { name: 'Agitator motor and coupling', actions: [['coupling', 'Replace the coupling'], ['replace', 'Replace the motor']],
         look: (s, m) => s.flt.coupling ? (s.out[2] ? 'The motor fan is spinning, but the shaft below the coupling is standing still. The rubber spider in the coupling is chewed to bits.' : 'The rubber spider in the coupling is chewed to bits. There is black rubber dust on the tank lid.') : 'The coupling is tight and the rubber spider is in good shape.',
         meter: s => [['Motor current', s.out[2] ? (s.flt.coupling ? '1.1 A (no load)' : '3.0 A') : '0 A']] },
+      drain: { name: 'Drain valve and manual bypass', actions: [],
+        ops: [['bypass', 'Open the manual drain bypass (closes itself below 700 L)', m => { m.sim.bypass = true; }]],
+        look: s => `The tank holds ${Math.round(s.level)} L.${s.bypass ? ' The bypass hand valve is open and product is running to the drain.' : s.level >= 950 ? ' That is above the overflow switch: the PLC will not reset the fault until the level is below 950 L. Open the bypass to drain it down.' : ''}`,
+        meter: s => [['Level', Math.round(s.level) + ' L'], ['Drain valve coil (O:0/1)', V(s.out[1])]] },
       temp: { name: 'Temperature transmitter', actions: [['replace', 'Replace the sensor'], ['recal', 'Recalibrate']],
         look: s => s.flt.tempDead ? 'The sensor cable is crushed flat where it enters the tank. The display shows -50.0 °C.' : 'Cable and fitting look good.',
         meter: s => [['4-20 mA loop current', s.flt.tempDead ? '0.0 mA (open circuit)' : (4 + 16 * Math.max(0, Math.min(150, s.temp)) / 150).toFixed(1) + ' mA']] },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
-        meter: s => { const i = s.inputs(); return ['START', 'STOP', 'LVL_LOW', 'LVL_HIGH', 'OVERFLOW_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]); } }
+        meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'LVL_LOW', 'LVL_HIGH', 'OVERFLOW_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }
     }
   };
 

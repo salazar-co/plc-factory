@@ -332,7 +332,8 @@
       starter: program('bagger', { blind: true }), answer: program('bagger'),
       test: { kind: 'run', seconds: 70, script: startOnly,
         checks: s => { const out = outL(s), sq = out.filter(b => b.squashed).length, nb = out.filter(b => !b.bagged).length; return [[out.length >= 15, `${out.length} loaves bagged`, `Only ${out.length} loaves came through.`], [sq === 0, 'No squashed loaves', `${sq} loaves were squashed into closed bags.`], [nb === 0, 'Every loaf bagged', `${nb} loaves left without a bag.`]]; } } }],
-    palletizer: PK.WO.palletizer.map(w => Object.assign({}, w, { id: 'd7a', num: 'WO-9701', title: w.title.replace(/pallet/gi, m => m[0] === 'P' ? 'Tray stack' : 'tray stack'), brief: 'Bagged loaves arrive from the bagger and the robot stacks them into bread trays. ' + w.brief }))
+    palletizer: PK.WO.palletizer.map(w => { const o = PK.reword(w, [[/\bcases\b/g, 'loaves'], [/\bCases\b/g, 'Loaves'], [/\bcase\b/g, 'loaf'], [/\bCase\b/g, 'Loaf'], [/\bpallet conveyor\b/g, 'tray conveyor'], [/\bpallets\b/g, 'tray stacks'], [/\bpallet\b/g, 'tray stack'], [/\bPallet\b/g, 'Tray stack'], [/\bPAL_/g, 'TRAY_'], [/\bpalletizer\b/g, 'tray stacker'], [/\bwrapper\b/g, 'bagger']]);
+      return Object.assign(o, { id: 'd7a', num: 'WO-9701', from: 'Dispatch', brief: 'Bagged loaves arrive from the bagger and the robot stacks them into bread trays. ' + o.brief }); })
   };
   WO.mixer[0].test.Sim = bench('mixer');
   WO.proofer[0].test.Sim = bench('proofer');
@@ -343,7 +344,7 @@
 
   // ---------- Breakdowns ----------
   const V = on => on ? '24 V DC' : '0 V DC';
-  const fl = (id, cell, level, title, call, hint, part, action, key, extra) => Object.assign({ id, print: extra && extra.print || 'I:0/2', cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, extra || {});
+  const fl = (id, cell, level, title, call, hint, part, action, key, extra) => Object.assign({ id, print: extra && extra.print || 'I:0/2', cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('d1-bridge', 'd1', 1, 'Flour bridged in the silo', 'The mixer has stopped making dough. The flour valve is open but the bowl is not filling.',
       'FLOUR (O:0/1) is on, WEIGHT is not rising. Damp flour has bridged over the silo outlet. Lock out, then use the silo air pad / rap the cone to break the bridge.', 'silo', 'clear', 'bridge', { print: 'O:0/1' }),
@@ -370,7 +371,7 @@
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
-    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat([['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]]); } });
+    meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat([['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]]); } });
   const PB = {
     mixer: { silo: { name: 'Flour silo outlet', actions: [['clear', 'Break the bridge (air pad)']],
         look: s => s.flt.bridge ? 'The flour has packed into an arch over the outlet. Nothing falls when the valve opens.' : 'Flour flows freely when the valve opens.', meter: s => [['FLOUR valve coil', V(s.out[1])]] },
@@ -396,7 +397,7 @@
     bagger: { bagmag: { name: 'Bag magazine', actions: [['clear', 'Reseat the bag stack']],
         look: s => s.flt.mag ? 'The bag stack has slipped off its guide pins; the sensor sees nothing.' : `The stack is on its pins. About ${s.bags} bags left.`, meter: s => [['BAGS_OK', V(s.inputs()[4])]] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_LOAF', 2], ['BAG_OPEN', 3], ['BAGS_OK', 4], ['DS_READY', 7]]) },
-    palletizer: PK.PARTS.k7
+    palletizer: Object.assign({}, PK.PARTS.k7, { pallet: Object.assign({}, PK.PARTS.k7.pallet, { name: 'Tray stack' }) })
   };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['d' + (i + 1)] = PB[t]; });
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);

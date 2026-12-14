@@ -4,8 +4,10 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, wiring, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
+//   node run-all.js --all-circuits  run every training circuit breakdown and 4 per plant machine end to end (slow)
+//   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
 //
 // Exit code 0 = everything passed. Anything else = at least one check failed (or the browser test could not run).
 'use strict';
@@ -17,8 +19,10 @@ const args = process.argv.slice(2);
 const opt = k => { const a = args.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : null; };
 const ONLY = opt('only') ? opt('only').split(',') : null;
 const PLANT = opt('plant');
-const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines')) && (g !== 'browser' || args.includes('--browser')));
+const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring')) && (g !== 'browser' || args.includes('--browser')));
 const wantPlant = p => !PLANT || PLANT === p;
+const ALLC = args.includes('--all-circuits');
+const FAULT_IDS = opt('fault') ? opt('fault').split(',') : null;
 
 const results = [];
 function check(group, name, pass, note) {
@@ -113,7 +117,7 @@ function buildJobs() {
 // Each cell runs 70 s, breaks for 90 s, then gets the fix and up to 150 s to run again (the operator presses STOP,
 // RESET and START). A symptom is lost output or bad product, or something a tech would see change on the cell's I/O.
 function trainingFaults() {
-  const mk = id => { const plc = new P.PLC(); const prog = F.goodProgram(id, P); plc.load(prog); plc.mode = 'RUN'; return { id, sim: new (P.TRAINING_CELLS.find(c => c.id === id).Sim)(), plc, prog }; };
+  const mk = id => { const plc = new P.PLC(); const prog = F.goodProgram(id, P); plc.load(prog); plc.mode = 'RUN'; const c = P.TRAINING_CELLS.find(x => x.id === id); return { id, short: id, io: c.io, sim: new c.Sim(), plc, prog }; };
   const run = (m, sec, ops, sig, each) => {
     for (let i = 0; i < sec * 100; i++) {
       const t = i / 100; if (ops) ops(m, t);
@@ -130,7 +134,7 @@ function trainingFaults() {
   const afterFix = (m, t) => {
     m.sim.stopHeld = t >= 0.5 && t < 0.8;
     if (['c3', 'c5', 'c6'].includes(m.id)) m.sim.resetHeld = t >= 0.9 && t < 1.05;
-    if (m.id === 'c4') { if (t > 1.2) mixOp(m, t); } else m.sim.startHeld = t >= 1.1 && t < 1.4;
+    if (m.id === 'c4') { if (t < 0.3 && m.sim.level >= 950) m.sim.bypass = true; if (t > 1.2) mixOp(m, t); } else m.sim.startHeld = t >= 1.1 && t < 1.4; // an overfilled mixer is drained by hand first
   };
   // what the player does for faults that are fixed by a setting or the program, not a part
   const playerFix = {
@@ -142,7 +146,14 @@ function trainingFaults() {
     'c4-prog': m => { m.plc.program.rungs.find(x => x.out.op === 'TON' && x.out.pre === 1000).out.pre = 10000; }
   };
   const normal = {};
-  for (const f of F.FAULTS) {
+  // circuit breakdowns from the wiring model: one cause on every circuit a shift can break, cycling through the causes
+  const circ = [];
+  P.TRAINING_CELLS.forEach((c, ci) => {
+    const list = P.wiring.circuitFaults({ id: c.id, short: c.id, io: c.io }), loops = [...new Set(list.map(f => f.print))];
+    loops.forEach((a, li) => { const mine = list.filter(f => f.print === a && f.cause !== 'conn'); if (ALLC) circ.push(...mine); else circ.push(mine[(li * 3 + ci) % mine.length]); });
+  });
+  const tList = FAULT_IDS ? F.FAULTS.concat(P.TRAINING_CELLS.flatMap(c => P.wiring.circuitFaults({ id: c.id, short: c.id, io: c.io }))).filter(f => FAULT_IDS.includes(f.id)) : F.FAULTS.concat(circ);
+  for (const f of tList) {
     if (!P.TRAINING_CELLS.some(c => c.id === f.cell)) continue;
     const op = f.cell === 'c4' ? mixOp : startAt([1]);
     if (!normal[f.cell]) { P.seed(7); const n = mk(f.cell); run(n, 70, op); const c0 = F.counters(n); normal[f.cell] = sigNew(); run(n, 90, f.cell === 'c4' ? mixOp : null, normal[f.cell]); normal[f.cell].count = [c0, F.counters(n)]; }
@@ -155,12 +166,13 @@ function trainingFaults() {
     run(m, 90, f.cell === 'c4' ? mixOp : null, sig);
     const lost = !F.runningOK(m, base0), io = sigDiff(normal[f.cell], sig);
     f.repair(m); if (playerFix[f.id]) playerFix[f.id](m);
+    if (f.circuit) { const e = F.elec(m); e.f2 = false; e.f3 = false; } // a shorted wire or coil also blew its fuse: the tech replaces it
     if (m.sim.ol && m.sim.ol.tripped) { run(m, 20, null); m.sim.ol.heat = 0; m.sim.resetOverload(); }
     // after the fix: anything already damaged may still come out bad, so count from the last bad one
     let base = F.counters(m), when = null;
     run(m, 150, afterFix, null, (x, t) => { const c = F.counters(x); if (c.bad > base.bad) base = c; if (F.runningOK(x, base)) { when = Math.round(t); return true; } return false; });
     const fixedFn = f.fixed ? f.fixed(m) : true;
-    check('training fault', f.id, (lost || io) && when !== null && fixedFn !== false,
+    check(f.circuit ? 'circuit fault' : 'training fault', f.id, (lost || io) && when !== null && fixedFn !== false,
       `symptom ${lost ? 'lost output' : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${when !== null ? 'yes, ' + when + ' s' : 'NO'}`);
   }
 }
@@ -181,8 +193,10 @@ function plantRun(MOD, f) {
     if (i === INJ * 100) { if (f) f.inject(m); out.before = MOD.counters(m); }
     if (i === REP * 100) {
       out.during = MOD.counters(m);
-      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; }
+      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; if (f.circuit) F.elec(m).f2 = false; }
       for (const x of M) x.sim.clearJam();
+      // like a crew would: a stack the PLC has under-counted (missed PLACED signals) comes off by hand
+      for (const x of M) if (x.sim.pallet && x.sim.pallet.state === 'in' && x.sim.pallet.cases >= 8 && x.plc.C[0].acc < 8) MOD.PARTS[x.id].pallet.ops[0][2](x);
       starts.push(REP + 1); base = MOD.counters(m);
     }
     for (const x of M) {
@@ -202,19 +216,23 @@ function plantRun(MOD, f) {
 function plants() {
   for (const [name, MOD] of Object.entries(P.PLANT_MODS)) {
     if (!wantPlant(name)) continue;
+    if (FAULT_IDS && !MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m))).some(f => FAULT_IDS.includes(f.id))) continue;
     const t0 = Date.now();
     const normal = plantRun(MOD, null);
     if (want('lines')) check('line run', name, normal.oee >= 0.35 && normal.end.bad === 0 && normal.incidents === 0,
       `OEE ${pct(normal.oee)}, good ${normal.end.a}, bad ${normal.end.bad}, safety incidents ${normal.incidents}`);
     if (want('faults')) {
       const nd = normal.during.a - normal.before.a;
-      for (const f of MOD.FAULTS) {
+      const circ = MOD.machines().flatMap((m, i) => { const list = P.wiring.circuitFaults(m).filter(f => f.cause !== 'conn'); return (ALLC ? [0, 11, 23, 37] : [0]).map(o => list[(i * 7 + 3 + o) % list.length]); });
+      const pList = FAULT_IDS ? MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m))).filter(f => FAULT_IDS.includes(f.id)) : MOD.FAULTS.concat(circ);
+      if (FAULT_IDS && !pList.length) continue;
+      for (const f of pList) {
         const r = plantRun(MOD, f), fd = r.during.a - r.before.a, bad = r.during.bad - r.before.bad;
         // a symptom: less good product or bad product (while broken, or over the whole run as damaged product
         // works its way down the line), or something a tech would see change on the broken machine's I/O
         const lost = fd < 0.85 * nd || bad > 0 || r.end.a < 0.9 * normal.end.a || r.end.bad > normal.end.bad;
         const io = lost ? '' : sigDiff(normal.sig[f.cell], r.sig[f.cell]);
-        check('plant fault', f.id, (lost || io) && r.ok !== undefined,
+        check(f.circuit ? 'circuit fault' : 'plant fault', f.id, (lost || io) && r.ok !== undefined,
           `symptom ${lost ? `lost output (good ${fd} vs ${nd} normally, bad +${bad})` : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${r.ok !== undefined ? 'yes, ' + r.ok + ' s' : 'NO'}`);
       }
     }
@@ -230,6 +248,7 @@ function browser() {
 
 if (want('wo')) time('work orders', () => { if (wantPlant('training')) trainingWOs(); plantWOs(); });
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
+if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('faults') && wantPlant('training')) time('training breakdowns', trainingFaults);
 if (want('lines') || want('faults')) plants();
 if (want('browser')) browser();

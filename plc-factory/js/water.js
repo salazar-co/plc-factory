@@ -332,7 +332,7 @@
 
   // ---------- Breakdowns ----------
   const V = on => on ? '24 V DC' : '0 V DC';
-  const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, extra || {});
+  const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('w1-p1trip', 'w1', 1, 'Raw water pump 1 tripped', 'Intake alarm: pump 1 tripped. The wet well is climbing.',
       'P1_OK (I:0/2) is off: the pump 1 overload has tripped. A rag has wrapped round the impeller. Lock out, clear the impeller, reset the overload.', 'pump1', 'clear', 'p1trip', 'I:0/2'),
@@ -359,7 +359,7 @@
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next unit (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
-    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat(s.next() ? [['Handshake wire at the next unit\'s READY terminal', V(s.next().readyOut)]] : []); } });
+    meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat(s.next() ? [['Handshake wire at the next unit\'s READY terminal', V(s.next().readyOut)]] : []); } });
   const sensor = (name, act, bad, good, meter) => ({ name, actions: act, look: s => bad(s) ? bad(s) : good(s), meter });
   const PB = {
     intake: { pump1: sensor('Raw water pump 1', [['clear', 'Clear the impeller and reset'], ['replace', 'Replace the pump']], s => s.flt.p1trip && 'The overload has tripped. With the pump locked out you find a rag wound round the impeller.', () => 'The pump runs smoothly.', s => [['P1_OK', V(!s.flt.p1trip)]]),

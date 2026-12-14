@@ -67,7 +67,9 @@
         <h3>Building ladder logic</h3>
         <p>Drag a piece like “Is it on?” onto a green spot, then pick its signal by name. Branch makes an OR path. Step 1 rung runs the PLC in slow motion so you can watch the power flow. Glossary explains every word.</p>
         <h3>At the machine</h3>
-        <p>Press the real START and STOP buttons, open air valves, and watch the stack light and the readout at the top left. Overview shows the whole floor.</p></div>`, paused ? 'pause' : 'home');
+        <p>Press the real START and STOP buttons, open air valves, and watch the stack light and the readout at the top left. Overview shows the whole floor.</p>
+        <h3>Finding a fault with the meter</h3>
+        <p>Open the control panel or the prints. The meter has a red and a black lead: tap a ring (a test point) to put the waiting lead there. Leave black on 0V and move red along the circuit, from the fuse out to the device and back to the PLC card. Where the 24 V stops is where the fault is. <b>Ω continuity</b> (ohms) only works with the machine locked out. <b>Where next?</b> tells you where to measure, not what is broken. When you find it, lock out and pick the repair under <b>Work at this point</b>. In free play, <b>Practice fault</b> breaks something for you to find.</p></div>`, paused ? 'pause' : 'home');
     },
     settings() {
       const SO = P.sound ? P.sound.settings() : null;

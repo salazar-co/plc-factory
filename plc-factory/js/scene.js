@@ -692,6 +692,8 @@
       const dInd = box(0.16, 0.02, 0.03, mat(0xd42020)); g.add(at(dInd, TX - 0.75, 0.46, TZ));
       g.add(at(box(0.5, 0.01, 0.5, mat(0x222222)), TX - 1.7, 0.006, TZ));
       this.label(g, 'Drain valve', 'O:0/1', TX - 0.75, 0.85, TZ + 0.5);
+      g.add(at(cyl(0.035, 0.035, 0.12, mat(0xd42020), 10), TX - 1.15, 0.36, TZ)); // bypass hand valve
+      this.hit(g, m.id, 'inspect:drain', 0.35, TX - 0.95, 0.35, TZ + 0.1, 'Inspect the drain valve and its manual bypass');
       // Level switches on the front of the tank
       const lvl = (frac, name) => { const y = Y0 + frac * H; g.add(at(box(0.08, 0.06, 0.12, dark), TX, y, TZ + R + 0.06)); const l = at(led(0.014, 0x221a00), TX + 0.06, y + 0.02, TZ + R + 0.12); g.add(l); this.label(g, name, '', TX + 0.75, y, TZ + R + 0.1); return l; };
       const lLow = lvl(S4.LOW / S4.CAP, 'LVL_LOW I:0/2'), lHigh = lvl(S4.HIGH / S4.CAP, 'LVL_HIGH I:0/3'), lOver = lvl(S4.OVERFLOW / S4.CAP, 'OVERFLOW I:0/4');
@@ -1319,7 +1321,8 @@
         v.arm.add(at(box(0.12, 0.12, 1.2, mat(0xe67e22)), 0, 0, 0.6)); v.grip = box(0.3, 0.1, 0.3, dark); v.arm.add(at(v.grip, 0, -0.15, 1.2));
         v.pal = new THREE.Group(); g.add(v.pal); v.pal.add(at(box(1.2, 0.14, 1.0, mat(0x9c7a4b)), 0, 0.07, 0));
         g.add(at(box(1.6, 0.1, 1.2, steel), 3.0, 0.05, -1.4)); this.label(g, 'Pallet', 'PAL_CONV O:0/2', 3.0, 1.4, -1.6);
-        this.hit(g, m.id, 'clearjam', 0.9, 3.0, 0.4, -1.4, 'Clear a dropped case');
+        this.hit(g, m.id, 'clearjam', 0.45, 3.0, 0.25, -0.6, 'Clear a dropped case');
+        this.hit(g, m.id, 'inspect:pallet', 0.45, 3.0, 0.75, -1.5, 'Look at the pallet and its stack');
         g.add(at(box(0.04, 0.4, 0.04, steel), 2.1, 0.2, -1.4)); g.add(at(box(0.07, 0.1, 0.06, mat(0x222831)), 2.1, 0.42, -1.4));
         this.label(g, 'PAL_PRESENT', 'I:0/4', 2.1, 0.8, -1.4); this.hit(g, m.id, 'inspect:paleye', 0.3, 2.1, 0.42, -1.4, 'Inspect the PAL_PRESENT photo-eye');
         eyes.push(pe(4.6, 'I:0/2', 'PE_PICK'));

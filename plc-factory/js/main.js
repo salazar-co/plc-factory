@@ -63,7 +63,7 @@
   // Output terminals to the machine. With the main disconnect off, nothing gets power.
   function drive(m) {
     if (m.sim.dumped !== undefined) m.sim.dumped = m.loto.dumped;
-    m.sim.applyOutputs(m.loto.power ? (P.faults ? P.faults.elecOut(m, m.plc.out()) : m.plc.out()) : ZERO);
+    m.sim.applyOutputs(m.loto.power ? (P.faults ? P.faults.elecOut(m, m.plc.out(), SCAN_MS / 1000) : m.plc.out()) : ZERO);
     if (m.sim.setAO) m.sim.setAO(m.loto.power && m.plc.AO ? m.plc.AO : ZERO.map(() => 0));
   }
 

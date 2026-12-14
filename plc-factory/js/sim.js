@@ -36,7 +36,7 @@
     peBlocked() { return this.boxes.some(b => b.state !== 'lift' && Math.abs(b.x - C.PE_X) < C.BOX / 2); }
 
     // Field wiring: what the PLC input terminals see.
-    inputs() { return [this.startHeld, !this.stopHeld && !this.flt.stopWire, this.peBlocked() && !this.flt.peMis, !this.ol.tripped]; }
+    inputs() { return [this.startHeld, !this.stopHeld, this.peBlocked() && !this.flt.peMis, !this.ol.tripped]; }
 
     // Output terminals: O:0/0 pulls in K1, but the overload contact is hardwired in series with the coil.
     applyOutputs(O) {
@@ -317,6 +317,7 @@
       this.agitAngle = 0; this.agitSpeed = 0;
       this.faults = { highStuck: false, leak: false };
       this.flt = {}; // shift faults: tempDead
+      this.bypass = false; // manual drain bypass, opened by hand to get the level back down
       this.batches = 0; this.badBatches = 0; this.spilled = 0; this.dryAgit = 0; this.dryHeat = 0; this.fight = 0; this.maxTemp = S4.AMBIENT;
       this.mix = 0; this.mixHot = 0; this.peakLevel = 0; this.drainTemp = null; this.batchLog = [];
       this.events = []; this._ev = {};
@@ -332,6 +333,7 @@
       const O = this.out, before = this.level;
       if (O[0]) this.level += S4.FILL * dt;
       if (O[1]) this.level = Math.max(0, this.level - S4.DRAIN * dt);
+      if (this.bypass) { this.level = Math.max(0, this.level - S4.DRAIN * dt); if (this.level < S4.HIGH - 100) { this.bypass = false; this.events.push('Manual drain bypass closed: the level is back below the high mark.'); } }
       if (this.faults.leak) this.level = Math.max(0, this.level - 60 * dt);
       if (O[0] && O[1]) this.fight += dt;
       this.once('fight', O[0] && O[1], 'Fill and drain valves are both open. You are pouring product straight down the drain.');
