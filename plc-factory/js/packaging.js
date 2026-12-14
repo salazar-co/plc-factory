@@ -18,6 +18,7 @@
     'I:0/1': { tag: 'STOP_PB', desc: 'Stop pushbutton, red, wired NC (ON when not pressed)' },
     'I:0/5': { tag: 'JAM_OK', desc: 'Jam detect photo-eye, NC (ON when there is no jam)' },
     'I:0/7': { tag: 'DS_READY', desc: 'Handshake relay from the next machine, ON when it is ready for a case' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'CONV', desc: 'Conveyor motor contactor K1' },
     'O:0/4': { tag: 'READY', desc: 'Handshake relay to the machine before, ON when this machine takes cases' },
     'O:0/5': { tag: 'LT_GREEN', desc: 'Stack light green, running' },
@@ -113,7 +114,7 @@
     get loc() { return this.x0; }
     lx(x) { return this.x0 + x; }
     once(key, cond, msg) { if (cond && !this._ev[key]) { this._ev[key] = true; this.events.push(msg); } if (!cond) this._ev[key] = false; }
-    hasAir() { return !this.dumped; }
+    hasAir() { return !this.dumped && !this.sfDump; } // sfDump: the safety dump valve YS1 has vented the air (safety circuit open)
     next() { return this.line.stations[this.idx + 1] || null; }
     prev() { return this.line.stations[this.idx - 1] || null; }
     dsReady() { const n = this.next(); return n ? n.readyOut : !this.dsHold; }
@@ -121,8 +122,9 @@
     at(x, tol) { const a = this.lx(x); return this.line.items.find(b => b.state === 'belt' && Math.abs(b.x - a) <= tol); }
     hold(b) { return this.def && this.def.hold ? this.def.hold(this, b) : false; }
     inputs() {
-      const I = new Array(8).fill(false), T = this.type;
+      const I = new Array(16).fill(false), T = this.type;
       I[0] = this.startHeld; I[1] = !this.stopHeld; I[5] = !this.jam; I[7] = this.dsReady();
+      I[15] = this.safetyOK !== false; // on a bench; in the game the safety layer (safety.js) sets it
       if (T === 'erector') { I[2] = this.pe(4.6); I[3] = this.arm > 0.97; I[4] = this.blanks > 0; }
       if (T === 'loader') { I[2] = this.pe(2.8); I[3] = this.supply && !this.flt.chute; }
       if (T === 'weigher') { I[2] = this.pe(2.3); I[3] = this.pe(3.0); }
@@ -262,14 +264,19 @@
     P.normalizeRung(r); (links || []).forEach(([k, b]) => r.links[k][b] = true); return r;
   }
   const ote = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTE', addr, pre: 0 }, links);
-  const otl = (cm, rows, addr) => rung(cm, rows, { op: 'OTL', addr, pre: 0 });
-  const otu = (cm, rows, addr) => rung(cm, rows, { op: 'OTU', addr, pre: 0 });
+  const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
+  const otu = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTU', addr, pre: 0 }, links);
   const ton = (cm, rows, addr, pre) => rung(cm, rows, { op: 'TON', addr, pre });
-  function runRung(jam) { return rung('Start/stop with seal-in', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1')].concat(jam ? [c('XIC', 'I:0/5')] : []), [c('XIC', 'B3:0/0')]], { op: 'OTE', addr: 'B3:0/0', pre: 0 }, [[0, 0], [0, 1]]); }
+  // SAFETY_OK (I:0/15) is in every seal-in: an E-stop drops RUN, so after the safety reset the machine needs a fresh START
+  // START, STOP, SAFETY_OK (I:0/15) and any extra conditions, sealed in by RUN. With SAFETY_OK in the seal-in, a stop by
+  // the safety circuit drops RUN, so the machine needs a fresh START after RESET.
+  function runRung(jam, extra) { return rung('Start/stop with seal-in', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIC', 'I:0/15')].concat(jam ? [c('XIC', 'I:0/5')] : [], extra || []), [c('XIC', 'B3:0/0')]], { op: 'OTE', addr: 'B3:0/0', pre: 0 }, [[0, 0], [0, 1]]); }
   function lights(jam, amberRow) {
     const R = [ote('Green: running', [[c('XIC', 'B3:0/0')]], 'O:0/5')];
     R.push(ote('Amber: waiting', [amberRow || [c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')]], 'O:0/6'));
-    if (jam) R.push(ote('Red: jammed', [[c('XIO', 'I:0/5')]], 'O:0/7'));
+    // Red: the safety circuit is open (E-stop pressed, guard open, or waiting for the blue RESET), or a jam
+    if (jam) R.push(ote('Red: jammed or safety circuit open', [[c('XIO', 'I:0/5')], [c('XIO', 'I:0/15')]], 'O:0/7', [[0, 0], [0, 1]]));
+    else R.push(ote('Red: safety circuit open (E-stop, guard or waiting for RESET)', [[c('XIO', 'I:0/15')]], 'O:0/7'));
     return R;
   }
   const ready = () => ote('Tell the machine before: ready while my belt runs', [[c('XIC', 'O:0/0')]], 'O:0/4');

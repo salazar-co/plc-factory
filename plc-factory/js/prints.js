@@ -12,6 +12,7 @@
 
   // ---------- Devices from the I/O map (the same circuit the meter reads: wiring.js) ----------
   const WR = P.wiring, devices = m => WR.devices(m);
+  const SF = () => P.safety, hasSF = m => !!(SF() && m && SF().has(m)), NS = m => hasSF(m) ? 4 : 3;
 
   // ---------- Drawing helpers ----------
   const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 13}" fill="${o.c || INK}" text-anchor="${o.a || 'start'}" font-family="${o.f || 'Arial, Helvetica, sans-serif'}"${o.w ? ' font-weight="700"' : ''}>${esc(s)}</text>`;
@@ -74,7 +75,7 @@
 
   // ---------- Sheet 1: power ----------
   function powerSheet(m, D) {
-    let s = sheetFrame(m, 1, 3, 'POWER DISTRIBUTION');
+    let s = sheetFrame(m, 1, NS(m), 'POWER DISTRIBUTION');
     const px = [120, 150, 180], PWR = P.power, B = PWR ? PWR.net(m).B : null, tp = (x, y, id, o) => (B ? TP(m, x, y, id, o) : '');
     const ground = (x, y) => L(x, y, x, y + 8) + L(x - 9, y + 8, x + 9, y + 8) + L(x - 6, y + 12, x + 6, y + 12) + L(x - 3, y + 16, x + 3, y + 16);
     s += T(110, 62, '480 VAC  3 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, 'FROM MCC BUCKET 4B', { s: 10.5 });
@@ -86,9 +87,20 @@
     px.forEach((x, i) => { s += `<path d="M${x} 200 q 10 12 0 24" fill="none" stroke="${INK}" stroke-width="1.6"/>` + L(x, 224, x, 250) + tp(x, 240, 'pw:B' + (i + 1), { mx: -8, ma: 'end', my: 4 }); });
     s += T(200, 216, 'Q1', { w: 1 }) + T(200, 230, `MAIN BREAKER ${B && B.length ? PWR.mainA(m) : 20} A`, { s: 10.5 });
     // Horizontal power bus
-    const by = [270, 290, 310], loads = D.loads, n = loads.length, colW = 190, x0 = 300;
-    px.forEach((x, i) => { s += L(x, 250, x, by[i]) + dot(x, by[i]) + L(x, by[i], x0 + colW * (n + 0.5) + 90, by[i]); });
-    ['L1', 'L2', 'L3'].forEach((t, i) => { s += T(x0 + colW * (n + 0.5) + 96, by[i] + 4, t, { s: 10 }); });
+    const by = [270, 290, 310], loads = D.loads, n = loads.length, colW = 190, x0 = 300, tx = x0 + n * colW + 20;
+    // With a safety circuit, the safety contactors KS1 then KS2 sit in every phase between Q1 and the branch fuses.
+    // The control transformer is fed ahead of them, so the 24 V stays up when the safety circuit drops.
+    const SFT = !!(B && PWR.net(m).safety), busEnd = SFT ? tx - 34 : x0 + colW * (n + 0.5) + 90;
+    const pole = (x, y) => L(x, y - 6, x, y + 6) + L(x + 8, y - 6, x + 8, y + 6);
+    px.forEach((x, i) => {
+      s += L(x, 250, x, by[i]) + dot(x, by[i]);
+      if (!SFT) { s += L(x, by[i], busEnd, by[i]); return; }
+      s += L(x, by[i], 190, by[i]) + pole(190, by[i]) + L(198, by[i], 226, by[i]) + pole(226, by[i]) + L(234, by[i], busEnd, by[i]);
+      s += tp(212, by[i], 'pw:S' + (i + 1), { r: 3.4, mx: 0, my: -6, ma: 'middle' }) + tp(262, by[i], 'pw:H' + (i + 1), { r: 3.4, mx: 0, my: -6, ma: 'middle' });
+    });
+    if (SFT) s += L(194, 260, 194, 318, { d: '3 3', w: 1 }) + L(230, 260, 230, 318, { d: '3 3', w: 1 }) + T(194, 330, 'KS1', { a: 'middle', w: 1, s: 11 }) + T(230, 330, 'KS2', { a: 'middle', w: 1, s: 11 })
+      + T(212, 346, 'SAFETY CONTACTORS', { a: 'middle', s: 9 }) + T(212, 358, 'COILS: SHEET 4', { a: 'middle', s: 9 });
+    ['L1', 'L2', 'L3'].forEach((t, i) => { s += T(busEnd + 6, by[i] + 4, t, { s: 10 }); });
     loads.forEach((ld, j) => {
       const cx = x0 + j * colW, xs = [cx, cx + 20, cx + 40], ref = 103 + j, b = B && B[j], n = j + 1;
       xs.forEach((x, i) => { s += dot(x, by[i]) + L(x, by[i], x, 360); });
@@ -122,8 +134,8 @@
       s += T(cx + 20, 550, ld.load + '  ' + ld.what, { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 566, ld.rating, { a: 'middle', s: 10 });
     });
     // Control power: transformer and 24 V supply
-    const tx = x0 + n * colW + 20;
-    s += dot(tx, by[0]) + dot(tx + 24, by[1]) + L(tx, by[0], tx, 360) + L(tx + 24, by[1], tx + 24, 360);
+    if (SFT) s += dot(px[0], 256) + dot(px[1], 262) + L(px[0], 256, tx, 256) + L(px[1], 262, tx + 24, 262) + L(tx, 256, tx, 360) + L(tx + 24, 262, tx + 24, 360) + T(tx + 32, 254, 'FED AHEAD OF KS1/KS2', { s: 9 });
+    else s += dot(tx, by[0]) + dot(tx + 24, by[1]) + L(tx, by[0], tx, 360) + L(tx + 24, by[1], tx + 24, 360);
     s += Rc(tx - 6, 340, 12, 20, { f: '#fff' }) + Rc(tx + 18, 340, 12, 20, { f: '#fff' }) + T(tx + 36, 354, 'FU1, FU2  3 A', { s: 9.5 });
     s += `<path d="M${tx - 4} 372 q 8 6 16 0 q 8 6 16 0 q 8 6 16 0" fill="none" stroke="${INK}" stroke-width="1.5"/><path d="M${tx - 4} 386 q 8 -6 16 0 q 8 -6 16 0 q 8 -6 16 0" fill="none" stroke="${INK}" stroke-width="1.5"/>` + L(tx, 360, tx, 370) + L(tx + 24, 360, tx + 24, 370);
     s += T(tx + 54, 382, 'T1  480/120 VAC 250 VA', { s: 10 }) + L(tx, 388, tx, 420) + L(tx + 24, 388, tx + 24, 420);
@@ -142,7 +154,7 @@
 
   // ---------- Sheet 2: inputs ----------
   function inputSheet(m, D, hl, marks) {
-    let s = sheetFrame(m, 2, 3, 'PLC INPUTS  I:0');
+    let s = sheetFrame(m, 2, NS(m), 'PLC INPUTS  I:0');
     const rows = D.I, y0 = 160, rowH = Math.min(56, (m.io['I:1.0'] ? 380 : 450) / Math.max(1, rows.length)), mx = 760;
     s += T(70, 54, '+24V DC', { w: 1 }) + T(70, 70, 'FROM PS1 (SH 1)', { s: 10 }) + lineNo(y0 - 46, 200);
     s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  2 A', { s: 10 }) + TP(m, 90, 88, 'F2:L', { mx: -8, ma: 'end' }) + TP(m, 90, 126, '200', { mx: -8, ma: 'end' });
@@ -187,7 +199,7 @@
 
   // ---------- Sheet 3: outputs ----------
   function outputSheet(m, D, hl, marks) {
-    let s = sheetFrame(m, 3, 3, 'PLC OUTPUTS  O:0');
+    let s = sheetFrame(m, 3, NS(m), 'PLC OUTPUTS  O:0');
     const rows = D.O, rowH = Math.min(52, 520 / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
     s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  4 A', { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
     s += TP(m, mx + 55, 72, 'F3:L', { mx: -8, ma: 'end' }) + TP(m, mx + 55, 106, '300', { mx: -8, ma: 'end' }) + TP(m, mx + 75, y0 - 40, 'VDC', { my: -6 });
@@ -210,6 +222,128 @@
     return s;
   }
 
+  // ---------- Sheet 4: the safety circuit ----------
+  // Drawn as a ladder between +24 V (wire 200, after F2) and 0V. The safety relay / safety I/O is shown in parts (dashed
+  // boxes with the same tag): its test outputs on the left of a channel, its inputs on the right, as on a real print.
+  const mush = (x, y) => L(x + 20, y - 9, x + 20, y - 18) + `<path d="M${x + 11} ${y - 18} a9 9 0 0 1 18 0 z" fill="${RED}" stroke="${INK}" stroke-width="1.2"/>`;
+  const posOpen = (x, y) => C(x + 20, y + 15, 5.5, { w: 1.2 }) + `<path d="M${x + 20} ${y + 19} v-7 m-3 3 l3 -3 l3 3" fill="none" stroke="${INK}" stroke-width="1.2"/>`;
+  const pbNO = (x, y, col) => L(x, y, x + 18, y) + L(x + 42, y, x + 60, y) + C(x + 20, y, 2.5) + C(x + 40, y, 2.5) + L(x + 16, y - 8, x + 44, y - 8) + L(x + 30, y - 8, x + 30, y - 18) + `<rect x="${x + 22}" y="${y - 24}" width="16" height="6" fill="${col}" stroke="${INK}" stroke-width="1.1"/>`;
+  const coil = (x, y, t) => C(x, y, 14, { f: '#fff' }) + T(x, y + 4, t, { a: 'middle', s: 10, w: 1 });
+  function safetySheet(m, sel) {
+    const S = SF(), Lo = S.layout(m), G = S.GOOD[Lo.glx ? 'glx' : 'gsr'];
+    let s = sheetFrame(m, 4, 4, 'SAFETY CIRCUIT');
+    const XL = 80, XR = 1010, y0 = 112, rh = 48, LX = 218, RT = 780, NX = 480;
+    const rows = [];
+    const row = (key, fn) => rows.push([key, fn]);
+    const tpA = (x, y, id, o) => TP(m, x, y, id, Object.assign({ r: 4, mx: 0, my: -10, ma: 'middle' }, o || {}));
+    // detached parts of the controller: [label, x] boxes drawn after the rows
+    const ctl = Lo.ctl, inCard = Lo.glx ? 'GLX1 5069-IB8S' : `${ctl} ${Lo.short}`;
+    const leftT = [], rightT = [];
+    // terminals of the controller: left ones (test outputs) label to their left, right ones (inputs) to their right, inside the dashed box
+    const tL = (y, t) => tpA(LX, y, 'sf:' + t, { mx: 6, my: -8, ma: 'start' }) + T(LX - 9, y + 4, t, { s: 9.5, a: 'end' });
+    const tR = (y, t) => tpA(RT, y, 'sf:' + t, { mx: -6, my: -8, ma: 'end' }) + T(RT + 9, y + 4, t, { s: 9.5 });
+    const ab = (x, y, id, t, left) => tpA(x, y, id, left ? { mx: -4, my: -8, ma: 'end' } : { mx: 4, my: -8, ma: 'start' }) + T(x, y + 16, t, { s: 8.5, a: 'middle' });
+    const chan = (key, line, from, to, dev, a, b, sym, note) => row(key, (y) => {
+      leftT.push([y, from]); rightT.push([y, to]);
+      return lineNo(y, line) + L(LX, y, 380, y) + tL(y, from) + ab(380, y, `sf:${dev}.${a}`, a, true) + contact(380, y, true) + sym(380, y) + ab(420, y, `sf:${dev}.${b}`, b) + L(420, y, RT, y) + tR(y, to)
+        + T(326, y - 6, dev, { s: 11, w: 1, a: 'end' }) + (note ? T(NX, y - 6, note, { s: 9.5 }) : '');
+    });
+    let ln = 401;
+    const next = (k = 1) => { const v = ln; ln += k; return v; };
+    const n = next();
+    if (Lo.glx) row('sf:GLX1', y => lineNo(y, n) + dot(XL, y) + L(XL, y, RT, y) + tR(y, 'SA') + T(NX, y - 6, 'SAFETY I/O SUPPLY (FEEDS T0, T1, OUT0, OUT1)', { s: 9.5 }) + (rightT.push([y, 'SA']), ''));
+    else row('sf:SR1', y => lineNo(y, n) + dot(XL, y) + L(XL, y, 830, y) + tpA(830, y, 'sf:A1', { mx: -6, my: -8, ma: 'end' }) + T(830, y + 16, 'A1', { s: 8.5, a: 'middle' }) + Rc(842, y - 14, 70, 28, { f: '#fff' }) + T(877, y + 4, ctl, { a: 'middle', w: 1, s: 11 })
+      + L(912, y, XR, y) + tpA(924, y, 'sf:A2', { mx: 6, my: -8, ma: 'start' }) + T(924, y + 16, 'A2', { s: 8.5, a: 'middle' }) + dot(XR, y) + T(NX, y - 6, `${Lo.di ? '440R-D22R2 GSR DI' : '440R-S12R2 GSR SI'}  ·  24 V DC SUPPLY`, { s: 9.5 }));
+    const t0 = Lo.glx ? 'T0' : 'S11', t1 = Lo.glx ? 'T1' : 'S21';
+    chan('sf:ES1', next(), t0, Lo.glx ? 'In0' : 'S12', 'ES1', '11', '12', mush, 'E-STOP CHANNEL 1  ·  NC, POSITIVE OPENING');
+    chan('sf:ES1', next(), t1, Lo.glx ? 'In1' : 'S22', 'ES1', '21', '22', mush, 'E-STOP CHANNEL 2');
+    if (Lo.guard) {
+      chan('sf:GS1', next(), t0, 'S32', 'GS1', '11', '12', posOpen, 'GUARD CHANNEL 1  ·  CLOSED WITH THE DOOR SHUT');
+      chan('sf:GS1', next(), t1, 'S42', 'GS1', '21', '22', posOpen, 'GUARD SWITCH CHANNEL 2');
+    }
+    if (Lo.curtain) {
+      const i1 = Lo.glx ? 'In2' : 'S32', i2 = Lo.glx ? 'In3' : 'S42', l1 = next(2);
+      row('sf:LC1', y => { rightT.push([y, i1]); rightT.push([y + rh, i2]);
+        return lineNo(y, l1) + lineNo(y + rh, l1 + 1) + dot(XL, y) + L(XL, y, 380, y) + ab(356, y, 'sf:LC1.24', 'BN +24 V', true)
+          + Rc(380, y - 14, 120, rh + 26, { f: '#fff' }) + T(440, y + 8, 'LC1', { a: 'middle', w: 1, s: 12 }) + T(440, y + 22, 'RECEIVER', { a: 'middle', s: 9 }) + T(440, y + 34, '2 × PNP OSSD', { a: 'middle', s: 9 })
+          + L(500, y, RT, y) + ab(524, y, 'sf:LC1.OS1', 'BK OSSD1') + L(500, y + rh, RT, y + rh) + ab(524, y + rh, 'sf:LC1.OS2', 'WH OSSD2')
+          + tR(y, i1) + tR(y + rh, i2) + T(NX + 80, y - 6, 'LIGHT CURTAIN OSSD1', { s: 9.5 }) + T(NX + 80, y + rh - 6, 'LIGHT CURTAIN OSSD2', { s: 9.5 })
+          + L(330, y + rh, 380, y + rh) + ab(330, y + rh, 'sf:LC1.0V', 'BU 0V', true); });
+      rows.push(null);
+    }
+    const mir = {};
+    if (Lo.glx) {
+      const lr = next();
+      row('sf:RS1', y => { rightT.push([y, 'In4']); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 360, y) + ab(360, y, 'sf:RS1.13', '13', true) + pbNO(360, y, '#2a6edb') + ab(420, y, 'sf:RS1.14', '14') + T(326, y - 6, 'RS1', { s: 11, w: 1, a: 'end' }) + L(420, y, RT, y) + tR(y, 'In4') + T(NX, y - 6, 'BLUE SAFETY RESET (NO)', { s: 9.5 }); });
+      [1, 2].forEach(k => { const lk = mir[k] = next(); row('sf:KS' + k, y => { rightT.push([y, 'In' + (4 + k)]); return lineNo(y, lk) + dot(XL, y) + L(XL, y, 380, y) + ab(380, y, `sf:KS${k}.21`, '21', true) + contact(380, y, true) + ab(420, y, `sf:KS${k}.22`, '22') + T(326, y - 6, `KS${k}`, { s: 11, w: 1, a: 'end' }) + L(420, y, RT, y) + tR(y, 'In' + (4 + k)) + T(NX, y - 6, `KS${k} MIRROR (NC): FEEDBACK ${k} TO CROUT`, { s: 9.5 }); }); });
+    } else {
+      const lr = mir[1] = mir[2] = next();
+      row('sf:RS1', y => { rightT.push([y, 'S34']); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 140, y) + ab(140, y, 'sf:KS1.21', '21', true) + contact(140, y, true) + ab(180, y, 'sf:KS1.22', '22') + T(160, y - 18, 'KS1', { s: 11, w: 1, a: 'middle' })
+        + L(180, y, 240, y) + ab(240, y, 'sf:KS2.21', '21', true) + contact(240, y, true) + ab(280, y, 'sf:KS2.22', '22') + T(260, y - 18, 'KS2', { s: 11, w: 1, a: 'middle' })
+        + L(280, y, 360, y) + ab(360, y, 'sf:RS1.13', '13', true) + pbNO(360, y, '#2a6edb') + ab(420, y, 'sf:RS1.14', '14') + T(350, y - 6, 'RS1', { s: 11, w: 1, a: 'end' })
+        + L(420, y, RT, y) + tR(y, 'S34') + T(NX, y - 6, 'KS1, KS2 MIRRORS IN SERIES WITH RESET', { s: 9.5 }); });
+    }
+    // outputs to the safety contactors (and the dump valve)
+    const outRow = (k, line) => row('sf:KS' + k, y => {
+      const a = Lo.glx ? 'Out' + (k - 1) : (k === 1 ? '13' : '23'), b = Lo.glx ? null : (k === 1 ? '14' : '24');
+      let o = lineNo(y, line);
+      if (Lo.glx) { leftT.push([y, a]); o += L(LX, y, 880, y) + tL(y, a) + T(NX, y - 6, `SAFETY OUTPUT ${a.toUpperCase()} (CROUT)`, { s: 9.5 }); }
+      else o += dot(XL, y) + L(XL, y, 340, y) + ab(340, y, 'sf:' + a, a, true) + contact(340, y, false) + ab(380, y, 'sf:' + b, b) + T(326, y - 6, ctl, { s: 11, w: 1, a: 'end' }) + L(380, y, 880, y) + T(NX, y - 6, `SAFETY OUTPUT ${k}`, { s: 9.5 });
+      return o + ab(866, y, `sf:KS${k}.A1`, 'A1', true) + coil(894, y, 'KS' + k) + L(908, y, XR, y) + dot(XR, y) + T(894, y - 20, `POLES SH 1 · MIRROR ${mir[k]}`, { s: 8.5, a: 'middle' });
+    });
+    outRow(1, next()); outRow(2, next());
+    const ly = Lo.air ? next() : 0;
+    if (Lo.air) row('sf:YS1', y => { const a = Lo.glx ? 'Out1' : '24'; return lineNo(y, ly) + L(Lo.glx ? 240 : 400, y - rh, Lo.glx ? 240 : 400, y) + dot(Lo.glx ? 240 : 400, y - rh) + L(Lo.glx ? 240 : 400, y, 860, y) + tpA(860, y, 'sf:YS1.1', { mx: -8, ma: 'end', my: -8 })
+      + L(860, y, 874, y) + Rc(874, y - 11, 32, 22) + `<path d="M${878} ${y} l4 -6 l4 12 l4 -12 l4 12 l4 -12 l4 6" fill="none" stroke="${INK}" stroke-width="1.3"/>` + L(906, y, XR, y) + dot(XR, y) + T(890, y - 18, 'YS1', { s: 11, w: 1, a: 'middle' }) + T(500, y - 6, `SAFETY DUMP VALVE  ·  OFF WITH ${a}: DUMPS THE AIR`, { s: 9.5 }); });
+    // lay the rows out
+    let y = y0, out = '';
+    rows.forEach(r => { if (!r) { y += rh; return; } const [key, fn] = r, on = sel === key; out += `<g data-p="${key}" class="hot${on ? ' hl' : ''}"><rect x="50" y="${y - rh / 2 + 2}" width="${XR - 40}" height="${rh - 4}" fill="${on ? '#ffd54a55' : 'transparent'}"/>` + fn(y) + '</g>'; y += rh; });
+    // rails
+    s += T(XL - 6, y0 - 46, '+24V DC  WIRE 200', { s: 11, w: 1 }) + T(XL - 6, y0 - 32, 'AFTER F2 (SH 2)', { s: 9.5 }) + L(XL, y0 - 26, XL, y - rh) + TP(m, XL, y0 - 20, '200', { mx: 8 });
+    s += T(XR + 4, y0 - 46, '0V', { s: 11, w: 1, a: 'end' }) + L(XR, y0 - 26, XR, y - rh) + TP(m, XR, y0 - 20, '0V', { mx: -8, ma: 'end' });
+    s += out;
+    // the detached parts of the controller
+    // one dashed box per run of neighbouring rows
+    const part = (x, list, lab) => {
+      const ys = list.map(v => v[0]).sort((a, b) => a - b), groups = [];
+      ys.forEach(v => { const g = groups[groups.length - 1]; if (g && v - g[g.length - 1] <= rh * 1.5) g.push(v); else groups.push([v]); });
+      return groups.map(g => { const t = g[0] - 20, b = g[g.length - 1] + 20; return Rc(x, t, 50, b - t, { d: '5 3', w: 1.3 }) + T(x + 25, t - 5, lab, { s: 9, a: 'middle', w: 1 }); }).join('');
+    };
+    s += part(LX - 38, leftT, Lo.glx ? 'GLX1' : ctl) + part(RT - 12, rightT, Lo.glx ? 'GLX1' : ctl);
+    // notes
+    let ny = Math.max(y + 10, 600);
+    const note = t => { s += T(60, ny, t, { s: 10.5 }); ny += 16; };
+    if (Lo.glx) {
+      note(`GLX1: Compact GuardLogix 5380 safety task. DCS_ESTOP on In0/In1 (T0/T1), equivalent, ${G.disc} ms discrepancy, manual restart.`);
+      if (Lo.curtain) note(`DCS_LC on In2/In3 (OSSDs, no test outputs), equivalent, auto cold start. CROUT drives Out0/Out1, negative feedback In5/In6, ${G.fbTime} ms.`);
+      else note(`CROUT drives Out0/Out1 with negative feedback on In5/In6 (${G.fbTime} ms). RESET on In4 (trailing edge).`);
+      note('SAFETY_OK and SAFETY_FLT reach the standard PLC as tags, not wires (I:0/15, I:0/14 on sheet 2).');
+    } else {
+      note(`${ctl} settings: ${Lo.di ? 'IN1 AND IN2' : 'IN1 only'}, monitored manual reset (MM) on S34: press and release within 3 s. KS1/KS2 mirror contacts in series with RESET.`);
+      note(`${ctl} Y32 (auxiliary, not a safety output) to PLC input I:0/15 SAFETY_OK (sheet 2). The PLC only reads it.`);
+    }
+    note('Test the E-stop (and the guard or curtain) after any work on this sheet. Never bridge a safety contact.');
+    return s;
+  }
+  // What a part of the safety sheet is
+  function sfInfo(key) {
+    const S = SF(), Lo = S.layout(m), st = S.status(m), btn = '<button data-panel="sf:">Find it in the panel (Safety tab)</button>';
+    const T2 = {
+      'sf:SR1': [`${Lo.ctl}: ${Lo.model}`, `Watches the E-stop${Lo.di ? (Lo.guard ? ' and the guard switch' : ' and the light curtain') : ''} on two channels each. Each channel starts at a pulse test output (S11, S21) so a short between channels is caught. When every input is made and you press and release RESET, it closes 13-14 and 23-24 and pulls in KS1 and KS2. Right now: ${st.text}.`],
+      'sf:GLX1': [`GLX1: ${Lo.model}`, `The safety task checks the E-stop with a DCS instruction${Lo.curtain ? ', the light curtain with another DCS' : ''}, and drives KS1 and KS2 through CROUT, which watches their mirror contacts. Right now: ${st.text}.`],
+      'sf:ES1': ['ES1 emergency stop', 'Red mushroom head, two NC contact blocks (11-12 and 21-22), positive opening: pressing the head forces the contacts apart even if they are welded. It latches in; twist it to pull it out. An E-stop is not a lockout.'],
+      'sf:GS1': ['GS1 guard interlock switch', 'A tongue on the door slides into the switch head and closes both NC contacts. Open the door and both open. A spare tongue zip-tied into the head would cheat it: that is a firing offence on a real job.'],
+      'sf:LC1': ['LC1 light curtain receiver', 'Its two OSSD outputs (black and white) give 24 V while every beam is clear, and test themselves with short off pulses. Brown is +24 V, blue is 0 V.'],
+      'sf:RS1': ['RS1 blue safety reset', Lo.glx ? 'NO pushbutton into In4. The safety task resets on the release of the button.' : 'NO pushbutton. Its 24 V comes through both KS mirror contacts, so a welded contactor stops the reset. The relay acts when you let go, and only for a press of 0.25 to 3 s.'],
+      'sf:KS1': ['KS1 safety contactor', 'Its main poles sit in each phase between Q1 and the branch fuses (sheet 1). Its NC mirror contact (21-22) is mechanically linked to the main poles: if they weld, the mirror stays open.'],
+      'sf:KS2': ['KS2 safety contactor', 'In series with KS1, so one welded contactor still leaves the other to cut the power.'],
+      'sf:YS1': ['YS1 safety dump valve', 'Fed with KS2. When the safety circuit drops, it dumps the machine\'s air so nothing pneumatic can move.']
+    }[key];
+    if (!T2) return showSide('');
+    showSide(`<h4>${esc(T2[0])}</h4><p>${esc(T2[1])}</p><p class="small">Black lead on 0V, then tap the rings along the line: 24 V going into a contact and 0 V coming out means it is open there.</p>${btn}`);
+  }
+  const sfKeyAt = (id) => { const k = (String(id).match(/^sf:(ES1|GS1|LC1|RS1|KS1|KS2|YS1)\./) || [])[1]; return k ? 'sf:' + k : String(id).startsWith('sf:') ? (SF().layout(m).glx ? 'sf:GLX1' : 'sf:SR1') : null; };
+
   // ---------- Viewer ----------
   const box = document.createElement('div'); box.id = 'prints'; box.hidden = true; box.setAttribute('role', 'dialog');
   box.innerHTML = `<div class="pr-bar"><b class="pr-t"></b><span class="pr-tabs"></span><span class="sp"></span>
@@ -230,16 +364,18 @@
   }
   function draw() {
     const D = devices(m), hl = hlAddr(), mk = {};
-    const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : outputSheet(m, D, hl, mk);
+    if (sheet === 4 && !hasSF(m)) sheet = 1;
+    const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : outputSheet(m, D, hl, mk);
     sheetEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:${zoom * 100}%">${body}</svg>`;
     box.querySelector('.pr-t').textContent = m.short + ' prints';
-    box.querySelector('.pr-tabs').innerHTML = ['Power', 'Inputs', 'Outputs'].map((n, i) => `<button data-sh="${i + 1}" aria-pressed="${sheet === i + 1}">${i + 1}. ${n}</button>`).join('');
+    box.querySelector('.pr-tabs').innerHTML = ['Power', 'Inputs', 'Outputs'].concat(hasSF(m) ? ['Safety'] : []).map((n, i) => `<button data-sh="${i + 1}" aria-pressed="${sheet === i + 1}">${i + 1}. ${n}</button>`).join('');
   }
   const meterOn = () => !!(P.meter && m && (P.meter.S(m).red || P.meter.S(m).next));
   function showSide(html) { if (html !== undefined) { infoHtml = html || ''; infoEl.innerHTML = infoHtml; } refreshMeter(); side.hidden = !infoHtml && !meterOn(); }
   function refreshMeter() { const h = meterOn() ? P.meter.html(m) : ''; if (h !== meterHtml) { meterEl.innerHTML = h; meterHtml = h; } }
   function info(addr) {
     const D = devices(m), d = D.I.concat(D.O).find(x => x.addr === addr);
+    if (String(addr).startsWith('sf:')) return sfInfo(addr);
     if (addr === 'ana') return showSide(`<h4>TT1 temperature transmitter</h4><p>Loop powered, 4-20 mA into analog input I:1.0. 4 mA is 0 °C, 20 mA is 150 °C. A broken wire reads 0 mA.</p><button data-panel="ana">Measure it in the panel</button>`);
     if (addr === 'psu') return showSide(`<h4>PS1 24 V DC power supply</h4><p>Feeds every input (through F2) and every output (through F3). If it is low or dead, everything goes strange at once.</p><button data-panel="psu">Measure it in the panel</button>`);
     if (!d) return showSide('');
@@ -254,14 +390,16 @@
 
   function open(machine, at) {
     m = machine; sel = null; meterHtml = ''; showSide('');
-    const pwr = !!(at && at.startsWith('pw'));
-    if (at) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
+    const pwr = !!(at && at.startsWith('pw')), sfa = !!(at && at.startsWith('sf') && hasSF(m));
+    if (sfa) { sheet = 4; sel = at === 'sf:' ? null : sfKeyAt(at); }
+    else if (at) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
-    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (at) info(at);
+    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (at) info(at);
   }
   // A 480 V point: what that branch is, and how to measure down it
   function powerInfo(at) {
     const PW = P.power; if (!PW || !PW.net(m).B.length || !at || at === 'pw:') return showSide('');
+    if (/^pw:[SH]\d$/.test(at)) return showSide(`<h4>KS1 and KS2 safety contactors</h4><p>Their main poles sit in each phase between Q1 and the branch fuses. ${esc(SF() ? SF().layout(m).ctl : 'The safety relay')} drops both when the safety circuit opens, so the motors and heaters lose power even if the PLC is wrong. The control transformer is fed ahead of them, so the 24 V stays up.</p><p class="small">Meter on V AC, phase to phase: between KS1 and KS2 (S rings) and after KS2 (H rings). With the safety circuit open both should read 0 V. 480 V after KS2 with the circuit open means both have welded.</p><button data-panel="${esc(at)}">Find it in the panel</button>`);
     const b = /^pw:\d+$/.test(at) ? PW.net(m).B.find(x => x.n === +at.slice(3)) : PW.branchAt(m, at);
     if (!b) return showSide(`<h4>Control power</h4><p>FU1 and FU2 (3 A) feed T1's 480 V primary from L1 and L2. T1 steps it down to 120 V AC on X1 (X2 is bonded to ground), which feeds PS1. If FU1 or FU2 blows, PS1 goes dead and every 24 V signal with it.</p><button data-panel="pw:ctl">Find it in the panel</button>`);
     showSide(`<h4>${esc(b.load)}  ·  ${esc(b.what || '')}</h4>
@@ -289,8 +427,9 @@
     const tp = e.target.closest('[data-tp]');
     if (tp && m && P.meter) {
       P.meter.place(m, tp.getAttribute('data-tp'));
-      const red = P.meter.S(m).red, lp = red && !String(red).startsWith('pw:') ? WR.loopAt(m, red) : null; if (lp) sel = lp.d.addr;
-      draw(); if (lp) info(lp.d.addr); else if (red && String(red).startsWith('pw:') && sheet === 1) powerInfo(red); else showSide();
+      const red = P.meter.S(m).red, sfr = red && String(red).startsWith('sf:') && sheet === 4, lp = red && !sfr && !String(red).startsWith('pw:') ? WR.loopAt(m, red) : null;
+      if (lp) sel = lp.d.addr; if (sfr) sel = sfKeyAt(red);
+      draw(); if (lp) info(lp.d.addr); else if (sfr && sel) sfInfo(sel); else if (red && String(red).startsWith('pw:') && sheet === 1) powerInfo(red); else showSide();
       return;
     }
     const g = e.target.closest('[data-p]'); if (!g || !m) return;
@@ -309,7 +448,8 @@
     <li><b>Small rings</b> = test points. Tap one to put the waiting meter lead on it. The same points are in the panel.</li>
     <li><b>Red pencil</b> = your own meter readings, written where you took them.</li>
     <li><b>Sheet 1, 480 V</b>: small boxes on the phase lines are fuses (FU). Three plates with a dashed link = contactor main contacts. Wavy lines = overload heaters. The rings on L1-L3 above DS1 stay live even with DS1 off.</li>
-    <li><b>Ground symbol</b> (three short lines) = PE, the ground bar. Motor frames and T1's X2 bond to it.</li></ul></div>`;
+    <li><b>Ground symbol</b> (three short lines) = PE, the ground bar. Motor frames and T1's X2 bond to it.</li>
+    <li><b>Sheet 4, safety</b>: a red mushroom on an NC contact = E-stop. A small circle with an arrow = positive-opening guard switch. A blue cap on an NO button = safety RESET. A dashed box = part of a device shown in pieces (the safety relay's outputs on one side, its inputs on the other).</li></ul></div>`;
 
   P.prints = {
     open, close, isOpen: () => !!m, devices,

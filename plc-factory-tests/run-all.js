@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, wiring, power, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const opt = k => { const a = args.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : null; };
 const ONLY = opt('only') ? opt('only').split(',') : null;
 const PLANT = opt('plant');
-const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring' || g === 'power')) && (g !== 'browser' || args.includes('--browser')));
+const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring' || g === 'power' || g === 'safety')) && (g !== 'browser' || args.includes('--browser')));
 const wantPlant = p => !PLANT || PLANT === p;
 const ALLC = args.includes('--all-circuits');
 const FAULT_IDS = opt('fault') ? opt('fault').split(',') : null;
@@ -122,12 +122,26 @@ function trainingWOs() {
     });
   }
 }
+// Settings on the setup sheets that are acceptable besides the textbook value (shorter or longer, still safe)
+const OK_ALT = { 'glx.disc=100': 1, 'glx.fbTime=1000': 1, 'fsg.purge=30': 1, 'fsg.tfi=4': 1, 'fsg.ffrt=0.8': 1 };
 function plantWOs() {
   for (const [name, MOD] of Object.entries(P.PLANT_MODS)) {
     if (!wantPlant(name)) continue;
     for (const t of MOD.TYPES) {
       P.configure(MOD.ioFor(t));
       for (const w of MOD.WO[t]) {
+        // Setup jobs (safety devices): the right settings pass every validation test, the sheet as found does not
+        if (w.setup) {
+          const S = P.safety, g = S.validate(w.setup, S.GOOD[w.setup]), a = S.validate(w.setup, S.AS_FOUND[w.setup]);
+          check('plant WO', `${w.num} ${name}/${t}`, g.pass, g.pass ? w.title + ` (${g.lines.length} validation tests)` : 'good settings fail: ' + firstFail(g));
+          check('plant WO', `${w.num} as found`, !a.pass, a.pass ? 'the sheet as found already passes' : 'fails as it should: ' + firstFail(a));
+          for (const [key, , opts] of S.SHEETS[w.setup]) for (const [v] of opts) {
+            const c = Object.assign({}, S.GOOD[w.setup], { [key]: v }), r = S.validate(w.setup, c);
+            if (r.pass && !OK_ALT[w.setup + '.' + key + '=' + v] && v !== S.GOOD[w.setup][key]) check('plant WO', `${w.num} ${key}=${v}`, false, 'this wrong setting passes the validation');
+            if (!r.pass && OK_ALT[w.setup + '.' + key + '=' + v]) check('plant WO', `${w.num} ${key}=${v}`, false, 'this acceptable setting fails: ' + firstFail(r));
+          }
+          continue;
+        }
         const r = P.runSimTest(w.answer, w.test, w.test.Sim);
         check('plant WO', `${w.num} ${name}/${t}`, r.pass, r.pass ? w.title : 'answer fails: ' + firstFail(r));
         if (w.starter) { const r0 = P.runSimTest(w.starter, w.test, w.test.Sim); check('plant WO', `${w.num} start`, !r0.pass, r0.pass ? 'the starter already passes' : 'fails as it should: ' + firstFail(r0)); }
@@ -178,7 +192,7 @@ function trainingFaults() {
   const mixOp = (m, t) => { const idle = !m.plc.out().slice(0, 4).some(Boolean); m.sim.startHeld = idle && (t % 3) < 0.3; };
   const afterFix = (m, t) => {
     m.sim.stopHeld = t >= 0.5 && t < 0.8;
-    if (['c3', 'c5', 'c6'].includes(m.id)) m.sim.resetHeld = t >= 0.9 && t < 1.05;
+    m.sim.resetHeld = t >= 0.9 && t < 1.3; // the blue RESET: the safety relay needs a press of 0.25 to 3 s (and c3, c5, c6 read it too)
     if (m.id === 'c4') { if (t < 0.3 && m.sim.level >= 950) m.sim.bypass = true; if (t > 1.2) mixOp(m, t); } else m.sim.startHeld = t >= 1.1 && t < 1.4; // an overfilled mixer is drained by hand first
   };
   // what the player does for faults that are fixed by a setting or the program, not a part
@@ -245,14 +259,19 @@ function plantRun(MOD, f) {
   out.sig = {}; out.duty = {}; for (const x of M) out.sig[x.id] = sigNew();
   for (let i = 0; i < END * 100; i++) {
     const t = i / 100;
-    for (const x of M) { x.sim.startHeld = starts.some(s => t > s && t < s + 0.3); x.sim.resetHeld = starts.some(s => t > s - 0.6 && t < s - 0.2); }
+    for (const x of M) { x.sim.startHeld = starts.some(s => t > s && t < s + 0.3); x.sim.resetHeld = starts.some(s => t > s - 0.6 && t < s - 0.2); x.sim.estop = x.esT !== undefined && t >= x.esT && t < x.esT + 0.2; }
+    if (i === REP * 100 + 2) m.loto.power = true;
+    // after the repair: a safety controller that lost its 24 V wants its E-stop tested before the RESET (GuardLogix cold start)
+    if (i === REP * 100 + 5) for (const x of M) if (P.safety.has(x) && !P.safety.status(x).ok) x.esT = t;
     // a 480 V fault can take a minute to show (a motor that loses a phase while running keeps turning until its overload trips), so it goes in 60 s early
     if (f && i === (f.power ? INJ - 60 : INJ) * 100) f.inject(m);
     if (i === INJ * 100) out.before = MOD.counters(m);
     if (!f && i >= INJ * 100 && i < REP * 100 && i % 100 === 0) for (const x of M) for (const b of P.power.net(x).B) if (b.kind === 'motor' && b.ol) { const k = x.id + ':' + b.load; out.duty[k] = (out.duty[k] || 0) + (P.power.brs(x, b.n).run ? 1 : 0); }
     if (i === REP * 100) {
       out.during = MOD.counters(m); if (f) out.stuck = runsWhenOff(m, f) || heatsLess(m, f) || stoppedWhenOn(m, f);
-      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; if (f.circuit) F.elec(m).f2 = false; resetOverloads(m); }
+      // the crew repairs it locked out (unless the job needs no lockout), so the machine loses its power for a moment:
+      // a GuardLogix comes back cold and a latched DCS fault is gone, as on the real job
+      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; if (f.circuit) F.elec(m).f2 = false; resetOverloads(m); if (!f.noLockout) m.loto.power = false; }
       for (const x of M) x.sim.clearJam();
       // like a crew would: a stack the PLC has under-counted (missed PLACED signals) comes off by hand
       for (const x of M) if (x.sim.pallet && x.sim.pallet.state === 'in' && x.sim.pallet.cases >= 8 && x.plc.C[0].acc < 8) MOD.PARTS[x.id].pallet.ops[0][2](x);
@@ -311,6 +330,7 @@ if (want('wo')) time('work orders', () => { if (wantPlant('training')) trainingW
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));
+if (want('safety')) time('safety', () => require('./safety-checks.js')(P, check, wantPlant));
 if (want('faults') && wantPlant('training')) time('training breakdowns', trainingFaults);
 if (want('lines') || want('faults') || want('power')) plants();
 if (want('browser')) browser();

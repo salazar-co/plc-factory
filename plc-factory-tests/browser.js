@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Opens the real game in a headless browser, visits every plant and checks that nothing throws an error.
 // For each plant: free play, start the line from the central HMI, run it for 2 game minutes, then open a
-// machine HMI, the cabinet (both its 24 V and 480 V views), the prints and the programming terminal. Ends with a shift in the packaging plant.
+// machine HMI, the cabinet (its 24 V, Safety and 480 V views), the prints (with the safety sheet) and the programming terminal; press the
+// E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
 // Needs playwright with chromium:  npm i playwright && npx playwright install chromium
@@ -50,7 +51,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       // run the line for 2 game minutes (the page runs too slowly headless to wait for it in real time)
       made = await p.evaluate(() => {
         const M = PLCF.game.MACHINES;
-        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(m.sim.inputs()); m.plc.setAnalog(m.sim.analog()); m.plc.scan(10); m.sim.applyOutputs(m.plc.O); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        // through the wiring, the 480 V side and the safety circuit, as the game's own loop does
+        const F = PLCF.faults;
+        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(m.sim.analog()); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
         for (const m of M) m.sim.events.length = 0;
         const s = PLCF.game.LINE.stats; return 'made ' + s.made + ', good ' + s.good;
       });
@@ -70,6 +73,38 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, plant + '-power.png') });
       await p.evaluate(() => { const b = document.querySelector('#cabview [data-a="prints"]'); if (b) b.click(); }); await p.waitForTimeout(500);
       await p.evaluate(() => PLCF.prints.close && PLCF.prints.close());
+    });
+    // the safety side: the Safety tab with a lead on the E-stop, the prints' safety sheet, then E-stop, pull out, RESET
+    await step('safety', async () => {
+      await p.evaluate(id => PLCF.cabinet.open(PLCF.game.byId(id), 'sf:'), id); await p.waitForTimeout(400);
+      const tab = await p.evaluate(() => { const t = document.querySelector('#cabview [data-tp="sf:ES1.12"]'); if (t) t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); return !!t; });
+      if (!tab) throw new Error('the Safety tab has no E-stop test points');
+      await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, plant + '-safety.png') });
+      await p.evaluate(() => { const b = document.querySelector('#cabview [data-a="prints"]'); if (b) b.click(); }); await p.waitForTimeout(500);
+      const sh4 = await p.evaluate(() => !!document.querySelector('#prints [data-sh="4"][aria-pressed="true"]') && !!document.querySelector('#prints [data-tp="sf:KS1.A1"]'));
+      await p.evaluate(() => PLCF.prints.close());
+      if (!sh4) throw new Error('the prints did not open at the safety sheet');
+      const wait = ms => p.waitForTimeout(ms), st = () => p.evaluate(id => { const m = PLCF.game.byId(id), S = PLCF.safety.st(m); return [PLCF.safety.status(m).short, PLCF.hmi.state(m).t, 'last press ' + (S.lastPulse || 0).toFixed(2) + ' s', 'paused ' + !!PLCF.paused]; }, id);
+      await p.evaluate(id => PLCF.game.press(id, 'estop', true), id); await wait(800);
+      const down = await st();
+      await p.evaluate(id => PLCF.game.press(id, 'estop', true), id); await wait(500);
+      // hold RESET 1.5 s: the relay wants a press of 0.25 to 3 s of game time, and the game runs slowly headless
+      await p.evaluate(id => PLCF.game.press(id, 'reset', true), id); await wait(1500); await p.evaluate(id => PLCF.game.press(id, 'reset', false), id);
+      let up = null; for (let i = 0; i < 10; i++) { await wait(400); up = await st(); if (up[0] === 'OK') break; }
+      if (down[0] !== 'E-STOP' || !/^(E-stop|PLC in PROG)$/.test(down[1]) || up[0] !== 'OK') throw new Error(`E-stop gave ${down.join('/')}, then pull out and RESET gave ${up.join('/')}`);
+    });
+    // the setup jobs: the sheet as found fails its validation, the answer passes and closes the work order
+    for (const [mid, wo] of { bakery: [['d5', 'd5s'], ['d3', 'd3s']], carparts: [['a2', 'a2s']] }[plant] || []) await step('setup ' + wo, async () => {
+      await p.evaluate(mid => PLCF.game.openTerm(PLCF.game.byId(mid)), mid); await p.waitForTimeout(800);
+      await p.click(`[data-wo="${wo}"]`); await p.waitForTimeout(300);
+      await p.click('#wo-test'); await p.waitForTimeout(300);
+      const fail = await p.evaluate(() => !!document.querySelector('#wo-result .result.fail'));
+      await p.click('#wo-ans'); await p.waitForTimeout(200); await p.click('#wo-ans'); await p.waitForTimeout(200);
+      await p.click('#wo-test'); await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, plant + '-' + wo + '.png') });
+      const pass = await p.evaluate(() => !!document.querySelector('#wo-result .result.pass'));
+      await p.evaluate(() => PLCF.game.closeTerm());
+      if (!fail || !pass) throw new Error(`as found ${fail ? 'failed' : 'did not fail'}, the answer ${pass ? 'passed' : 'did not pass'}`);
     });
     await step('terminal', async () => { await p.evaluate(id => PLCF.game.openTerm(PLCF.game.byId(id)), id); await p.waitForTimeout(800); await p.screenshot({ path: path.join(OUT, plant + '-terminal.png') }); await p.evaluate(() => PLCF.game.closeTerm()); });
     await p.evaluate(() => PLCF.game.setMode('orbit')); await p.waitForTimeout(800);

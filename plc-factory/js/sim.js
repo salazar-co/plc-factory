@@ -145,7 +145,7 @@
     }
     plateZ() { return S2.PLATE_Z0 - this.cyl * S2.STROKE; }
     onBelt(b) { return b.state === 'belt'; }
-    hasAir() { return this.air && !this.dumped; }
+    hasAir() { return this.air && !this.dumped && !this.sfDump; } // sfDump: the safety dump valve YS1 vented the air
     peTall() { return this.boxes.some(b => this.onBelt(b) && b.tall && !(this.flt.tallDirty && b.id % 3) && b.z > -0.3 && Math.abs(b.x - S2.PE_TALL) < S2.BOX / 2); }
     pePush() { return this.boxes.some(b => this.onBelt(b) && b.z > -0.55 && Math.abs(b.x - S2.PE_PUSH) < S2.BOX / 2); }
     inputs() {
@@ -390,7 +390,7 @@
       this.faults = {}; this.flt = {}; this.events = []; this._ev = {}; this._rst = false;
     }
     once(key, cond, msg) { if (cond && !this._ev[key]) { this._ev[key] = true; this.events.push(msg); } if (!cond) this._ev[key] = false; }
-    hasAir() { return !this.dumped; }
+    hasAir() { return !this.dumped && !this.sfDump; }
     jammed() { return !!(this.faults.jam || this.flt.jam); }
     peBox() { return this.boxes.some(b => b.state === 'belt' && Math.abs(b.x - S5.PE_X) < S5.BOX / 2); }
     atSpeed() { const d = this.vfd; return !d.fault && d.run && d.hz > 1 && Math.abs(d.hz - (d.hi ? d.p.hi : d.p.lo)) < 0.5; }
@@ -491,7 +491,7 @@
       this.faults = {}; this.flt = {}; this.events = []; this._ev = {};
     }
     once(key, cond, msg) { if (cond && !this._ev[key]) { this._ev[key] = true; this.events.push(msg); } if (!cond) this._ev[key] = false; }
-    hasAir() { return !this.dumped; }
+    hasAir() { return !this.dumped && !this.sfDump; }
     guardOK() { return !this.guardOpen && !this.flt.guardSw; }
     peSeal() { return this.boxes.some(b => b.state === 'belt' && Math.abs(b.x - S6.PE_X) < S6.BOX / 2); }
     inputs() { return [this.startHeld, !this.stopHeld, this.peSeal(), this.bar < 0.03, this.guardOK(), this.resetHeld]; }
@@ -504,9 +504,12 @@
       return true;
     }
     step(dt) {
-      const O = this.out, safe = this.guardOK(); // the safety relay removes power from outputs when the guard is open
+      // SR1 takes the power off the seal bar and the motors when the guard opens. In the game the safety layer (safety.js)
+      // tells us what SR1 is doing (sfOn); on a bench, SR1 simply follows the guard switch.
+      const O = this.out, safe = this.sfOn !== undefined ? this.sfOn : this.guardOK();
       if (!this.guardOK() && (O[0] || O[2])) this.runWhileOpen += dt;
       if (!this.guardOK() && O[1]) this.barWhileOpen += dt;
+      this.once('openlive', this.guardOpen && safe && (O[0] || O[1] || O[2]), 'DANGER: the seal bar and the conveyors are live with the guard door open.');
       const inOn = O[0] && safe, tunOn = O[2] && safe;
       // Heat tunnel: heater element unless burnt out
       if (O[3] && !this.flt.heaterBurnt) this.temp += S6.HEAT * (this.heatFrac == null ? 1 : this.heatFrac) * dt;

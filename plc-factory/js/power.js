@@ -81,12 +81,21 @@
     E('fu:FU2', 'pw:B2', 'pw:C2', 'fuse', { name: 'fuse FU2', fuse: 'FU2' });
     E('xp:T1', 'pw:C1', 'pw:C2', 'xp', { name: 'T1 primary winding', z: [250, 880], rdc: 18 });
     N('pw:X1', 'T1 secondary X1: 120 V AC to PS1 L', { sec: true }); N('pw:X2', 'T1 secondary X2: neutral to PS1 N, bonded to PE', { sec: true });
+    // Safety contactors KS1 and KS2 (driven by the safety relay / safety controller, see safety.js): their main contacts in
+    // series between the power bus and the branch fuses, so an E-stop takes the power off every motor and heater
+    const SFT = P.safety && P.safety.has(m) && B.length > 0, bus = p => SFT ? 'pw:H' + (p + 1) : 'pw:B' + (p + 1);
+    if (SFT) PH.forEach((p, i) => {
+      N('pw:S' + (i + 1), `KS1 terminal ${2 * i + 2} (${TT[i]}): between KS1 and KS2`);
+      N('pw:H' + (i + 1), `KS2 terminal ${2 * i + 2} (${TT[i]}): the safety-switched bus to the branch fuses`);
+      E('ks:1.' + (i + 1), 'pw:B' + (i + 1), 'pw:S' + (i + 1), 'ks', { name: `KS1 main contact ${2 * i + 1}-${2 * i + 2}`, ks: 0, ph: i });
+      E('ks:2.' + (i + 1), 'pw:S' + (i + 1), 'pw:H' + (i + 1), 'ks', { name: `KS2 main contact ${2 * i + 1}-${2 * i + 2}`, ks: 1, ph: i });
+    });
     for (const b of B) {
       const n = b.n, zr = VPH / (RUN * b.fla), zl = VPH / (LRA * b.fla);
       [0, 1, 2].forEach(p => {
         const F = `pw:F${n}.${p + 1}`, K = `pw:K${n}.${p + 1}`, O = `pw:O${n}.${p + 1}`, M = `pw:M${n}.${p + 1}`;
         N(F, `${b.fuses[p]} load side (bottom)${b.k ? `: ${b.k} terminal ${2 * p + 1} (${PH[p]})` : ''}`, { br: n, ph: p });
-        E('fu:' + b.fuses[p], 'pw:B' + (p + 1), F, 'fuse', { name: 'fuse ' + b.fuses[p], fuse: b.fuses[p], br: n, ph: p });
+        E('fu:' + b.fuses[p], bus(p), F, 'fuse', { name: 'fuse ' + b.fuses[p], fuse: b.fuses[p], br: n, ph: p });
         let at = F;
         if (b.k) { N(K, `${b.k} terminal ${2 * p + 2} (${TT[p]}, load side)`, { br: n, ph: p }); E(`k:${n}.${p + 1}`, F, K, 'pole', { name: `${b.k} main contact ${2 * p + 1}-${2 * p + 2}`, br: n, ph: p }); at = K; }
         if (b.ol) { N(O, `${b.ol} terminal ${2 * p + 2}/${TT[p]} (out to the motor)`, { br: n, ph: p }); E(`ol:${n}.${p + 1}`, at, O, 'olh', { name: `${b.ol} heater ${p + 1}`, br: n, ph: p, r: r2(0.8 / b.fla) }); at = O; }
@@ -107,11 +116,11 @@
       if (b.kind !== 'drive') N(`pw:M${n}.G`, `${b.load} frame (ground screw in the terminal box)`, { br: n, where: 'field' });
     }
     const byId = {}; els.forEach(e => { byId[e.id] = e; });
-    return { B, nodes, els, byId, ids: Object.keys(nodes) };
+    return { B, nodes, els, byId, ids: Object.keys(nodes), safety: SFT };
   }
   function polar(mag, ang) { return [mag * Math.cos(ang), mag * Math.sin(ang)]; }
   function net(m) {
-    const key = (m.layoutRev || 0) + ':' + Object.keys(m.io || {}).join(',') + ':' + JSON.stringify(m.loads || []);
+    const key = (m.layoutRev || 0) + ':' + Object.keys(m.io || {}).join(',') + ':' + JSON.stringify(m.loads || []) + ':' + !!(P.safety && P.safety.has(m));
     if (!m._pnet || m._pnetKey !== key) { m._pnet = build(m); m._pnetKey = key; if (m.pwr) m.pwr.memo = null; }
     return m._pnet;
   }
@@ -160,12 +169,14 @@
     const N = net(m), S = st(m), on = powered(m), res = o.slice();
     if (!N.B.length) return res;
     const live = dt === undefined || dt > 0, d = dt === undefined ? 0.01 : dt;
+    const ksOK = N.safety ? P.safety.ks(m).every(Boolean) : true;
+    if (N.safety) { const k = P.safety.ks(m).map(x => x ? 1 : 0).join(''); if (S.ksSig !== k) { S.ksSig = k; S.memo = null; } }
     for (const b of N.B) {
       const s = brs(m, b.n), cx = S.cx;
       const coil = b.k ? !!o[b.outK] : true;
       const kin = !!b.k && coil && !tripped(m, b);   // the overload's 95-96 contact is in series with the coil
       const pole = p => { if (!b.k) return true; const md = cx[`k:${b.n}.${p + 1}`]; return md === 'weld' ? true : md === 'open' ? false : kin; };
-      let ph = [0, 1, 2].map(p => on && !cx['fu:' + b.fuses[p]] && pole(p) && !cx[`ol:${b.n}.${p + 1}`] && !cx[`cab:${b.n}.${p + 1}`]);
+      let ph = [0, 1, 2].map(p => on && ksOK && !cx['fu:' + b.fuses[p]] && pole(p) && !cx[`ol:${b.n}.${p + 1}`] && !cx[`cab:${b.n}.${p + 1}`]);
       if (live) {
         if (s.kin !== kin) { s.kin = kin; S.memo = null; }
         // a winding shorted to the frame: that phase's fuse blows as soon as it is switched on
@@ -201,6 +212,10 @@
         // a drive behind a contactor: it runs only with all three phases
         res[b.outK] = ph.every(Boolean);
         if (live) s.run = res[b.outK];
+      } else if (b.kind === 'drive' && b.outK != null) {
+        // a drive fed straight from its fuses: its run command does nothing without input power
+        res[b.outK] = !!res[b.outK] && ph.every(Boolean);
+        if (live) s.run = res[b.outK];
       }
     }
     return res;
@@ -221,6 +236,7 @@
       case 'q1': return [R.contact, 0];
       case 'fuse': return md === 'open' ? null : [R.fuse, 0];
       case 'pole': { if (md === 'open') return null; const b = brOf(m, e.br); const closed = md === 'weld' || (ohms ? held(m, b) : brs(m, e.br).kin); return closed ? [R.contact, 0] : null; }
+      case 'ks': { const k = P.safety ? P.safety.ks(m) : [true, true]; return k[e.ks] && !(ohms && !(P.safety && P.safety.welded(m, e.ks))) ? [R.contact, 0] : null; }
       case 'olh': return md === 'open' ? null : [e.r, 0];
       case 'cable': return md === 'open' ? null : [R.cable, 0];
       case 'wind': return md === 'open' ? null : ohms ? [e.rdc, 0] : brs(m, e.br).run ? e.zrun : e.zlr;
@@ -276,7 +292,7 @@
     list.forEach((k, i) => { V[k] = [x[2 * i], x[2 * i + 1]]; });
     return V;
   }
-  function sig(m) { const S = st(m); return S.v + '|' + (powered(m) ? 1 : 0) + '|' + net(m).B.map(b => { const s = brs(m, b.n); return (s.kin ? 'k' : '') + (s.run ? 'r' : ''); }).join(','); }
+  function sig(m) { const S = st(m), N = net(m); return S.v + '|' + (powered(m) ? 1 : 0) + '|' + (N.safety ? P.safety.ks(m).map(x => x ? 1 : 0).join('') : '') + '|' + N.B.map(b => { const s = brs(m, b.n); return (s.kin ? 'k' : '') + (s.run ? 'r' : ''); }).join(','); }
   // Phasor voltages of every node right now (cached until something changes)
   function solveAC(m) {
     const S = st(m), key = sig(m);

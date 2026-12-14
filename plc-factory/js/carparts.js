@@ -16,8 +16,8 @@
 
   const IO = {
     coil: { 'I:0/2': { tag: 'LOOP_LOW', desc: 'Loop pit sensor: ON when the strip loop is too short' }, 'I:0/3': { tag: 'LOOP_HIGH', desc: 'Loop pit sensor: ON when the strip loop is deep enough' }, 'O:0/1': { tag: 'UNCOIL', desc: 'Uncoiler motor contactor K2' }, 'O:0/2': { tag: 'BLANK', desc: 'Blanking die valve: cuts one blank from the strip' }, 'B3:0/1': { tag: 'UNCOILING', desc: 'Uncoiler is filling the loop' } },
-    press: { 'I:0/2': { tag: 'PE_DIE', desc: 'Photo-eye: part in the die' }, 'I:0/3': { tag: 'LC_A', desc: 'Light curtain channel A (safety), ON when clear' }, 'I:0/4': { tag: 'LC_B', desc: 'Light curtain channel B (safety), ON when clear' }, 'I:0/5': { tag: 'RESET_PB', desc: 'Safety reset pushbutton (blue)' }, 'I:0/6': { tag: 'TOP', desc: 'Ram at top dead centre' },
-      'O:0/1': { tag: 'STROKE', desc: 'Press clutch/brake valve: the ram moves while ON' }, 'B3:0/1': { tag: 'SAFE', desc: 'Light curtain clear on both channels, no safety fault' }, 'B3:0/2': { tag: 'SAFETY_FLT', desc: 'Safety fault latched (channels disagree)' }, 'B3:0/3': { tag: 'PRESSED', desc: 'This part has been stamped' }, 'B3:0/4': { tag: 'CYCLE', desc: 'Press cycle in progress' }, 'B3:0/5': { tag: 'LEFT_TOP', desc: 'Ram has left the top in this cycle' } },
+    press: { 'I:0/2': { tag: 'PE_DIE', desc: 'Photo-eye: part in the die' }, 'I:0/3': { tag: 'LC_A', desc: 'Light curtain OSSD1 as the safety input card reads it (In2), ON when clear' }, 'I:0/4': { tag: 'LC_B', desc: 'Light curtain OSSD2 as the safety input card reads it (In3), ON when clear' }, 'I:0/5': { tag: 'RESET_PB', desc: 'Blue safety reset pushbutton (its other contact goes to In4 on the safety input card)' }, 'I:0/6': { tag: 'TOP', desc: 'Ram at top dead centre' },
+      'O:0/1': { tag: 'STROKE', desc: 'Press clutch/brake valve: the ram moves while ON (its power also goes through the safety contactors)' }, 'B3:0/3': { tag: 'PRESSED', desc: 'This part has been stamped' }, 'B3:0/4': { tag: 'CYCLE', desc: 'Press cycle in progress' }, 'B3:0/5': { tag: 'LEFT_TOP', desc: 'Ram has left the top in this cycle' } },
     weld: { 'I:0/2': { tag: 'PE_FIX', desc: 'Photo-eye: part in the weld fixture' }, 'I:0/3': { tag: 'CLAMPED', desc: 'Fixture clamps closed (prox)' }, 'I:0/4': { tag: 'R_READY', desc: 'Robot: ready for a cycle' }, 'I:0/5': { tag: 'R_DONE', desc: 'Robot: weld cycle done (pulse)' },
       'O:0/1': { tag: 'CLAMP', desc: 'Fixture clamp valve' }, 'O:0/2': { tag: 'R_START', desc: 'Robot: start the weld program' }, 'B3:0/1': { tag: 'WELDED', desc: 'This part is welded' } },
     paint: { 'I:0/2': { tag: 'PE_GUN', desc: 'Photo-eye under the spray gun' }, 'I:0/3': { tag: 'EXHAUST_OK', desc: 'Booth airflow switch, ON when the exhaust is pulling air' }, 'O:0/1': { tag: 'GUN', desc: 'Spray gun trigger valve' }, 'O:0/2': { tag: 'EXHAUST', desc: 'Booth exhaust fan contactor K2' } },
@@ -30,6 +30,9 @@
     if (t === 'press') io['I:0/5'] = IO.press['I:0/5'];
     if (t === 'coil') delete io['O:0/4'];
     if (t === 'palletizer') delete io['I:0/7'];
+    // The car parts line runs on Compact GuardLogix controllers: the standard program reads the safety task's status
+    io['I:0/14'] = { tag: 'SAFETY_FLT', desc: 'Safety fault present in the safety task (a DCS or the CROUT has a fault code)' };
+    io['I:0/15'] = { tag: 'SAFETY_OK', desc: 'Safety OK from the safety task: the CROUT has KS1 and KS2 on' };
     return io;
   }
 
@@ -121,14 +124,9 @@
       R.push(...lights(false));
     }
     if (type === 'press') {
+      // The safety task in GLX1 watches the light curtain and the E-stop and cuts the clutch/brake valve and KS1/KS2 itself.
+      // This program only reads SAFETY_OK: it drops RUN, holds its place in the cycle and needs RESET and START.
       R.push(runRung(false));
-      if (o.single) R.push(ote('Safe: light curtain clear', [[c('XIC', 'I:0/3')]], 'B3:0/1'));
-      else {
-        R.push(ote('Safe: BOTH light curtain channels clear and no safety fault', [[c('XIC', 'I:0/3'), c('XIC', 'I:0/4'), c('XIO', 'B3:0/2')]], 'B3:0/1'));
-        R.push(ton('Channels disagree for 0.5 s', [[c('XIC', 'I:0/3'), c('XIO', 'I:0/4')], [c('XIO', 'I:0/3'), c('XIC', 'I:0/4')]], 'T4:1', 500));
-        R.push(otl('Safety fault: a channel has failed', [[c('XIC', 'T4:1/DN')]], 'B3:0/2'));
-        R.push(otu('Reset only with both channels clear', [[c('XIC', 'I:0/5'), c('XIC', 'I:0/3'), c('XIC', 'I:0/4')]], 'B3:0/2'));
-      }
       R.push(ote('Belt runs unless a part waits in the die', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'I:0/2')], [null, null, c('XIC', 'B3:0/3')]], 'O:0/0', [[0, 2], [0, 3]]));
       R.push(ready());
       R.push(otl('Part in the die, ram at the top, belt stopped: start a stroke', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2'), c('XIO', 'B3:0/3'), c('XIO', 'B3:0/4'), c('XIC', 'I:0/6'), c('XIO', 'O:0/0')]], 'B3:0/4'));
@@ -136,11 +134,11 @@
       R.push(otl('Back at the top: part stamped', [[c('XIC', 'B3:0/5'), c('XIC', 'I:0/6')]], 'B3:0/3'));
       R.push(otu('Cycle over', [[c('XIC', 'B3:0/3')]], 'B3:0/4'));
       R.push(otu('Cycle over', [[c('XIC', 'B3:0/3')]], 'B3:0/5'));
-      R.push(ote('Stroke only while it is safe', [[c('XIC', 'B3:0/4'), c('XIC', 'B3:0/1')]], 'O:0/1'));
+      R.push(ote('Stroke while running (a safety stop drops RUN and holds the ram)', [[c('XIC', 'B3:0/4'), c('XIC', 'B3:0/0')]], 'O:0/1'));
       R.push(otu('Part gone', [[c('XIO', 'I:0/2')]], 'B3:0/3'));
       R.push(ote('Green: running', [[c('XIC', 'B3:0/0')]], 'O:0/5'));
-      R.push(ote('Amber: waiting', [[c('XIC', 'B3:0/0'), c('XIO', 'B3:0/1')]], 'O:0/6'));
-      R.push(ote('Red: safety fault', [[c('XIC', 'B3:0/2')]], 'O:0/7'));
+      R.push(ote('Amber: waiting', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')]], 'O:0/6'));
+      R.push(ote('Red: safety fault, or the safety circuit is open', [[c('XIC', 'I:0/14')], [c('XIO', 'I:0/15')]], 'O:0/7', [[0, 0], [0, 1]]));
     }
     if (type === 'weld') {
       R.push(runRung(false));
@@ -203,14 +201,15 @@
       starter: program('coil', { always: true }), answer: program('coil'),
       test: { kind: 'run', seconds: 90, script: startOnly,
         checks: s => [[outP(s).length >= 20, `${outP(s).length} blanks cut`, `Only ${outP(s).length} blanks were cut.`], [s.incidents === 0, 'No strip on the floor', 'The strip loop overfilled onto the floor.'], [!s._ev.tight, 'Strip never pulled tight', 'The loop ran empty.']] } }],
-    press: [{ id: 'a2a', num: 'WO-11201', title: 'Dual-channel light curtain', from: 'Safety engineer',
-      brief: 'The press only checks channel A of the light curtain. Safety circuits use two channels so that one failure cannot hide a person: if channel A\'s output welds on, this press keeps stroking with someone inside. Use both channels for SAFE. If the channels disagree for more than 0.5 s, latch a safety fault that only RESET_PB can clear, and only when both channels are clear.',
-      req: ['SAFE = LC_A and LC_B and no SAFETY_FLT.', 'TON T4:1 500 ms when exactly one channel is on; DN latches SAFETY_FLT.', 'RESET_PB with both channels clear unlatches it.', 'The ram never moves with someone in the curtain.'],
-      learn: ['This is what a safety PLC or safety relay does inside: two channels, cross-checked, with a manual reset. Real machines must use certified safety hardware for it; a standard PLC program like this one is never enough on its own, but the logic is the same and you will see it on every safety drawing.', 'Discrepancy time: the two channels never switch at exactly the same moment, so a short delay is allowed before calling it a fault.'],
-      hints: ['SAFE rung: add XIC LC_B and XIO SAFETY_FLT.', 'Rung: LC_A, XIO LC_B (branch XIO LC_A, LC_B) to TON T4:1 500. Rung: T4:1/DN to OTL SAFETY_FLT. Rung: RESET_PB, LC_A, LC_B to OTU SAFETY_FLT.'],
-      starter: program('press', { single: true }), answer: program('press'),
-      test: { kind: 'run', seconds: 70, script: startOnly.concat([{ t: 20, prop: { person: true } }, { t: 24, prop: { person: false } }, { t: 35, prop: { flt: { chAon: true } } }, { t: 40, prop: { person: true } }, { t: 46, prop: { person: false } }, { t: 48, prop: { flt: {} } }, { t: 50, prop: { resetHeld: true } }, { t: 50.4, prop: { resetHeld: false } }]),
-        checks: s => [[s.strokes >= 6, `${s.strokes} parts stamped`, `Only ${s.strokes} strokes.`], [s.incidents === 0, 'The ram never moved with someone in the curtain', 'The ram moved with someone inside the light curtain.']] } }],
+    press: [{ id: 'a2s', num: 'WO-11201', setup: 'glx', title: 'Set up the press safety task', from: 'Safety engineer',
+      brief: 'The press has a Compact GuardLogix safety controller, GLX1. The light curtain\'s two OSSD outputs go to the safety input card. In the safety task, one DCS instruction (Dual Channel Input Stop) checks the curtain, another checks the E-stop, and a CROUT instruction drives the safety contactors KS1 and KS2 and checks their mirror contacts. The integrator left the configuration half done. Check the wiring and the instruction settings, then run the validation tests.',
+      req: ['OSSD1 and OSSD2 on their own points, with no test source.', 'DCS_LC: Equivalent, a short discrepancy time, Manual restart.', 'CROUT: Negative feedback from the NC mirror contacts, a reaction time the contactors can meet, actuated by the E-stop AND the curtain.', 'Every validation test passes.'],
+      learn: ['A light curtain\'s OSSDs (output signal switching devices) are two PNP outputs that both switch off when a beam is broken. They pulse themselves off for a fraction of a millisecond to check for shorts, so the input points must not add test pulses of their own.',
+        'Discrepancy time: the two channels never switch at exactly the same moment, so a short window is allowed. A longer window than needed only delays catching a broken wire.',
+        'CROUT checks that each contactor did what it was told. With Negative feedback the mirror contact must be ON while the contactor is off. A welded KS1 shows up as fault 16#5007, and the press cannot be reset until KS1 is replaced.',
+        'Cold start: after power-up the safety task wants the E-stop tested (pressed and pulled out) before the first RESET. You will see this after every lockout on this line.'],
+      hints: ['Run the validation and read the first failure.', 'OSSDs to In2 and In3, Test Source None. DCS_LC Equivalent, 50 ms, Manual restart.', 'CROUT: Negative feedback, 250 ms, actuate DCS_ESTOP.O1 AND DCS_LC.O1.'],
+      test: { kind: 'setup' } }],
     weld: [{ id: 'a3a', num: 'WO-11301', title: 'Robot handshake', from: 'Robot technician',
       brief: 'The weld cell starts the robot on a timer and opens the clamps on another timer. If the clamps are slow the robot starts on a loose part, and the clamps open while it is still welding: the torch crashes. Do it with the robot\'s handshake signals: start the robot only when CLAMPED and R_READY; the part is WELDED when the robot sends R_DONE; and the belt only moves the part on after the clamps have opened.',
       req: ['CLAMP while a part is in and not WELDED.', 'R_START = CLAMP, CLAMPED, R_READY.', 'OTL WELDED on R_DONE; belt waits for XIO CLAMPED.', 'No crashes, every part welded.'],
@@ -248,8 +247,8 @@
   const V = on => on ? '24 V DC' : '0 V DC';
   const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
-    fl('a2-align', 'a2', 1, 'Light curtain knocked out of line', 'The press has stopped with its amber light on. Nobody is near it.',
-      'LC_A and LC_B (I:0/3, I:0/4) are both off with nobody in the curtain. A forklift clipped the receiver column. Lock out, realign the curtain until both channel LEDs are green.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
+    fl('a2-align', 'a2', 1, 'Light curtain knocked out of line', 'The press has stopped with its red light on. Nobody is near it, and RESET does nothing.',
+      'LC_A and LC_B (I:0/3, I:0/4: the safety card\'s In2 and In3) are both off with nobody in the curtain, so DCS_LC is off. A forklift clipped the receiver column. Lock out, realign the curtain until all beams are green. Then, after the power is back: press and pull out the E-stop (the safety task wants it tested after power-up), press RESET, then START.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
     fl('a3-clampsw', 'a3', 1, 'Clamp prox out of adjustment', 'The weld cell is stuck: the clamps are shut on a part but the robot never starts.',
       'CLAMP (O:0/1) is on and the clamps are visibly closed, but CLAMPED (I:0/3) is off, so R_START never comes on. The prox has backed out of its bracket. Lock out, dump the air, set it 2 mm from the clamp arm.', 'clampsw', 'adjust', 'clampSw', 'I:0/3'),
     fl('a4-filter', 'a4', 1, 'Booth exhaust filter clogged', 'The paint booth has stopped spraying. Unpainted parts are coming out.',
@@ -259,7 +258,7 @@
     fl('a1-loopsw', 'a1', 2, 'Loop high sensor dirty', 'Steel strip is piling up out of the loop pit at the coil feeder.',
       'LOOP_HIGH (I:0/3) never comes on, so the uncoiler never stops. The sensor lens is covered in mill oil and dust. Lock out, clean it.', 'loopsw', 'clean', 'loopSw', 'I:0/3'),
     fl('a2-chA', 'a2', 2, 'Light curtain channel A failed', 'The press has stopped with a red light. Pressing RESET does nothing.',
-      'LC_A (I:0/3) stays off even with the curtain clear, while LC_B (I:0/4) is on. The channels disagree, so the program latched SAFETY_FLT, and it will not reset while they disagree. The receiver\'s OSSD A output has failed. Lock out, replace the light curtain receiver, then press RESET and START.', 'curtain', 'replace', 'chA', 'I:0/3'),
+      'LC_A (I:0/3, the safety card\'s In2) stays off with the curtain clear, while LC_B (In3) is on. DCS_LC shows fault 16#4001 (channel B active, channel A safe) and will not reset while the channels disagree. The receiver\'s OSSD1 output has failed. Lock out, replace the receiver. With the power back: press and pull out the E-stop, press RESET, then START.', 'curtain', 'replace', 'chA', 'I:0/3'),
     fl('a4-nozzle', 'a4', 2, 'Spray gun nozzle partly blocked', 'Inspection is rejecting a lot of parts for thin paint.',
       'GUN (O:0/1) fires on every part, but the spray pattern is narrow and spitting. Dried paint in the nozzle. Lock out, dump the air, clean the nozzle.', 'gun', 'clean', 'nozzle', 'O:0/1'),
     fl('a3-tip', 'a3', 3, 'Worn weld tip', 'Inspection is rejecting welded parts. The weld cell looks like it is working normally.',
@@ -307,7 +306,7 @@
   function readout(m) {
     const s = m.sim, rows = [], B = m.plc ? m.plc.B : [];
     if (m.st === 'coil') rows.push(['Strip loop', Math.round(s.loop * 100) + ' %', s.loop > 1 || s.loop < 0.1 ? 'bad' : ''], ['Uncoiler', s.out[1] ? 'Running' : 'Off'], ['Blanks cut', s.n]);
-    if (m.st === 'press') rows.push(['Light curtain', s.person ? 'BROKEN' : 'Clear', s.person ? 'warm' : ''], ['Safety', B[2] ? 'FAULT: press RESET' : B[1] ? 'Safe' : 'Not safe', B[2] ? 'bad' : ''], ['Strokes', s.strokes]);
+    if (m.st === 'press') rows.push(['Light curtain', s.person ? 'BROKEN' : 'Clear', s.person ? 'warm' : ''], ['Strokes', s.strokes]);
     if (m.st === 'weld') rows.push(['Robot', s.robot === 'fault' ? 'CRASHED' : s.robot === 'busy' ? 'Welding' : 'Ready', s.robot === 'fault' ? 'bad' : ''], ['Clamps', s.clamp > 0.95 ? 'Closed' : s.clamp < 0.05 ? 'Open' : 'Moving']);
     if (m.st === 'paint') rows.push(['Exhaust', s.inputs()[3] ? 'Proven' : 'NO AIRFLOW', s.inputs()[3] ? '' : 'warm'], ['Gun', s.out[1] ? 'Spraying' : 'Off'], ['Paint use', s.runT ? Math.round(s.gunT / s.runT * 100) + '% of run time' : '-']);
     if (m.st === 'inspect') rows.push(['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 12).map(b => b ? '1' : '0').join('') : '-']);

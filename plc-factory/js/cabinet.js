@@ -15,12 +15,15 @@
   box.innerHTML = '<div class="cv-art"></div><div class="cv-side"><div class="cv-info"></div><div class="cv-acts"></div></div>';
   document.body.appendChild(box);
   const art = box.querySelector('.cv-art'), info = box.querySelector('.cv-info'), acts = box.querySelector('.cv-acts');
-  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false;
+  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false, sview = false;
+  const SFm = () => P.safety;
+  const hasSafety = mm => !!(SFm() && mm && mm.kind !== 'custom' && SFm().has(mm));
 
   function open(machine, at) {
     if (P.shiftUI && P.shiftUI.isOpen()) P.shiftUI.close();
     pview = !!(at && String(at).startsWith('pw')) && hasPower(machine);
-    m = machine; probe = pview ? null : at || null; lastArt = lastInfo = lastActs = '';
+    sview = !!(at && String(at).startsWith('sf')) && hasSafety(machine);
+    m = machine; probe = pview || sview ? null : at || null; lastArt = lastInfo = lastActs = '';
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
@@ -93,7 +96,14 @@
     ph.forEach((x, i) => { o += T(x, 46, 'L' + (i + 1), { a: 'middle', s: 8, c: '#ddd' }) + TP(x, 56, 'pw:L' + (i + 1), 3.5) + TP(x, 78, 'pw:D' + (i + 1), 3.5); });
     o += R(116, 30, 12, 46, '#2f3439') + R(113, pw ? 32 : 56, 18, 18, pw ? '#d42020' : '#6c1d1d') + T(122, 88, pw ? 'ON' : 'OFF', { a: 'middle', s: 9, w: 1, c: pw ? '#0a7a2a' : '#a11' });
     o += R(22, 96, 90, 40, '#2f3439') + T(30, 110, `Q1  ${PW().mainA(m)} A`, { c: '#fff', w: 1, s: 11 });
-    ph.forEach((x, i) => { o += TP(x, 126, 'pw:B' + (i + 1), 3.5) + wire(x, 130, x, 145 + i * 11); });
+    const SFT = !!N.safety;
+    if (SFT) {
+      // Q1's cables run behind the bus down into KS1; KS2's load side feeds the bus. FU1 and FU2 take L1 and L2 from Q1,
+      // ahead of the safety contactors, so the 24 V stays up when the safety circuit drops.
+      ph.forEach((x, i) => { o += TP(x, 126, 'pw:B' + (i + 1), 3.5) + wire(x, 130, x, 176); });
+      [0, 1].forEach(i => { const y = 137 + i * 3, xx = W - 98 + i * 40; o += wire(ph[i], y, xx, y) + `<circle cx="${ph[i]}" cy="${y}" r="2.2" fill="#5a5f63"/>` + wire(xx, y, xx, 194); });
+      [104, 114, 124].forEach((x, i) => { o += wire(x, 176, x, 145 + i * 11); });
+    } else ph.forEach((x, i) => { o += TP(x, 126, 'pw:B' + (i + 1), 3.5) + wire(x, 130, x, 145 + i * 11); });
     // the bus
     ['L1', 'L2', 'L3'].forEach((t, i) => { o += R(22, 142 + i * 11, W - 66, 6, '#b87333', { rx: 1 }) + T(W - 40, 148 + i * 11, t, { s: 8 }); });
     const tap = (x, p) => `<circle cx="${x}" cy="${145 + p * 11}" r="2.6" fill="#5a5f63"/>`;
@@ -136,7 +146,7 @@
     const cx = W - 128;
     [0, 1].forEach(i => {
       const xx = cx + 30 + i * 40, bl = c['fu:FU' + (i + 1)];
-      o += wire(xx, 145 + i * 11, xx, 194) + tap(xx, i) + R(xx - 7, 194, 14, 26, '#e7e1c9', { st: '#6b737a', sw: 1, rx: 2 }) + `<circle cx="${xx}" cy="214" r="2.5" fill="${bl && pw ? '#ff3030' : '#8a7f62'}"/>` + TP(xx, 228, 'pw:C' + (i + 1), 3);
+      o += (SFT ? '' : wire(xx, 145 + i * 11, xx, 194) + tap(xx, i)) + R(xx - 7, 194, 14, 26, '#e7e1c9', { st: '#6b737a', sw: 1, rx: 2 }) + `<circle cx="${xx}" cy="214" r="2.5" fill="${bl && pw ? '#ff3030' : '#8a7f62'}"/>` + TP(xx, 228, 'pw:C' + (i + 1), 3);
     });
     o += R(cx + 16, 179, 68, 12, '#ece6d4', { rx: 2 }) + T(cx + 50, 188, 'FU1, FU2  3 A', { a: 'middle', s: 9, w: 1 });
     o += R(cx + 10, 240, 100, 56, '#7d8a93', { st: '#4a5157' }) + T(cx + 60, 256, 'T1  480/120 V', { a: 'middle', c: '#fff', s: 9.5, w: 1 }) + T(cx + 60, 268, '250 VA', { a: 'middle', c: '#e8eef3', s: 8.5 });
@@ -145,10 +155,102 @@
     o += wire(cx + 86, 300, cx + 104, 300, '#3a8a3a') + wire(cx + 104, 300, cx + 104, 352, '#3a8a3a');
     o += R(cx + 10, 352, 100, 14, '#3a8a3a', { rx: 2 }) + T(cx + 50, 362, 'PE ground bar', { a: 'middle', s: 8, c: '#fff', w: 1 }) + TP(cx + 100, 359, 'pw:PE', 3);
     o += T(cx + 10, 384, 'X2 is bonded to PE.', { s: 8.5 }) + T(cx + 10, 396, 'Motor frames bond', { s: 8.5 }) + T(cx + 10, 408, 'back to PE too.', { s: 8.5 });
+    if (SFT) o += T(cx + 10, 426, 'FU1, FU2 are fed from Q1,', { s: 8.5 }) + T(cx + 10, 438, 'ahead of KS1 and KS2.', { s: 8.5 });
+    if (N.safety) {
+      // the safety contactors: Q1 feeds the motor branches through KS1 then KS2 (the control transformer is fed before them)
+      const ks = SFm().ks(m);
+      o += R(16, 176, 118, 150, '#d9dde0', { st: '#b8860b', sw: 2 }) + T(75, 190, 'KS1 + KS2', { a: 'middle', w: 1, s: 11 }) + T(75, 202, 'safety contactors', { a: 'middle', s: 8.5 });
+      [0, 1].forEach(i => { o += R(28 + i * 52, 208, 42, 13, ks[i] && pw ? '#3dbb5e' : '#8d959b', { rx: 2 }) + T(49 + i * 52, 218, `KS${i + 1} ${ks[i] ? 'IN' : 'out'}`, { a: 'middle', c: '#fff', s: 8.5, w: 1 }); });
+      o += T(22, 236, 'between KS1 and KS2', { s: 8 });
+      ph.forEach((x, i) => { o += TP(x - 8, 248, 'pw:S' + (i + 1), 3) + T(x - 8, 262, 'L' + (i + 1), { a: 'middle', s: 7.5 }); });
+      o += T(22, 280, 'after KS2: feeds the bus', { s: 8 });
+      ph.forEach((x, i) => { o += TP(x - 8, 292, 'pw:H' + (i + 1), 3) + T(x - 8, 306, 'L' + (i + 1), { a: 'middle', s: 7.5 }); });
+      o += T(22, 320, 'Their coils: Safety tab', { s: 8, c: '#6b5d12' });
+      [104, 114, 124].forEach((x, i) => { o += tap(x, i); });
+    }
     if (!pw) o += R(150, 78, 300, 24, '#1d2328dd') + T(300, 95, 'DS1 OFF: only its line side is live', { c: '#ffb3a8', a: 'middle', s: 12, w: 1 });
     return o + '</svg>';
   }
+  // The safety side: the safety relay SR1 (or the GuardLogix safety I/O), the E-stop, the guard switch or the light
+  // curtain, the reset loop through the contactors' mirror contacts, and KS1 / KS2. Every ring is a meter test point.
+  function drawSafety() {
+    const SF = SFm(), L = SF.layout(m), S = SF.st(m), F = SF.field(m), N = SF.net(m), pw = powered() && S.pw, c = SF.cfgOf(m);
+    const pos = {};
+    const tp = (id, x, y, lab, below) => { pos[id] = [x, y]; return TP(x, y, id, 3.5) + (lab ? T(x, below ? y + 15 : y - 8, lab, { a: 'middle', s: 8.5 }) : ''); };
+    let o = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The safety circuit">`;
+    o += R(0, 0, W, H, '#9aa2a8', { rx: 8 }) + R(10, 10, W - 20, H - 20, '#ece6d4', { rx: 4 });
+    let body = '';
+    // E-stop ES1
+    body += R(24, 30, 150, 96, '#fff4c2', { st: '#b8860b' }) + T(32, 44, 'ES1 E-STOP', { w: 1, s: 11 }) + T(166, 44, F.estop ? 'PRESSED' : 'out', { a: 'end', s: 9, w: 1, c: F.estop ? '#c0392b' : '#0a7a2a' });
+    body += T(32, 58, 'two NC contacts', { s: 8.5 });
+    body += tp('sf:ES1.11', 54, 76, '11') + tp('sf:ES1.12', 54, 108, '12', true) + tp('sf:ES1.21', 134, 76, '21') + tp('sf:ES1.22', 134, 108, '22', true);
+    // guard switch or light curtain
+    if (L.guard) {
+      body += R(24, 142, 150, 96, '#fff4c2', { st: '#b8860b' }) + T(32, 156, 'GS1 GUARD SWITCH', { w: 1, s: 11 }) + T(166, 170, F.guard ? 'closed' : 'OPEN', { a: 'end', s: 9, w: 1, c: F.guard ? '#0a7a2a' : '#c0392b' });
+      body += tp('sf:GS1.11', 54, 188, '11') + tp('sf:GS1.12', 54, 220, '12', true) + tp('sf:GS1.21', 134, 188, '21') + tp('sf:GS1.22', 134, 220, '22', true);
+    }
+    if (L.curtain) {
+      const clear = F.clearA && F.clearB;
+      body += R(24, 142, 150, 96, '#fff4c2', { st: '#b8860b' }) + T(32, 156, 'LC1 LIGHT CURTAIN', { w: 1, s: 11 }) + T(166, 170, clear ? 'clear' : 'BLOCKED', { a: 'end', s: 9, w: 1, c: clear ? '#0a7a2a' : '#c0392b' });
+      body += T(32, 170, 'receiver cable', { s: 8.5 });
+      body += tp('sf:LC1.24', 40, 204, 'brown') + tp('sf:LC1.0V', 76, 204, 'blue') + tp('sf:LC1.OS1', 112, 204, 'OSSD1') + tp('sf:LC1.OS2', 152, 204, 'OSSD2');
+      body += T(40, 228, '+24 V   0 V   black   white', { s: 7.5 });
+    }
+    // reset button RS1
+    body += R(24, 254, 150, 64, '#dbe7fb', { st: '#2a6edb' }) + T(32, 268, 'RS1 blue RESET', { w: 1, s: 11 }) + T(166, 268, F.reset ? 'PRESSED' : 'released', { a: 'end', s: 9, w: 1, c: F.reset ? '#2a6edb' : '#555' });
+    body += tp('sf:RS1.13', 64, 298, '13', true) + tp('sf:RS1.14', 134, 298, '14', true);
+    // supply
+    body += tp('200', 40, 360, '') + T(52, 364, '+24 V (wire 200, after F2)', { s: 9 }) + tp('0V', 40, 390, '') + T(52, 394, '0 V bus', { s: 9 });
+    // the controller
+    if (!L.glx) {
+      const lt = SF.lights(m), ttop = ['A1', 'S11', 'S21', 'S12', 'S22'].concat(L.di ? ['S32', 'S42'] : []), tbot = ['A2', 'S34', '13', '14', '23', '24'];
+      body += R(214, 30, 210, 210, '#e9d23c', { st: '#6b5d12', sw: 2 }) + T(319, 48, `SR1  ${L.short}`, { a: 'middle', w: 1, s: 12 }) + T(319, 62, L.di ? '440R-D22R2' : '440R-S12R2', { a: 'middle', s: 9 });
+      const step = 190 / ttop.length;
+      ttop.forEach((t, i) => { body += tp('sf:' + t, 226 + step * (i + 0.5), 88, t); });
+      tbot.forEach((t, i) => { body += tp('sf:' + t, 226 + 31.6 * (i + 0.5), 214, t, true); });
+      const led = (x, y, on, col, lab) => LED(x, y, on, col) + T(x + 9, y + 4, lab, { s: 9.5 });
+      body += led(236, 116, pw && lt.pwr === 'green', '#3dff6e', 'PWR') + led(236, 136, pw && lt.in1, '#3dff6e', 'IN1  E-stop') + (L.di ? led(236, 156, pw && lt.in2, '#3dff6e', 'IN2  ' + (L.guard ? 'guard' : 'curtain')) : '') + led(236, 176, pw && lt.out, '#3dff6e', 'OUT  14, 24');
+      body += T(330, 120, `Logic: ${c.logic === 'OR' ? 'IN1 OR IN2' : L.di ? 'IN1 AND IN2' : 'IN1'}`, { s: 9 }) + T(330, 134, `Reset: ${c.reset === 'AM' ? 'auto (AM)' : 'monitored (MM)'}`, { s: 9 });
+      body += T(330, 160, 'Y32 to PLC I:0/15', { s: 9 }) + T(330, 174, `SAFETY_OK ${pw && S.status15 ? 'ON' : 'off'}`, { s: 9, w: 1, c: pw && S.status15 ? '#0a7a2a' : '#c0392b' });
+    } else {
+      const lt = SF.lights(m), dE = S.dE, dL = S.dL, cr = S.cr;
+      body += R(196, 30, 64, 210, '#2a2f35') + T(228, 48, 'GLX1', { a: 'middle', c: '#fff', w: 1, s: 11 }) + T(228, 62, '5380 Safety', { a: 'middle', c: '#bbb', s: 8 });
+      body += LED(212, 84, pw, '#3dff6e') + T(221, 88, 'RUN', { c: '#ddd', s: 9 }) + LED(212, 104, pw && lt.ok === 'green', '#3dff6e') + T(221, 108, 'SAFE', { c: '#ddd', s: 9 }) + LED(212, 124, pw && lt.ok === 'flash', '#ff3a3a') + T(221, 128, 'FLT', { c: '#ddd', s: 9 });
+      body += R(266, 30, 104, 210, '#3a414a') + T(318, 46, '5069-IB8S', { a: 'middle', c: '#fff', w: 1, s: 10 });
+      body += tp('sf:SA', 282, 62, '') + T(292, 65, 'SA +24 V', { c: '#e8eef3', s: 8.5 }) + tp('sf:T0', 282, 80, '') + T(292, 83, 'T0 test', { c: '#e8eef3', s: 8.5 }) + tp('sf:T1', 330, 80, '') + T(340, 83, 'T1', { c: '#e8eef3', s: 8.5 });
+      const IN_TXT = ['E-stop A', 'E-stop B', L.curtain ? 'OSSD1' : 'spare', L.curtain ? 'OSSD2' : 'spare', 'RESET', 'KS1 fb', 'KS2 fb', 'spare'];
+      for (let i = 0; i < 8; i++) { const y = 100 + i * 17, st = lt.pts['In' + i]; body += tp('sf:In' + i, 282, y, '') + LED(296, y, pw && st !== 'off', st === 'red' ? '#ff3a3a' : '#3dff6e') + T(306, y + 4, `In${i} ${IN_TXT[i]}`, { c: '#e8eef3', s: 8.5 }); }
+      body += R(376, 30, 64, 210, '#3a414a') + T(408, 46, 'OBV8S', { a: 'middle', c: '#fff', w: 1, s: 10 });
+      body += tp('sf:Out0', 392, 80, '') + LED(406, 80, pw && lt.out0, '#ffd23a') + T(414, 84, 'Out0', { c: '#e8eef3', s: 8.5 }) + tp('sf:Out1', 392, 104, '') + LED(406, 104, pw && lt.out1, '#ffd23a') + T(414, 108, 'Out1', { c: '#e8eef3', s: 8.5 });
+      const ins = (n, d, y) => T(200, y, `${n}: O1 ${d.o1 ? 'ON' : 'off'}${d.fp ? ', FAULT ' + SF.hex(d.code) : d.diag ? ', diag ' + SF.hex(d.diag) : ''}`, { s: 9.5, w: d.fp ? 1 : 0, c: d.fp ? '#c0392b' : '#1d2328' });
+      body += T(200, 262, 'Safety task (Logix Designer)', { w: 1, s: 10 }) + ins('DCS_ESTOP', dE, 278) + (L.curtain ? ins('DCS_LC', dL, 294) : '') + ins('CROUT', cr, L.curtain ? 310 : 294);
+      body += T(200, 332, `To the standard task: SAFETY_OK ${pw && S.status15 ? 'ON' : 'off'}, SAFETY_FLT ${pw && S.status14 ? 'ON' : 'off'}`, { s: 9 });
+    }
+    // the safety contactors (and the dump valve)
+    const ks = SF.ks(m);
+    [0, 1].forEach(i => {
+      const y = 30 + i * 112, w = SF.welded(m, i);
+      body += R(456, y, 160, 100, '#d9dde0', { st: '#6b737a' }) + T(464, y + 15, `KS${i + 1} safety contactor`, { w: 1, s: 10.5 });
+      body += R(464, y + 22, 66, 14, ks[i] && pw ? '#3dbb5e' : '#8d959b', { rx: 2 }) + T(497, y + 33, ks[i] ? 'PULLED IN' : 'dropped', { a: 'middle', c: '#fff', s: 8.5, w: 1 });
+      body += tp(`sf:KS${i + 1}.A1`, 482, y + 62, 'A1') + tp(`sf:KS${i + 1}.21`, 540, y + 62, '21') + tp(`sf:KS${i + 1}.22`, 590, y + 62, '22');
+      body += T(565, y + 86, 'mirror (NC)', { a: 'middle', s: 8 }) + T(482, y + 86, 'coil', { a: 'middle', s: 8 });
+      if (w && pw && !S.coil[i]) body += T(600, y + 33, 'no coil V, still in', { a: 'end', s: 8, c: '#c0392b', w: 1 });
+    });
+    if (L.air) body += R(456, 256, 160, 56, '#d9dde0', { st: '#6b737a' }) + T(464, 272, 'YS1 safety dump valve', { w: 1, s: 10 }) + tp('sf:YS1.1', 482, 294, '') + T(494, 298, 'coil +', { s: 8.5 }) + T(608, 298, ks[1] ? 'air on' : 'dumped', { a: 'end', s: 8.5 });
+    // wires between the points that are drawn (24 V DC control wiring: blue)
+    let wires = '';
+    for (const e of N.els) {
+      if (!/^(wire|cable)$/.test(e.kind) || !pos[e.a] || !pos[e.b]) continue;
+      const [x1, y1] = pos[e.a], [x2, y2] = pos[e.b], mx = (x1 + x2) / 2;
+      wires += `<path d="M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${e.flt && S.cx[e.flt] ? '#c0392b' : '#2a6edb'}" stroke-width="1.6" stroke-opacity=".45"${e.flt && S.cx[e.flt] ? ' stroke-dasharray="4 4"' : ''}/>`;
+    }
+    o += wires + body;
+    o += T(456, 336, `${L.ctl} cuts KS1 and KS2 itself.`, { s: 9.5, w: 1 }) + T(456, 350, 'The PLC only reads SAFETY_OK', { s: 9.5 }) + T(456, 364, '(I:0/15), stops its sequence and', { s: 9.5 }) + T(456, 378, 'waits for START after RESET.', { s: 9.5 });
+    if (!powered()) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });
+    return o + '</svg>';
+  }
   function draw() {
+    if (sview && hasSafety(m)) return drawSafety();
     if (pview && hasPower(m)) return drawPower();
     const pw = powered(), s = m.sim, plc = m.plc, ins = addrs('I:0'), outs = addrs('O:0');
     const run = pw && plc.mode === 'RUN', sel = probe;
@@ -237,13 +339,23 @@
     const part = F && F.PARTS[m.id] && F.PARTS[m.id].panel;
     const r = probe && !/^[IO]:0\/|^(psu|f2|f3)$/.test(probe) ? probeReading() : null;
     return `<div class="ih2"><b>${esc(m.short)} control panel</b><button class="x" data-x aria-label="Close">✕</button></div>
-      ${hasPower(m) ? `<div class="cv-tabs" role="group" aria-label="Which side of the panel"><button data-a="view:ctl" aria-pressed="${!pview}">24 V control</button><button data-a="view:pw" aria-pressed="${pview}">480 V power</button></div>` : ''}
+      ${hasPower(m) || hasSafety(m) ? `<div class="cv-tabs" role="group" aria-label="Which side of the panel"><button data-a="view:ctl" aria-pressed="${!pview && !sview}">24 V control</button>${hasSafety(m) ? `<button data-a="view:sf" aria-pressed="${sview}">Safety</button>` : ''}${hasPower(m) ? `<button data-a="view:pw" aria-pressed="${pview}">480 V power</button>` : ''}</div>` : ''}
       <p class="small">${sh && P.shiftUI ? P.shiftUI.lotoLine(m) : (L && L.power === false ? 'Power is off.' : 'Door open, power on. Measuring is fine; hands off the wiring.')}</p>
       ${MT() ? MT().html(m) : ''}
       ${r ? `<div class="dmm"><div class="dmm-lcd">${esc(r.main)}</div><div class="dmm-t">${esc(r.title)}</div></div>
       ${r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
       ${r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}` : ''}
-      <h4>You look closely</h4><p>${esc(pview && hasPower(m) ? powerLook() : lookText(part))}</p>`;
+      <h4>You look closely</h4><p>${esc(sview && hasSafety(m) ? safetyLook() : pview && hasPower(m) ? powerLook() : lookText(part))}</p>`;
+  }
+  // The safety side at a glance: the controller's own status, the contactors, anything odd you can see
+  function safetyLook() {
+    const SF = SFm(), L = SF.layout(m), S = SF.st(m), st = SF.status(m), t = [`${L.ctl}: ${st.text}.`];
+    t.push(L.glx ? 'The safety task checks the E-stop with DCS_ESTOP' + (L.curtain ? ', the light curtain with DCS_LC' : '') + ', and KS1 and KS2 with CROUT through their mirror contacts on In5 and In6.'
+      : `SR1 is a ${L.model}. Its two inputs are checked channel against channel, and the KS1 and KS2 mirror contacts sit in series with RESET.`);
+    if (S.cx['es:2']) t.push('Behind ES1, the 21-22 contact block hangs loose off its latch.');
+    if (SF.welded(m, 0) && !S.coil[0]) t.push('KS1 stays pulled in with no voltage on its coil.');
+    if (S.cx['lc:2']) t.push('The curtain cable is squashed flat where it runs under the guard fence.');
+    return t.join(' ');
   }
   // The 480 V side at a glance: nameplates against the overload dials, blown fuse flags, what is turning
   function powerLook() {
@@ -268,8 +380,8 @@
   }
   function sideActs() {
     const sh = P.shift && P.shift.active, b = [];
-    const red = MT() ? MT().S(m).red : null, lpr = WR && red && !String(red).startsWith('pw:') ? WR.loopAt(m, red) : null;
-    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : pview ? ' (power sheet)' : ''}</button>`);
+    const red = MT() ? MT().S(m).red : null, lpr = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(m, red) : null;
+    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : ''}</button>`);
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {
@@ -279,7 +391,7 @@
     }
     if (!sh && MT() && m.kind !== 'custom') b.push(`<button data-a="practice">${m.practice && !m.practice.done ? 'Give up: show me the fault' : 'Practice fault: break something'}</button>`);
     return `<div class="acts2">${b.join('')}</div>
-      <p class="help">${pview && hasPower(m) ? 'Meter on V AC: measure phase to phase (L1-L2, L2-L3, L3-L1) down the branch, fuse by fuse, until one pair drops. Power off and locked out: Ω across fuses, contacts and windings. A clamp around one wire reads the current.' : 'Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs.'} ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
+      <p class="help">${sview && hasSafety(m) ? (SFm().layout(m).glx ? 'Black lead on 0V. The E-stop channels start at the test outputs T0 and T1 and come back on In0 and In1: 24 V going into a contact and 0 V coming out means it is open there. The OSSDs come from the curtain on their own (no test output).' : 'Black lead on 0V. Each E-stop or guard channel starts at a test pulse output (S11, S21) and comes back on an input (S12, S22, S32, S42): 24 V going into a contact and 0 V coming out means it is open there. RESET reaches S34 only through both mirror contacts.') + ' ' : pview && hasPower(m) ? 'Meter on V AC: measure phase to phase (L1-L2, L2-L3, L3-L1) down the branch, fuse by fuse, until one pair drops. Power off and locked out: Ω across fuses, contacts and windings. A clamp around one wire reads the current.' : 'Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs.'} ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
   }
 
   function render() {
@@ -318,7 +430,7 @@
     if (MT() && MT().handle(m, b)) return render();
     if (b.dataset.a === 'practice' && MT()) MT().practice(m);
     if (b.dataset.a && b.dataset.a.startsWith('olreset')) olReset(+b.dataset.a.split(':')[1] || 1);
-    if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw') { pview = b.dataset.a === 'view:pw'; probe = null; }
+    if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw' || b.dataset.a === 'view:sf') { pview = b.dataset.a === 'view:pw'; sview = b.dataset.a === 'view:sf'; probe = null; }
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {
       const p = m.sim.vfd.p, k = b.dataset.par, dir = +b.dataset.dir;
@@ -326,8 +438,8 @@
       else p[k] = Math.max(10, Math.min(60, p[k] + dir * 5));
     }
     if (b.dataset.a === 'prints' && P.prints) {
-      const mm = m, red = MT() ? MT().S(mm).red : null, lp = WR && red && !String(red).startsWith('pw:') ? WR.loopAt(mm, red) : null;
-      const at = red && String(red).startsWith('pw:') ? red : lp ? lp.d.addr : pview ? 'pw:' : probe && /^ana$/.test(probe) ? probe : null;
+      const mm = m, red = MT() ? MT().S(mm).red : null, lp = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(mm, red) : null;
+      const at = red && /^(pw|sf):/.test(String(red)) ? red : lp ? lp.d.addr : pview ? 'pw:' : sview ? 'sf:' : probe && /^ana$/.test(probe) ? probe : null;
       close(); return P.prints.open(mm, at);
     }
     render();

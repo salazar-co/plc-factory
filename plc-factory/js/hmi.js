@@ -12,13 +12,20 @@
 
   // Classify a machine for the HMI
   const MOTOR = /motor|conveyor|contactor|vfd|drive|agitator|pump|tunnel/i;
+  // The safety status in a few words for the HMI
+  const SF_WORDS = { 'NO 24 V': 'No 24 V', 'E-STOP': 'E-stop', 'GUARD OPEN': 'Guard open', CURTAIN: 'Curtain broken', 'SAFETY FAULT': 'Safety fault', 'TEST E-STOP': 'Test the E-stop',
+    'TEST CURTAIN': 'Test the curtain', 'E-STOP CIRCUIT': 'E-stop circuit open', 'CURTAIN CIRCUIT': 'Curtain circuit open', 'SR1 IN1': 'Safety circuit open', 'SR1 IN2': 'Safety circuit open', RESET: 'Needs RESET' };
+  const sfOf = m => (P.safety && P.safety.has(m) ? P.safety.status(m) : null);
   function state(m) {
     const s = m.sim, plc = m.plc;
     if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
     if (plc.mode !== 'RUN') return { k: 'prog', t: 'PLC in PROG' };
     const call = P.shift && P.shift.calls && P.shift.calls.find(c => c.state === 'open' && c.f.cell === m.id);
     const red = s.lights && s.lights.length > 1 && s.lights[s.lights.length - 1];
-    if (call || red) return { k: 'fault', t: call ? 'Breakdown' : 'Faulted' };
+    if (call) return { k: 'fault', t: 'Breakdown' };
+    const sf = sfOf(m);
+    if (sf && !sf.ok) return { k: sf.short === 'RESET' ? 'wait' : 'fault', t: SF_WORDS[sf.short] || 'Safety circuit open' };
+    if (red) return { k: 'fault', t: 'Faulted' };
     if (s.jam) return { k: 'fault', t: 'Jammed' };
     if (m.st === 'wrapper' && s.out[2] && !s.v && s.temp < 150 && plc.B[0]) return { k: 'wait', t: 'Heating up' };
     const out = plc.out(), io = m.io;
@@ -52,7 +59,7 @@
         <div class="hm-body"><div id="hm-live"></div>
         <div class="hm-soft"><button class="hm-start" data-soft="start">START</button><button class="hm-stop" data-soft="stop">STOP</button><button class="hm-reset" data-soft="reset">RESET</button>
           <span class="sp"></span><button id="hm-ackm">Acknowledge</button><button id="hm-term">Terminal</button><button id="hm-panel">Control panel</button><button id="hm-prints">Prints</button>${fromCentral ? '<button id="hm-walk">Walk there</button>' : ''}</div>
-        <p class="hm-note">START, STOP and RESET here press the same inputs as the pushbuttons at the machine.</p></div>`;
+        <p class="hm-note">START and STOP here press the same inputs as the pushbuttons at the machine.${P.safety && P.safety.has(m) ? ' The safety circuit can only be reset with the blue RESET at the machine, where you can see nobody is inside.' : ' So does RESET.'}</p></div>`;
     }
     bind();
   }
@@ -71,7 +78,8 @@
       const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out();
       const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
       const ins = Object.keys(io).filter(a => /^I:0\//.test(a)).sort(), outs = Object.keys(io).filter(a => /^O:0\//.test(a)).sort();
-      html = `<div class="hm-mach"><div class="hm-stbig ${st.k}">${st.t}</div>
+      const sf = sfOf(m);
+      html = `<div class="hm-mach"><div class="hm-stbig ${st.k}">${st.t}</div>${sf && m.loto.power ? `<p class="hm-sf ${sf.ok ? 'ok' : 'bad'}"><b>Safety (${esc(P.safety.layout(m).ctl)}):</b> ${esc(sf.text)}.</p>` : ''}
         <div class="hm-cols"><div><h3>Status</h3><dl class="hm-ro">${G().readout(m).map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl></div>
         <div><h3>Inputs</h3>${ins.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div>
         <div><h3>Outputs</h3>${outs.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div></div>
@@ -125,7 +133,12 @@
     const ack = $('#hm-ack'); if (ack) ack.onclick = () => { alarms().forEach(a => a.ack = true); live(); };
     if (!view) return;
     const m = view;
-    el.querySelectorAll('[data-soft]').forEach(b => b.onclick = () => { const a = b.dataset.soft; G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 300); });
+    el.querySelectorAll('[data-soft]').forEach(b => b.onclick = () => {
+      const a = b.dataset.soft;
+      // A safety reset is hardwired at the machine (SR1 S34, or GLX1 In4): the HMI cannot do it, by design
+      if (a === 'reset' && P.safety && P.safety.has(m)) return G().toast(`${m.short}: the HMI cannot reset the safety circuit. Walk to the machine and press the blue RESET there, where you can see that nobody is inside.`, 'warn');
+      G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 300);
+    });
     $('#hm-ackm').onclick = () => { alarms().filter(a => a.m === m.id).forEach(a => a.ack = true); live(); };
     $('#hm-term').onclick = () => { close(); G().openTerm(m); };
     $('#hm-panel').onclick = () => { close(); P.cabinet && P.cabinet.open(m); };

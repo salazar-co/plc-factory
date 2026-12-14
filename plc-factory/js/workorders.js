@@ -14,7 +14,7 @@
     return r;
   }
   const sealIn = (bit, extra) => rung('Start/stop with seal-in', [
-    [c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIC', 'I:0/3')].concat(extra || []),
+    [c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIC', 'I:0/3'), c('XIC', 'I:0/15')].concat(extra || []),
     [c('XIC', bit)]
   ], { op: 'OTE', addr: bit, pre: 0 }, [[0, 0], [0, 1]]);
 
@@ -23,16 +23,17 @@
       id: 'wo1', num: 'WO-1041', title: 'Motor won\'t stay running',
       from: 'Line lead',
       brief: 'Operators say the conveyor only runs while they hold START. Let go and it stops. Make START latch the motor on, STOP turn it off, and the overload drop it.',
-      req: ['Press and release START: motor O:0/0 stays on.', 'Press STOP: motor goes off and stays off.', 'If STOP and START are both pressed, STOP wins.', 'If the overload trips (I:0/3 goes off), the motor drops out and does not restart by itself.'],
+      req: ['Press and release START: motor O:0/0 stays on.', 'Press STOP: motor goes off and stays off.', 'If STOP and START are both pressed, STOP wins.', 'If the overload trips (I:0/3 goes off), the motor drops out and does not restart by itself.', 'If the E-stop is pressed (SAFETY_OK, I:0/15, goes off), the motor drops out and needs a fresh START after the safety reset.'],
       learn: [
         'A pushbutton is momentary. To keep something on after the button is released, you add a seal-in (also called a holding contact): a branch around START using the output\'s own bit, O:0/0.',
         'STOP is wired normally closed (NC). That means I:0/1 is ON while nobody is pressing it, so in the program you use a normally open contact (XIC) on it. If the wire breaks, the input drops and the machine stops. That is called fail-safe wiring.',
-        'Same for the overload contact I:0/3: ON means healthy.'
+        'Same for the overload contact I:0/3: ON means healthy.',
+        'The E-stop is not wired to the PLC. It goes to the safety relay SR1, which drops the safety contactors KS1 and KS2 and takes the power off the motor by itself. The PLC only gets a status from SR1: SAFETY_OK (I:0/15) is ON while the safety circuit is made. Put it in series in the seal-in too, so that after an E-stop and the blue RESET the motor waits for START instead of jumping back to life.'
       ],
       hints: [
         'Put three contacts in series on rung 0: START (I:0/0), STOP (I:0/1), overload (I:0/3), then the motor output O:0/0.',
         'Use the Branch tool: click the START cell, then click it again. A branch row appears under START. Place an NO contact on O:0/0 in that branch.',
-        'STOP and the overload are both XIC (normally open instruction) because their inputs are ON when healthy.'
+        'STOP, the overload and SAFETY_OK (I:0/15) are all XIC (normally open instruction) because their inputs are ON when healthy.'
       ],
       starter: { version: 1, rungs: [rung('Motor runs only while START is held. Fix me.', [[c('XIC', 'I:0/0')]], { op: 'OTE', addr: 'O:0/0', pre: 0 })] },
       answer: { version: 1, rungs: [sealIn('O:0/0')] },
@@ -46,7 +47,10 @@
         { set: { 1: true, 0: false }, wait: 100 },
         { set: { 0: true }, wait: 200 }, { set: { 0: false }, wait: 200 },
         { set: { 3: false }, wait: 200, expect: { 0: false }, ok: 'Overload trip drops the motor', fail: 'When the overload tripped (I:0/3 off) the motor output stayed on. Put an XIC on I:0/3 in series.' },
-        { set: { 3: true }, wait: 400, expect: { 0: false }, ok: 'No restart after overload reset', fail: 'The motor restarted on its own after the overload was reset. That is dangerous: an operator must press START.' }
+        { set: { 3: true }, wait: 400, expect: { 0: false }, ok: 'No restart after overload reset', fail: 'The motor restarted on its own after the overload was reset. That is dangerous: an operator must press START.' },
+        { set: { 0: true }, wait: 200 }, { set: { 0: false }, wait: 200 },
+        { set: { 15: false }, wait: 200, expect: { 0: false }, ok: 'E-stop (SAFETY_OK off) drops the motor', fail: 'With SAFETY_OK (I:0/15) off the motor output stayed on. Put an XIC on I:0/15 in series in the seal-in.' },
+        { set: { 15: true }, wait: 400, expect: { 0: false }, ok: 'No restart after the safety reset', fail: 'The motor restarted by itself when SAFETY_OK came back. After an E-stop and RESET, the operator must press START.' }
       ]
     },
     {
@@ -162,6 +166,7 @@
     'I:0/4': { tag: 'CYL_RET', desc: 'Reed switch, cylinder retracted' },
     'I:0/5': { tag: 'CYL_EXT', desc: 'Reed switch, cylinder extended' },
     'I:0/6': { tag: 'AIR_OK', desc: 'Pressure switch, ON above 4 bar' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'CONV_RUN', desc: 'Conveyor motor contactor K2' },
     'O:0/1': { tag: 'SOL_EXT', desc: 'Valve solenoid Y1, extend (spring return)' },
     'O:0/2': { tag: 'LT_GREEN', desc: 'Stack light green' },
@@ -172,7 +177,7 @@
   };
   const SORTER_INIT = [false, true, false, false, true, false, true];
   const runRung = (extra) => rung('Run mode with seal-in', [
-    [c('XIC', 'I:0/0'), c('XIC', 'I:0/1')].concat(extra || []),
+    [c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIC', 'I:0/15')].concat(extra || []),
     [c('XIC', 'B3:0/0')]
   ], { op: 'OTE', addr: 'B3:0/0', pre: 0 }, [[0, 0], [0, 1]]);
   const sorterStarter = { version: 1, rungs: [
@@ -267,8 +272,9 @@
     'I:0/6': { tag: 'HEAD_DOWN', desc: 'Compliance switch, head touching the box or stack' },
     'I:0/7': { tag: 'VAC_OK', desc: 'Vacuum switch, a box is held on the cup' },
     'I:0/8': { tag: 'PAL_IN_POS', desc: 'Prox switch, pallet in build position' },
-    'I:0/9': { tag: 'CURTAIN_OK', desc: 'Light curtain clear (safety output, ON when clear)' },
+    'I:0/9': { tag: 'CURTAIN_OK', desc: 'Light curtain status output (non-safety, its OSSDs go to SR1), ON when clear' },
     'I:0/10': { tag: 'RESET_PB', desc: 'Blue reset pushbutton, NO' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'INFEED', desc: 'Infeed conveyor motor' },
     'O:0/1': { tag: 'TRAV_FWD', desc: 'Gantry traverse toward the pallet' },
     'O:0/2': { tag: 'TRAV_REV', desc: 'Gantry traverse toward the pick point' },
@@ -409,6 +415,7 @@
     'I:0/3': { tag: 'LVL_HIGH', desc: 'Level switch, ON at the high mark (800 L)' },
     'I:0/4': { tag: 'OVERFLOW_OK', desc: 'Overflow switch, ON while below 950 L (fail-safe)' },
     'I:1.0': { tag: 'TEMP', desc: 'Temperature transmitter, °C (analog input)' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'FILL_VLV', desc: 'Fill valve' },
     'O:0/1': { tag: 'DRAIN_VLV', desc: 'Drain valve' },
     'O:0/2': { tag: 'AGITATOR', desc: 'Agitator motor' },
@@ -554,6 +561,7 @@
     'I:0/5': { tag: 'TAMP_HOME', desc: 'Reed switch, tamp cylinder retracted' },
     'I:0/6': { tag: 'LABEL_LOW', desc: 'Prox sensor on the roll arm, ON when the label roll is nearly empty' },
     'I:0/7': { tag: 'RESET_PB', desc: 'Blue fault reset pushbutton, NO' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'VFD_RUN', desc: 'Drive run forward (to VFD1 terminal DI1)' },
     'O:0/1': { tag: 'SPD_HI', desc: 'Drive speed select (to VFD1 terminal DI2): off = preset 1 slow, on = preset 2 fast' },
     'O:0/2': { tag: 'APPLY', desc: 'Tamp valve solenoid, pushes the label onto the box' },
@@ -701,9 +709,10 @@
     'I:0/1': { tag: 'STOP_PB', desc: 'Stop pushbutton, NC (ON when not pressed)' },
     'I:0/2': { tag: 'PE_SEAL', desc: 'Photo-eye, ON when a box is under the seal bar' },
     'I:0/3': { tag: 'BAR_UP', desc: 'Prox switch, seal bar fully up' },
-    'I:0/4': { tag: 'GUARD_OK', desc: 'Safety relay output, ON when the guard door is closed (fail-safe)' },
+    'I:0/4': { tag: 'GUARD_OK', desc: 'Guard door switch GS1 auxiliary contact (its safety contacts go to SR1), ON when the door is closed' },
     'I:0/5': { tag: 'RESET_PB', desc: 'Blue reset pushbutton, NO' },
     'I:1.0': { tag: 'TUNNEL_TEMP', desc: 'Tunnel temperature transmitter, °C (analog input)' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'INFEED', desc: 'Infeed conveyor motor contactor K1' },
     'O:0/1': { tag: 'SEAL_BAR', desc: 'Seal bar valve solenoid, lowers the hot bar' },
     'O:0/2': { tag: 'TUNNEL_CONV', desc: 'Tunnel conveyor motor contactor K2' },
@@ -831,7 +840,7 @@
           if (st.clear) sim.faults[st.clear] = false;
           if (st.prop) Object.assign(sim, st.prop);
         }
-        plc.setInputs(sim.inputs()); if (sim.analog) plc.setAnalog(sim.analog());
+        plc.setInputs(sfPad(sim.inputs(), sim)); if (sim.analog) plc.setAnalog(sim.analog());
         plc.scan(10); sim.applyOutputs(plc.O); if (sim.setAO) sim.setAO(plc.AO); sim.step(0.01); if (run.hold) Object.assign(sim, run.hold);
         if (run.watch) run.watch(sim, Math.round(t * 100) / 100, plc.O, log);
       }
@@ -840,9 +849,11 @@
     return { pass: true, lines };
   }
 
+  // The safety relay's status on I:0/15 (SAFETY_OK): ON on a bench unless the test or the model turns it off
+  function sfPad(I, sim) { const out = I.slice(); while (out.length < 16) out.push(false); if (I[15] === undefined) out[15] = !sim || sim.safetyOK !== false; return out; }
   function runTest(program, steps, init) {
     const plc = new P.PLC(); plc.load(program);
-    const inp = (init || [false, true, false, true]).slice();
+    const inp = sfPad((init || [false, true, false, true]).slice());
     const out = [];
     for (const st of steps) {
       if (st.set) for (const k in st.set) inp[k] = st.set[k];
@@ -856,7 +867,7 @@
     return { pass: true, lines: out };
   }
 
-  const api = { WORK_ORDERS: WO, SORTER_WO, SORTER_IO, SORTER_INIT, PAL_WO, PAL_IO, PAL_INIT, MIX_WO, MIX_IO, MIX_INIT, LAB_WO, LAB_IO, LAB_INIT, WRAP_WO, WRAP_IO, WRAP_INIT, runSimTest, runTest, rung, contact: c };
+  const api = { sfPad, WORK_ORDERS: WO, SORTER_WO, SORTER_IO, SORTER_INIT, PAL_WO, PAL_IO, PAL_INIT, MIX_WO, MIX_IO, MIX_INIT, LAB_WO, LAB_IO, LAB_INIT, WRAP_WO, WRAP_IO, WRAP_INIT, runSimTest, runTest, rung, contact: c };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

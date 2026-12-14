@@ -105,7 +105,7 @@
       this.joy = { x: 0, y: 0 };
       this.orbit = { theta: 0.2, phi: 0.95, radius: 14, target: new THREE.Vector3(3, 0.6, 0) };
       this.goal = null;
-      this.clickables = []; this.obstacles = []; this.labels = []; this.views = [];
+      this.clickables = []; this.obstacles = []; this.labels = []; this.views = []; this.pbs = [];
       // Part 1 (cleaner view): label mode near / all / off, cabinet doors that open as you walk up, and fading of anything between the camera and the tech
       this.labelMode = (() => { try { return localStorage.getItem('plcfactory.labels') || 'near'; } catch (e) { return 'near'; } })();
       this.doors = []; this.fadeRoots = []; this.faded = new Map(); this.fadeMats = new WeakMap(); this.frameNo = 0;
@@ -271,6 +271,13 @@
       const hmiScr = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.27), new THREE.MeshBasicMaterial({ map: hmiTexture(m.short) }));
       hmiScr.rotation.y = Math.PI / 2; cab.add(at(box(0.03, 0.33, 0.42, mat(0x23282d)), 0.615, 1.35, -0.2)); cab.add(at(hmiScr, 0.632, 1.35, -0.2));
       this.hit(cab, m.id, 'hmi', 0.42, 0.68, 1.35, -0.2, 'Use the machine HMI');
+      // Safety relay / safety I/O and the two safety contactors live in a small yellow-labelled box on the other side
+      const SF = root.PLCF.safety;
+      if (SF && m.kind !== 'custom' && SF.has(m)) {
+        cab.add(at(box(0.05, 0.34, 0.3, mat(0xc9cdd1, { roughness: 0.6 })), -0.625, 1.25, -0.2));
+        cab.add(at(box(0.012, 0.06, 0.26, mat(0xf2c200)), -0.652, 1.39, -0.2));
+        this.hit(cab, m.id, 'inspect:safety', 0.3, -0.68, 1.25, -0.2, `Inspect ${SF.layout(m).ctl} and the safety contactors KS1, KS2`);
+      }
       cab.add(at(box(1.0, 0.06, 0.06, mat(0x9aa0a6)), 0, 1.33, 0.05));
       cab.updateMatrixWorld(true);
       this.label(cab, 'Control panel', m.short + ' PLC and starter', 0, 2.2, 0);
@@ -315,18 +322,33 @@
     }
 
     pushbuttons(g, m, x, z, sub, withReset) {
+      // Every machine with a safety circuit has an E-stop (ES1) and a blue safety RESET (RS1) on its pushbutton station
+      const SF = root.PLCF.safety, safe = !!(SF && m.kind !== 'custom' && SF.has(m));
+      if (safe) withReset = true;
       const steel = mat(0x7f8f9d, { metalness: 0.5, roughness: 0.45 }), dark = mat(0x30353a);
       g.add(at(box(0.08, 1.05, 0.08, steel), x, 0.52, z));
-      g.add(at(box(0.42, 0.26, 0.14, mat(0xf2c200)), x, 1.15, z));
+      g.add(at(box(0.42, safe ? 0.44 : 0.26, 0.14, mat(0xf2c200)), x, safe ? 1.24 : 1.15, z));
       const btn = {};
       const keys = [['start', 0x1fa84a, -0.1, 'Press START (hold)'], ['stop', 0xd42020, 0.1, 'Press STOP (hold)']];
-      if (withReset) { keys[0][2] = -0.13; keys[1][2] = 0; keys.push(['reset', 0x2a6edb, 0.13, 'Press RESET (hold)']); }
+      if (withReset) { keys[0][2] = -0.13; keys[1][2] = 0; keys.push(['reset', 0x2a6edb, 0.13, safe ? 'Press the blue safety RESET' : 'Press RESET (hold)']); }
       keys.forEach(([k, col, dx, name]) => {
         const ring = cyl(0.05, 0.05, 0.02, dark); ring.rotation.x = Math.PI / 2; g.add(at(ring, x + dx, 1.15, z + 0.08));
         const b = cyl(0.04, 0.04, 0.05, mat(col, { roughness: 0.35 })); b.rotation.x = Math.PI / 2; g.add(at(b, x + dx, 1.15, z + 0.1));
         btn[k] = b; this.hit(g, m.id, k, 0.16, x + dx, 1.15, z + 0.12, name);
       });
-      this.label(g, 'Pushbuttons', sub, x, 1.62, z + 0.05);
+      if (safe) {
+        // red mushroom head on a yellow legend plate, above the buttons
+        const plate = cyl(0.075, 0.075, 0.008, mat(0xffd21a)); plate.rotation.x = Math.PI / 2; g.add(at(plate, x, 1.36, z + 0.074));
+        const es = new THREE.Group(); at(es, x, 1.36, z + 0.075); g.add(es);
+        const stem = cyl(0.028, 0.028, 0.04, dark); stem.rotation.x = Math.PI / 2; es.add(at(stem, 0, 0, 0.02));
+        const head = cyl(0.06, 0.06, 0.035, mat(0xc81414, { roughness: 0.4 })); head.rotation.x = Math.PI / 2; es.add(at(head, 0, 0, 0.055));
+        btn.estop = es;
+        this.hit(g, m.id, 'estop', 0.15, x, 1.36, z + 0.15, 'E-STOP (press it; use it again to pull it out)');
+        this.hit(g, m.id, 'inspect:estop', 0.13, x + 0.28, 1.24, z, 'Inspect the E-stop and its contact blocks');
+        sub = sub + `, E-STOP ES1 and blue RESET RS1 to ${SF.layout(m).ctl}`;
+        this.pbs.push({ m, btn, z });
+      }
+      this.label(g, 'Pushbuttons', sub, x, safe ? 1.72 : 1.62, z + 0.05);
       this.block(g, x - 0.25, x + 0.25, z - 0.15, z + 0.15);
       return btn;
     }
@@ -589,7 +611,8 @@
       const lcPosts = [zx0, zx1].map(x => { const p = box(0.08, 1.6, 0.08, mat(0xf2c200)); g.add(at(p, x, 0.8, zz1)); return p; });
       const beams = [];
       for (let i = 0; i < 6; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(zx1 - zx0, 0.006, 0.006), new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0.55 })); g.add(at(b, (zx0 + zx1) / 2, 0.3 + i * 0.22, zz1)); beams.push(b); }
-      this.label(g, 'Light curtain', 'CURTAIN_OK I:0/9, walk in to test', (zx0 + zx1) / 2, 1.95, zz1);
+      this.label(g, 'Light curtain', 'CURTAIN_OK I:0/9, OSSDs to SR1, walk in to test', (zx0 + zx1) / 2, 1.95, zz1);
+      this.hit(g, m.id, 'inspect:curtainsf', 0.25, zx1, 1.3, zz1, 'Inspect the light curtain LC1 and its cable');
       const stack = this.stackLight(g, 7.7, -1.1, [0x22dd55, 0xffaa00, 0xff2a2a], 'O:0/6 to O:0/8');
       const btn = this.pushbuttons(g, m, 1.2, 1.45, 'START, STOP, RESET I:0/10', true);
       const lo = this.lotoGear(g, m, 1.95, 1.5, true);
@@ -854,6 +877,7 @@
       this.label(g, 'Guard door', 'safety switch, GUARD_OK I:0/4', bx, 2.1, 0.8);
       this.hit(g, m.id, 'guard', 0.5, bx, 1.4, 0.66, 'Open / close the guard door');
       this.hit(g, m.id, 'inspect:guardsw', 0.2, bx + 0.5, 1.4, 0.7, 'Inspect the guard safety switch');
+      this.hit(g, m.id, 'inspect:guard', 0.2, bx + 0.32, 1.25, 0.7, 'Inspect the guard door actuator (GS1 to SR1)');
       // Heat tunnel
       const tx0 = S6.T0, tx1 = S6.T1, tw = tx1 - tx0, tcx = (tx0 + tx1) / 2;
       const shellM = mat(0xb9bec4, { metalness: 0.5, roughness: 0.4 });
@@ -1068,7 +1092,7 @@
       const fan = this.motor(g, 0.5, -0.98);
       this.titleLabel(g, m.name, { bottling: 'Level 2 bottling line', bakery: 'Level 3 bread line', carparts: 'Level 5 bracket line' }[m.mod] || 'Level 1 packaging line', 2.5, 2.9, -1.2);
       const stack = this.stackLight(g, 4.4, -0.75, [0x22dd55, 0xffaa00, 0xff2a2a], 'O:0/5 to O:0/7');
-      const btn = this.pushbuttons(g, m, 0.6, 1.3, T === 'oven' ? 'START I:0/0, STOP I:0/1, burner RESET I:0/4' : T === 'press' ? 'START I:0/0, STOP I:0/1, safety RESET I:0/5' : 'START I:0/0, STOP I:0/1', T === 'oven' || T === 'press');
+      const btn = this.pushbuttons(g, m, 0.6, 1.3, T === 'oven' ? 'START I:0/0, STOP I:0/1 (RESET also resets FSG1)' : T === 'press' ? 'START I:0/0, STOP I:0/1, RESET I:0/5' : 'START I:0/0, STOP I:0/1', T === 'oven' || T === 'press');
       const cab = this.cabinet(g, m, 4.6, 1.5, -Math.PI / 2, false, PLANT_CAB);
       this.laptop(g, m, 2.4, 2.35, m.short + ' PLC  online');
       const lo = this.lotoGear(g, m, 1.35, 1.3, m.air !== undefined ? m.air : ['erector', 'loader', 'weigher', 'sealer', 'labeler', 'wrapper'].includes(T));
@@ -1241,8 +1265,9 @@
         v.blades = new THREE.Group(); at(v.blades, 2.6, 1.15, 0); g.add(v.blades); for (let k = 0; k < 7; k++) v.blades.add(at(box(0.01, 0.3, 0.6, mat(0xdfe6ec, { metalness: 0.9 })), -0.24 + k * 0.08, 0, 0));
         v.guard = new THREE.Group(); at(v.guard, 2.1, 1.15, 0.55); g.add(v.guard); v.guard.add(at(box(1.0, 0.7, 0.03, new THREE.MeshStandardMaterial({ color: 0xffd166, transparent: true, opacity: 0.45, depthWrite: false })), 0.5, 0, 0));
         this.hit(g, m.id, 'guard', 0.45, 2.6, 1.15, 0.6, 'Open / close the blade guard');
+        g.add(at(box(0.06, 0.1, 0.05, mat(0xd42020)), 3.14, 1.35, 0.58)); this.hit(g, m.id, 'inspect:guard', 0.2, 3.14, 1.35, 0.62, 'Inspect the guard switch GS1');
         g.add(at(box(0.07, 0.07, 0.07, mat(0x222831)), 3.15, 1.85, -0.4)); this.hit(g, m.id, 'inspect:speedsw', 0.25, 3.15, 1.85, -0.4, 'Inspect the blade speed switch');
-        this.label(g, 'Slicer', 'BLADE O:0/1, GUARD_OK I:0/3', 2.6, 2.25, 0);
+        this.label(g, 'Slicer', 'BLADE O:0/1, GUARD_OK I:0/3, GS1 to SR1', 2.6, 2.25, 0);
         eyes.push(pe(1.6, 'I:0/2', 'PE_IN'));
       }
       if (T === 'bagger') {
@@ -1276,7 +1301,8 @@
         v.beams = [];
         [-1.0, 1.0].forEach(dz => { [1.25, 3.55].forEach(x => { g.add(at(box(0.08, 1.4, 0.08, mat(0x222831)), x, 1.4, dz * 0.95)); }); });
         for (let k = 0; k < 6; k++) { const b = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.01, 0.01), new THREE.MeshBasicMaterial({ color: 0xff3333, transparent: true, opacity: 0.35 })); g.add(at(b, 2.4, 0.85 + k * 0.22, 0.95)); v.beams.push(b); }
-        this.label(g, 'Light curtain', 'LC_A I:0/3, LC_B I:0/4', 2.4, 2.35, 1.0);
+        this.label(g, 'Light curtain', 'OSSDs to GLX1 In2, In3 (LC_A I:0/3, LC_B I:0/4)', 2.4, 2.35, 1.0);
+        this.hit(g, m.id, 'inspect:curtainsf', 0.25, 1.25, 1.9, 0.95, 'Inspect the light curtain cable (LC1)');
         this.hit(g, m.id, 'curtain', 0.5, 2.4, 1.25, 1.0, 'Reach into the light curtain / step back');
         this.hit(g, m.id, 'inspect:curtain', 0.25, 3.55, 1.9, 0.95, 'Inspect the light curtain receiver');
         this.label(g, 'Stamping press', 'STROKE O:0/1, TOP I:0/6', 2.4, 3.9, 0);
@@ -1744,6 +1770,7 @@
         if (this.faded.size) this.clearFade();
       }
       for (const v of this.views) v.update(dt, t);
+      for (const p of this.pbs) { const c = p.m.sim || {}; p.btn.reset.position.z = p.z + (c.resetHeld ? 0.075 : 0.1); p.btn.estop.position.z = p.z + (c.estop ? 0.05 : 0.075); }
       this.updateDoors(dt);
       this.updateLabels(dt);
       this.renderer.render(this.scene, this.camera);

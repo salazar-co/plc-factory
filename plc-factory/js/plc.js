@@ -42,6 +42,7 @@
     'I:0/1': { tag: 'STOP_PB', desc: 'Stop pushbutton, red, wired NC (ON when not pressed)' },
     'I:0/2': { tag: 'PE1', desc: 'End-of-line photo-eye, ON when a box blocks the beam' },
     'I:0/3': { tag: 'OL_OK', desc: 'Motor overload aux contact, NC (ON when healthy)' },
+    'I:0/15': { tag: 'SAFETY_OK', desc: 'Safety relay SR1 auxiliary output Y32, ON when the safety circuit is made (E-stop out, reset done)' },
     'O:0/0': { tag: 'M1_RUN', desc: 'Conveyor motor contactor K1 coil' },
     'O:0/1': { tag: 'LT_GREEN', desc: 'Stack light green: running' },
     'O:0/2': { tag: 'LT_AMBER', desc: 'Stack light amber: waiting' },

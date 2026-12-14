@@ -79,7 +79,7 @@
     const m = view.m, L = m.loto;
     if (b.dataset.loto && P.sound) P.sound.play(/lock/.test(b.dataset.loto) ? 'lock' : 'clunk', m);
     if (b.dataset.loto === 'off') { L.power = false; toast(m.short + ': main disconnect OFF.'); }
-    if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. Press START to run.'); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
+    if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. ' + (P.safety && P.safety.has(m) ? (P.safety.layout(m).glx ? 'The safety controller has just started: test the E-stop, press the blue RESET, then START.' : 'Press the blue RESET, then START.') : 'Press START to run.')); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
     if (b.dataset.loto === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${m.short}: your lock and a tag saying "${prof.name}, do not operate" are on the disconnect.`, 'ok'); }
     if (b.dataset.loto === 'unlock') { L.lock = false; L.tried = false; toast(m.short + ': your lock is off. The disconnect is still OFF.'); }
     if (b.dataset.fix) doFix(m, view.part, b.dataset.fix);
@@ -99,6 +99,10 @@
     // or the 480 V side (a blown fuse, a burnt contact, a broken motor cable, an overload dial set too low...)
     const cells = new Set(FL.map(f => f.cell)), PW = P.power;
     const circ = WR ? G.MACHINES.filter(m => cells.has(m.id)).flatMap(m => WR.circuitFaults(m, itemsOf(m)).concat(PW ? PW.faults(m, itemsOf(m)) : []).filter(f => f.level <= LEVEL)).sort(() => Math.random() - 0.5) : [];
+    // Safety circuit breakdowns (an E-stop contact block, a welded safety contactor, a broken OSSD wire, a cheated guard
+    // switch): now and then one of the calls is one of these
+    const SF = P.safety, sfl = SF ? G.MACHINES.filter(m => cells.has(m.id) && SF.has(m)).flatMap(m => SF.faults(m)).filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5) : [];
+    if (sfl.length && Math.random() < 0.6) pool.splice(Math.floor(Math.random() * Math.min(3, pool.length + 1)), 0, sfl[0]);
     const n = Math.min(COUNTS[LEVEL], pool.length + circ.length), chosen = [];
     let nc = Math.min(circ.length, Math.max(1, Math.round(n / 2)));
     // Spread cells out: avoid the same cell twice in a row where possible
@@ -151,14 +155,20 @@
     if (LEVEL === 1) toast(`Nothing changed. ${what ? what[0].toUpperCase() + what.slice(1) + ' was' : 'That part was'} fine. Look and measure before you replace things.`);
     else { penalty(75, `${m.short}: ${what || 'that part'} was fine, and the replacement cost money and time.`); if (open && LEVEL === 3) open.extra = (open.extra || 0) + 60; }
   }
+  // How to get a machine going after the power was off: the safety circuit needs its RESET (and GuardLogix an E-stop test)
+  function restartWords(m) {
+    const SF = P.safety;
+    if (!SF || !SF.has(m)) return 'and restart the machine';
+    return SF.layout(m).glx ? 'then test the E-stop (press it, pull it out), press the blue RESET and START' : 'then press the blue RESET and START';
+  }
   function doFix(m, part, action) {
-    const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id && c.f.fix.part === part && c.f.fix.action === action);
+    const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id && c.f.fix.part === part && (c.f.fix.action === action || (c.f.fix.alt || []).includes(action)));
     const needLoto = !(call && call.f.noLockout);
     if (needLoto && !work(m)) return;
     if (call) {
       call.f.repair(m);
       repaired(call, m);
-      toast(`${m.short}: done. ${call.f.repairNote || ''} Now remove your lock, restore power and air, and restart the machine.`, 'ok');
+      toast(`${m.short}: done. ${call.f.repairNote || ''} Now remove your lock, restore power and air, ${restartWords(m)}.`, 'ok');
     } else wasted(m);
   }
   // A repair at a point of the circuit (from the meter): lockout first; mending something that was fine costs you.
@@ -169,7 +179,7 @@
     if (res.none) { wasted(m, (label || 'that part').replace(/^(Replace|Re-terminate and tighten|Tighten|Reseat) /, '').replace(/^the /, 'the ')); return; }
     toast(`${m.short}: you fixed ${res.fixed.join(', ')}.${/fuse/.test(id) && WR.anyFault(m) ? ' If something is still shorted, it will blow again when the power comes back.' : ''}`, 'ok');
     const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id);
-    if (call && call.f.fixed && call.f.fixed(m)) { repaired(call, m); toast(`${m.short}: that looks fixed. Remove your lock, restore power and air, and restart the machine.`, 'ok'); }
+    if (call && call.f.fixed && call.f.fixed(m)) { repaired(call, m); toast(`${m.short}: that looks fixed. Remove your lock, restore power and air, ${restartWords(m)}.`, 'ok'); }
   }
   // Meter hints cost points at the Technician level
   function charge(pts, why) { if (SH.active && SH.started && !SH.over) penalty(pts, why); }

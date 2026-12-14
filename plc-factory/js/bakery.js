@@ -21,12 +21,12 @@
       'O:0/1': { tag: 'FLOUR', desc: 'Flour feed valve from the silo' }, 'O:0/2': { tag: 'WATER', desc: 'Water valve' }, 'O:0/3': { tag: 'MIX', desc: 'Mixer motor contactor K2' }, 'O:0/4': { tag: 'DIVIDE', desc: 'Divider: cuts 1 kg dough pieces onto the belt' },
       'B3:0/1': { tag: 'ST_FLOUR', desc: 'Step 1: adding flour' }, 'B3:0/2': { tag: 'ST_WATER', desc: 'Step 2: adding water' }, 'B3:0/3': { tag: 'ST_MIX', desc: 'Step 3: mixing' }, 'B3:0/4': { tag: 'ST_DIVIDE', desc: 'Step 4: dividing the dough onto the belt' } },
     proofer: { 'I:0/2': { tag: 'PE_IN', desc: 'Photo-eye at the proofer entry' }, 'I:1.0': { tag: 'TEMP', desc: 'Proofer air temperature, °C' }, 'O:0/1': { tag: 'HEATER', desc: 'Proofer heater contactor K2' } },
-    oven: { 'I:0/2': { tag: 'AIR_OK', desc: 'Combustion air pressure switch, ON when the fan is moving air' }, 'I:0/3': { tag: 'FLAME', desc: 'Flame scanner, ON when it sees the burner flame' }, 'I:0/4': { tag: 'RESET_PB', desc: 'Burner reset pushbutton (blue)' },
-      'I:1.0': { tag: 'TEMP', desc: 'Oven temperature, °C' }, 'O:0/1': { tag: 'FAN', desc: 'Combustion air fan contactor K2' }, 'O:0/2': { tag: 'IGNITER', desc: 'Spark igniter transformer' }, 'O:0/3': { tag: 'GAS', desc: 'Gas safety shutoff valves (two in series)' },
-      'O:1.0': { tag: 'FIRE_RATE', desc: 'Burner firing rate to the gas modulating valve, %' },
-      'B3:0/1': { tag: 'PURGED', desc: 'Purge complete' }, 'B3:0/2': { tag: 'LOCKOUT', desc: 'Burner locked out (flame failure)' } },
+    // The burner is run by the flame safeguard FSG1 (purge, ignition, flame proving, lockout). The PLC only calls for heat.
+    oven: { 'I:0/2': { tag: 'BURNER_ON', desc: 'Flame safeguard FSG1 status relay, ON while the main flame is proven' }, 'I:0/3': { tag: 'FSG_ALARM', desc: 'Flame safeguard FSG1 alarm contact, ON when it has locked out' },
+      'I:1.0': { tag: 'TEMP', desc: 'Oven temperature, °C' }, 'O:0/1': { tag: 'FAN', desc: 'Combustion air fan contactor K2' }, 'O:0/2': { tag: 'CALL_HEAT', desc: 'Call for heat to the flame safeguard FSG1 (its operating control input)' },
+      'O:1.0': { tag: 'FIRE_RATE', desc: 'Burner firing rate to the gas modulating valve, % (FSG1 holds low fire while it lights)' } },
     cooler: { 'I:0/2': { tag: 'PE_EXIT', desc: 'Photo-eye at the cooler exit' }, 'I:1.0': { tag: 'LOAF_TEMP', desc: 'Infrared thermometer at the exit: loaf surface temperature, °C (20 with no loaf)' }, 'O:0/1': { tag: 'FANS', desc: 'Cooling fans contactor K2' } },
-    slicer: { 'I:0/2': { tag: 'PE_IN', desc: 'Photo-eye before the blades' }, 'I:0/3': { tag: 'GUARD_OK', desc: 'Guard interlock switch, ON when the blade guard is closed' }, 'I:0/4': { tag: 'BLADE_SPEED', desc: 'Speed switch, ON when the blades are at full speed' }, 'O:0/1': { tag: 'BLADE', desc: 'Blade motor contactor K2' } },
+    slicer: { 'I:0/2': { tag: 'PE_IN', desc: 'Photo-eye before the blades' }, 'I:0/3': { tag: 'GUARD_OK', desc: 'Guard switch GS1 auxiliary contact (its safety contacts go to SR1), ON when the blade guard is closed' }, 'I:0/4': { tag: 'BLADE_SPEED', desc: 'Speed switch, ON when the blades are at full speed' }, 'O:0/1': { tag: 'BLADE', desc: 'Blade motor contactor K2' } },
     bagger: { 'I:0/2': { tag: 'PE_LOAF', desc: 'Photo-eye at the bagging station, ON when a loaf is in place' }, 'I:0/3': { tag: 'BAG_OPEN', desc: 'Sensor, ON when the bag has blown open' }, 'I:0/4': { tag: 'BAGS_OK', desc: 'Bag magazine sensor, ON while there are bags' },
       'O:0/1': { tag: 'OPEN_BAG', desc: 'Air jet: takes a new bag and blows it open' }, 'O:0/2': { tag: 'PUSH', desc: 'Pusher cylinder: pushes the loaf into the bag' }, 'B3:0/1': { tag: 'BAGGED', desc: 'This loaf is done' } },
     palletizer: Object.assign({}, PK.IO.palletizer, { 'I:0/2': { tag: 'PE_PICK', desc: 'Photo-eye at the pick point, ON when a loaf blocks it' }, 'I:0/3': { tag: 'PLACED', desc: 'Robot signal, ON for a moment when a loaf is placed' }, 'I:0/4': { tag: 'TRAY_PRESENT', desc: 'Photo-eye, ON when an empty or part tray stack is in place' }, 'O:0/2': { tag: 'TRAY_CONV', desc: 'Tray conveyor motor contactor K2' } })
@@ -87,20 +87,25 @@
       },
       sound: s => ({ motor: s.v > 0 ? 0.15 : 0, freq: 88, rattle: 0.02, hiss: s.out[1] ? 0.05 : 0 }) },
     oven: { air: false,
-      init(s) { s.temp = D.AMB; s.maxTemp = D.AMB; s.air = 0; s.flame = false; s.noFlameT = 0; s.incidents = 0; s.lockouts = 0; s.gap = D.GAP; s.fire = 0; s.blowT = 0; },
-      inputs(s, I) { I[2] = s.air > 0.8 && !s.flt.airSw; I[3] = s.flame && !(s.flt.scanner && (Math.floor(s.line.t * 3) % 5 === 0)); I[4] = !!s.resetHeld; },
+      init(s) { s.temp = D.AMB; s.maxTemp = D.AMB; s.air = 0; s.flame = false; s.noFlameT = 0; s.incidents = 0; s.lockouts = 0; s.gap = D.GAP; s.fire = 0; s.blowT = 0; s.fsg = null; s.gasCock = true; },
+      inputs(s, I) { const f = s.fsg; I[2] = !!(f && f.run); I[3] = !!(f && f.alarm); },
       analog(s) { return [Math.round((s.temp - (s.flt.tc ? 40 : 0)) * 10) / 10]; },
       step(s, dt, O, air, L) {
         s.air = O[1] ? Math.min(1, s.air + dt) : Math.max(0, s.air - dt * 1.5);
-        s.fire = Math.max(0, Math.min(100, (s.ao && s.ao[0]) || 0));
-        const gas = !!O[3];
+        // The flame safeguard runs the burner. Its limit string goes through the safety relay, so an E-stop shuts the gas.
+        const SF = (root.PLCF || {}).safety;
+        const f = SF ? SF.fsgStep(s, dt, { call: !!O[2], limits: s.sfOn !== false, air: s.air > 0.8 && !s.flt.airSw, flame: s.flame, weak: !!s.flt.scanner, reset: !!s.resetHeld })
+          : { gas: !!O[2] && s.air > 0.8, ign: !!O[2] && !s.flame, run: s.flame, lowFire: false };
+        s.lockouts = f.lockouts || 0;
+        s.fire = f.lowFire ? 20 : Math.max(0, Math.min(100, (s.ao && s.ao[0]) || 0));
+        const gas = !!f.gas && s.gasCock !== false;
+        s.gasOn = gas; s.ignOn = !!f.ign;
         if (s.blowT > 0) { s.blowT -= dt; s.flame = false; }
         else if (!gas || s.air < 0.5) s.flame = false;
-        else if (!s.flame && O[2]) s.flame = true;          // the spark lights the gas
+        else if (!s.flame && f.ign) s.flame = true;          // the spark lights the gas
         if (gas && !s.flame) { s.noFlameT += dt; if (s.noFlameT > 4 && !s._ev.unburnt) { s._ev.unburnt = true; s.incidents++; s.events.push('DANGER: the gas valves stayed open with no flame. Unburnt gas is filling the oven: this is how ovens explode.'); } }
         else { s.noFlameT = 0; s._ev.unburnt = false; }
         if (gas && s.air < 0.5) s.once('noair', true, 'DANGER: gas on with no combustion air.'); else s._ev.noair = false;
-        const prev = s.lockedOut; s.lockedOut = false; if (prev) { /* shown by the program's LOCKOUT bit */ }
         const heat = s.flame ? 12 * Math.max(10, s.fire) / 100 : 0;
         s.temp += (heat - 0.04 * (s.temp - D.AMB)) * dt; s.maxTemp = Math.max(s.maxTemp, s.temp);
         for (const b of inSec(s, 0.4, 4.6)) {
@@ -200,30 +205,18 @@
       R.push(...lights(false, [c('XIC', 'B3:0/0'), cmp('LES', 'I:1.0', 33)]));
     }
     if (type === 'oven') {
-      R.push(rung('Start/stop with seal-in (not while locked out)', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIO', 'B3:0/2')], [c('XIC', 'B3:0/0')]], { op: 'OTE', addr: 'B3:0/0', pre: 0 }, [[0, 0], [0, 1]]));
+      // FSG1 does the burner safety (purge, trial for ignition, flame proving, lockout). The program starts the fan,
+      // calls for heat and sets the firing rate.
+      R.push(runRung(false, [c('XIO', 'I:0/3')]));   // a burner lockout stops the oven: RESET on FSG1, then START
       R.push(ote('Combustion fan runs while running', [[c('XIC', 'B3:0/0')]], 'O:0/1'));
-      R.push(ton('Purge: 5 s of air through the oven before any gas', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2')]], 'T4:0', 5000));
-      R.push(otl('Purge done', [[c('XIC', 'T4:0/DN')]], 'B3:0/1'));
-      R.push(otu('Purge lost when stopped or the air fails', [[c('XIO', 'B3:0/0')], [c('XIO', 'I:0/2')]], 'B3:0/1', [[0, 0], [0, 1]]));
-      R.push(ton('Trial for ignition: 3 s', [[c('XIC', 'B3:0/1')]], 'T4:1', 3000));
-      if (o.noFlame) {
-        R.push(ote('Gas valves open after the purge', [[c('XIC', 'B3:0/1'), c('XIC', 'I:0/2')]], 'O:0/3'));
-        R.push(ote('Igniter sparks during the trial', [[c('XIC', 'O:0/3'), c('XIO', 'T4:1/DN')]], 'O:0/2'));
-        R.push(mov('Full fire', [[c('XIC', 'O:0/3')]], 'O:1.0', 100));
-        R.push(ote('Belt runs while the stacker... the next machine is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), cmp('GEQ', 'I:1.0', 200)]], 'O:0/0'));
-      } else {
-        R.push(ote('Gas valves: during the trial, then only with a flame', [[c('XIC', 'B3:0/1'), c('XIC', 'I:0/2'), c('XIO', 'B3:0/2'), c('XIO', 'T4:1/DN')], [null, null, null, c('XIC', 'I:0/3')]], 'O:0/3', [[0, 3], [0, 4]]));
-        R.push(ote('Igniter sparks during the trial', [[c('XIC', 'O:0/3'), c('XIO', 'T4:1/DN')]], 'O:0/2'));
-        R.push(otl('No flame after the trial: lock out', [[c('XIC', 'B3:0/1'), c('XIC', 'T4:1/DN'), c('XIO', 'I:0/3')]], 'B3:0/2'));
-        R.push(otu('Reset the lockout', [[c('XIC', 'I:0/4')]], 'B3:0/2'));
-        R.push(mov('High fire below 210 °C', [[c('XIC', 'O:0/3'), cmp('LES', 'I:1.0', 210)]], 'O:1.0', 100));
-        R.push(mov('Low fire above 225 °C', [[cmp('GRT', 'I:1.0', 225)]], 'O:1.0', 30));
-        R.push(ote('Belt runs while the cooler is ready and the oven is hot', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIC', 'I:0/3'), cmp('GEQ', 'I:1.0', 200)]], 'O:0/0'));
-      }
+      R.push(ote('Call for heat: FSG1 purges, lights and proves the flame', [[c('XIC', 'B3:0/0'), c('XIC', 'O:0/1')]], 'O:0/2'));
+      R.push(mov('High fire below 210 °C', [[c('XIC', 'I:0/2'), cmp('LES', 'I:1.0', 210)]], 'O:1.0', 100));
+      R.push(mov('Low fire above 225 °C', [[cmp('GRT', 'I:1.0', 225)]], 'O:1.0', 30));
+      R.push(ote('Belt runs while the cooler is ready, the burner is on and the oven is hot', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIC', 'I:0/2'), cmp('GEQ', 'I:1.0', 200)]], 'O:0/0'));
       R.push(ready());
       R.push(ote('Green: running', [[c('XIC', 'B3:0/0')]], 'O:0/5'));
       R.push(ote('Amber: heating or waiting', [[c('XIC', 'B3:0/0'), c('XIO', 'O:0/0')]], 'O:0/6'));
-      R.push(ote('Red: burner locked out', [[c('XIC', 'B3:0/2')]], 'O:0/7'));
+      R.push(ote('Red: FSG1 locked out, or the safety circuit is open', [[c('XIC', 'I:0/3')], [c('XIO', 'I:0/15')]], 'O:0/7', [[0, 0], [0, 1]]));
     }
     if (type === 'cooler') {
       R.push(runRung(false));
@@ -234,15 +227,11 @@
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'O:0/0')]));
     }
     if (type === 'slicer') {
-      if (o.noGuard) {
-        R.push(runRung(false));
-        R.push(ote('Blades run while running', [[c('XIC', 'B3:0/0')]], 'O:0/1'));
-        R.push(ote('Belt runs while the bagger is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
-      } else {
-        R.push(rung('Start/stop with seal-in: opening the guard stops it, START needed after', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1'), c('XIC', 'I:0/3')], [c('XIC', 'B3:0/0')]], { op: 'OTE', addr: 'B3:0/0', pre: 0 }, [[0, 0], [0, 1]]));
-        R.push(ote('Blades run only with the guard closed', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/3')]], 'O:0/1'));
-        R.push(ote('Belt runs only when the blades are at speed', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIC', 'I:0/4')]], 'O:0/0'));
-      }
+      // SR1 takes the power off the blade motor when the guard opens; the program sees SAFETY_OK go off, drops RUN and
+      // waits for START after the guard is closed and RESET pressed
+      R.push(runRung(false));
+      R.push(ote('Blades run while running', [[c('XIC', 'B3:0/0')]], 'O:0/1'));
+      R.push(ote('Belt runs only when the blades are at speed', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIC', 'I:0/4')]], 'O:0/0'));
       R.push(ready());
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'O:0/0')]));
     }
@@ -300,14 +289,15 @@
       starter: program('proofer', { always: true, noWait: true }), answer: program('proofer'),
       test: { kind: 'run', seconds: 120, script: startOnly,
         checks: s => { const out = outL(s), un = out.filter(b => b.proof < 0.9).length, ov = out.filter(b => b.over).length; return [[out.length >= 10, `${out.length} loaves proofed`, 'Too few loaves came through.'], [ov === 0, 'No over-proofed dough', `${ov} pieces over-proofed (proofer too hot: ${Math.round(s.maxTemp)} °C).`], [un === 0, 'No under-proofed dough', `${un} pieces were under-proofed.`]]; } } }],
-    oven: [{ id: 'd3a', num: 'WO-9301', title: 'Burner safety: no flame, no gas', from: 'Plant engineer (safety)',
-      brief: 'After the purge, the oven opens the gas valves and leaves them open whether there is a flame or not. Last week the flame blew out and gas kept flowing into a hot oven. Fix the burner sequence: purge, a 3 second trial for ignition, then gas only while the flame scanner sees a flame. No flame after the trial: close the gas and lock out until someone presses RESET. And it fires at 100% all the time and burns the bread: use MOV to set FIRE_RATE to 100% below 210 °C and 30% above 225 °C.',
-      req: ['GAS during the 3 s trial (T4:1), after that only with FLAME.', 'No flame after the trial: OTL LOCKOUT (B3:0/2); RESET_PB unlatches it; RUN cannot seal in while locked out.', 'MOV 100 to FIRE_RATE below 210 °C, MOV 30 above 225 °C.', 'No gas without a flame; no burnt bread.'],
-      learn: ['This is burner management, and it is the most safety-critical code in a bakery. Real burners use a certified flame safeguard relay, not the PLC, for exactly this logic, but the PLC follows the same sequence: purge, trial for ignition, flame proving, lockout, manual reset.', 'MOV copies a number into a word. Here the word is an analog output card that drives the gas modulating valve from 0 to 100%. The output keeps its last value when the rung goes false.'],
-      hints: ['Gas rung: RUN-side conditions, then a branch: XIO T4:1/DN or XIC FLAME.', 'Rung: PURGED, T4:1/DN, XIO FLAME to OTL LOCKOUT. Rung: RESET_PB to OTU LOCKOUT.', 'Replace the MOV 100 rung with two: LES TEMP 210 to MOV 100, and GRT TEMP 225 to MOV 30.'],
-      starter: program('oven', { noFlame: true }), answer: program('oven'),
-      test: { kind: 'run', seconds: 110, script: startOnly.concat([{ t: 75, prop: { blowT: 0.3 } }]),
-        checks: s => { const out = outL(s), burnt = out.filter(b => b.burnt).length, under = out.filter(b => b.bake < 1).length; return [[out.length >= 4, `${out.length} loaves baked`, `Only ${out.length} loaves came out.`], [s.incidents === 0, 'Gas never left open without a flame', 'The gas stayed open with no flame: a gas explosion risk.'], [burnt === 0, 'No burnt loaves', `${burnt} loaves burnt (max ${Math.round(s.maxTemp)} °C).`], [under === 0, 'No under-baked loaves', `${under} loaves were under-baked.`]]; } } }],
+    oven: [{ id: 'd3s', num: 'WO-9301', setup: 'fsg', title: 'Commission the burner flame safeguard', from: 'Plant engineer (safety)',
+      brief: 'The oven burner now has a flame safeguard, FSG1. It runs the pre-purge, the trial for ignition and flame proving, and it locks out on a failure. The PLC only starts the combustion fan, calls for heat (CALL_HEAT) and sets the firing rate. The contractor wired FSG1 and set it up, but nobody has checked the setup sheet. Check every wire and setting, then run the validation tests on the burner.',
+      req: ['Pre-purge long enough for 4 air changes of the oven (2.4 m³, fan 0.96 m³/s).', 'Trial for ignition 10 s or less; flame failure response 4 s or less (NFPA 86).', 'Airflow switch, flame scanner and gas valves wired where FSG1 expects them.', 'A flame or airflow failure locks out until a person presses RESET.', 'Every validation test passes.'],
+      learn: ['A flame safeguard (burner management relay) is a certified safety device, like a safety relay. The gas safety logic lives in it, not in the PLC program: the PLC only asks for heat and reads BURNER_ON and FSG_ALARM.',
+        'Pre-purge blows any gas out of the oven before a spark is made: 4 volume changes is the usual rule. The trial for ignition limits how much gas goes in while nobody knows whether it lit, and the flame failure response time limits how long gas flows after the flame goes out.',
+        'FSG1 checks its own inputs: the airflow switch must be open before the fan starts (so a stuck or jumpered switch is caught), and a flame signal during the purge (a false flame) locks it out.',
+        'The flame signal is a DC voltage you can read on FSG1: about 4 V from a clean scanner; it needs at least 1.25 V. A sooty lens gives a weak signal that drops out now and then.'],
+      hints: ['Run the validation first and read the first failure: it names the line of the sheet to look at.', 'Airflow input wired to the air switch (never jumpered), main valves on MV, scanner blue to F.', 'Pre-purge 2.4 m³ × 4 ÷ 0.96 m³/s = 10 s. Trial for ignition 10 s or less, flame failure response 2 s, lock out on a flame failure.'],
+      test: { kind: 'setup' } }],
     cooler: [{ id: 'd4a', num: 'WO-9401', title: 'No hot bread to the slicer', from: 'Quality',
       brief: 'The cooling fans are never switched on, so loaves reach the slicer at 60 °C or more. Hot bread tears in the slicer and sweats in the bag, and the bags go mouldy. Run the fans, and hold the belt while the loaf at the exit is still above 35 °C (the infrared thermometer reads it).',
       req: ['FANS while running.', 'Belt holds while PE_EXIT and LOAF_TEMP > 35 °C.', 'No loaf leaves above 35 °C, even when the fans trip.'],
@@ -316,14 +306,15 @@
       starter: program('cooler', { noHold: true, noFans: true }), answer: program('cooler'),
       test: { kind: 'run', seconds: 90, script: startOnly.concat([{ t: 50, prop: { flt: { fan: true } } }]),
         checks: s => { const out = outL(s), hot = out.filter(b => b.temp > D.COOL + 0.5); return [[out.length >= 5, `${out.length} loaves cooled`, 'Too few loaves came through.'], [hot.length === 0, 'Every loaf left at 35 °C or below', `${hot.length} loaves left hot, up to ${Math.round(Math.max(...hot.map(b => b.temp)))} °C.`]]; } } }],
-    slicer: [{ id: 'd5a', num: 'WO-9501', title: 'Guard interlock on the slicer', from: 'Safety committee',
-      brief: 'The slicer blades keep turning when an operator opens the guard to clear crumbs. That is how people lose fingers. Stop the blades when the guard opens, and do not let them restart on their own when it closes: the operator must press START. Also, the belt feeds loaves before the blades are up to speed and tears them: wait for BLADE_SPEED.',
-      req: ['GUARD_OK in the seal-in, so opening the guard drops RUN.', 'BLADE needs RUN and GUARD_OK.', 'Belt needs BLADE_SPEED.', 'Blades never turn with the guard open; no torn loaves.'],
-      learn: ['A guard interlock must stop the hazard and must not restart it by itself when the guard closes. Putting the guard switch in the seal-in does both. On a real machine the guard also goes through a safety relay, like the shrink-wrapper in the Training center.', 'The blades take a second or two to stop after power is cut (coasting). Real slicers have a brake or a guard lock that holds the guard shut until the blades stop.'],
-      hints: ['Add XIC GUARD_OK to the start/stop rung, after STOP_PB.', 'Add XIC GUARD_OK to the BLADE rung, and XIC BLADE_SPEED to the belt rung.'],
-      starter: program('slicer', { noGuard: true }), answer: program('slicer'),
-      test: { kind: 'run', seconds: 60, script: startOnly.concat([{ t: 25, prop: { guard: false } }, { t: 32, prop: { guard: true } }, { t: 36, set: { 0: true } }, { t: 36.3, set: { 0: false } }]),
-        checks: s => { const out = outL(s), torn = out.filter(b => b.torn).length; return [[out.length >= 8, `${out.length} loaves sliced`, `Only ${out.length} loaves were sliced.`], [s.incidents === 0, 'Blades stopped when the guard opened', 'The blades were turning with the guard open.'], [torn === 0, 'No torn loaves', `${torn} loaves were torn.`]]; } } }],
+    slicer: [{ id: 'd5s', num: 'WO-9501', setup: 'gsr', title: 'Commission the slicer guard safety relay', from: 'Safety committee',
+      brief: 'The slicer guard now has a proper safety circuit. The guard switch GS1 and the E-stop go to a Guardmaster GSR DI safety relay, SR1, which drives two safety contactors, KS1 and KS2. They take the power off the blade motor and the belt the moment the guard opens. The PLC only reads SAFETY_OK on I:0/15, drops RUN and waits for START. The electrician left the setup sheet half done: check every wire and setting, then run the validation tests.',
+      req: ['E-stop on input 1 (S12, S22), GS1 on input 2 (S32, S42), both needed (AND).', 'Monitored manual reset: a short press of RESET, acting as the button is let go.', 'KS1 and KS2 coils on the safety outputs, their mirror contacts in the reset loop.', 'SAFETY_OK (I:0/15) from Y32.', 'Every validation test passes.'],
+      learn: ['A safety relay checks itself: two channels per input, test pulses from S11 and S21 to catch a short between the channels, and two contactors so one welded contact cannot keep the blades powered.',
+        'Monitored manual reset checks the reset button too: it has to go on and off again within 3 seconds. A reset button that is stuck or taped down never resets the relay, so the blades cannot start as soon as the guard closes.',
+        'Mirror contacts are NC contacts tied mechanically to the main contacts: if the main contacts weld shut, the mirror contact stays open. In series with RESET, a welded KS1 stops the relay from being reset.',
+        'The blades coast for a couple of seconds after the power goes off. Real slicers add a brake or a guard lock that keeps the guard shut until they have stopped.'],
+      hints: ['Run the validation and read the first failure.', 'Logic switch: IN1 AND IN2, monitored manual reset (MM). Mirror contacts in series with RESET into S34.', 'GS1 channel 1 to S32 and channel 2 to S42. Coils from 14 and 24. I:0/15 from Y32.'],
+      test: { kind: 'setup' } }],
     bagger: [{ id: 'd6a', num: 'WO-9601', title: 'Only push into an open bag', from: 'Line lead',
       brief: 'The bagger blows a bag open, waits a fixed time and pushes the loaf in. About one bag in nine does not open (two bags stuck together), and the loaf gets rammed into a closed bag. Push only when BAG_OPEN says the bag is open. If it has not opened after 1.5 s, drop the air jet for a moment so the machine takes a new bag and tries again.',
       req: ['PUSH needs BAG_OPEN.', 'TON T4:1 1500 ms on OPEN_BAG and not BAG_OPEN; XIO T4:1/DN in the OPEN_BAG rung so a failed bag is retried.', 'No squashed loaves.'],
@@ -337,7 +328,7 @@
   };
   WO.mixer[0].test.Sim = bench('mixer');
   WO.proofer[0].test.Sim = bench('proofer');
-  WO.oven[0].test.Sim = bench('oven');
+  WO.oven[0].test.Sim = bench('oven');   // the setup jobs keep a bench for the program tools
   WO.cooler[0].test.Sim = bench('cooler', 1.2);
   WO.slicer[0].test.Sim = bench('slicer');
   WO.bagger[0].test.Sim = bench('bagger', 0.6);
@@ -355,9 +346,9 @@
     fl('d4-fan', 'd4', 1, 'Cooling fan tripped', 'The cooler keeps stopping and starting. The line has slowed right down.',
       'FANS (O:0/1) is on but the fans are not turning: the fan motor overload has tripped, so loaves cool slowly and the program holds each one at the exit. Lock out, reset the overload, check the fan guard for flour dust.', 'fan', 'reset', 'fan', { print: 'O:0/1' }),
     fl('d3-scanner', 'd3', 2, 'Dirty flame scanner', 'The oven keeps locking out. The operator resets it and it lights, then it locks out again a while later.',
-      'FLAME (I:0/3) drops out for a moment now and then although the flame is fine. The scanner lens is coated in soot and flour dust. Lock out the oven, clean the scanner lens, then press RESET and START.', 'scanner', 'clean', 'scanner', { print: 'I:0/3' }),
-    fl('d3-airsw', 'd3', 2, 'Air switch tube blocked', 'The oven will not light. The fan is running but nothing happens.',
-      'AIR_OK (I:0/2) never comes on, so the purge timer never starts. The pressure switch sensing tube is blocked with flour dust. Lock out, blow out the tube, then press RESET and START on the oven.', 'airsw', 'clean', 'airSw', { print: 'I:0/2' }),
+      'FSG_ALARM (I:0/3) comes on and FSG1 shows a flame failure, although the flame looks fine. FSG1\'s flame signal reads about 1 V DC and wanders; a clean scanner gives about 4 V and FSG1 needs 1.25 V. The scanner lens is coated in soot and flour dust. Lock out the oven, clean the lens, then press the blue RESET and START.', 'scanner', 'clean', 'scanner', { print: 'I:0/3' }),
+    fl('d3-airsw', 'd3', 2, 'Air switch tube blocked', 'The oven will not light. The fan starts, then everything stops with the red light on.',
+      'FSG1 locks out with "airflow not proven": the fan runs, but the combustion air switch never makes, so the pre-purge never starts. Its sensing tube is blocked with flour dust. Lock out, blow out the tube, then press the blue RESET and START.', 'airsw', 'clean', 'airSw', { print: 'I:0/3' }),
     fl('d2-heater', 'd2', 2, 'Proofer heater element open', 'The proofer is cold and the line has stopped feeding the oven.',
       'HEATER (O:0/1) is on, but TEMP keeps falling. One heater element has burnt open: it measures open circuit. Lock out, replace the element.', 'heater', 'replace', 'heater', { print: 'O:0/1' }),
     fl('d5-speed', 'd5', 2, 'Blade speed switch out of adjustment', 'The slicer blades are running, but the slicer belt will not move.',
@@ -382,12 +373,15 @@
         look: s => s.flt.heater ? 'One element is cold to the touch while the contactor is pulled in.' : 'All elements warm up when the heater is on.', meter: s => [['Contactor K2', s.out[1] ? 'Pulled in' : 'Open'], ['Element resistance', s.flt.heater ? 'Open circuit' : '26 Ω']] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_IN', 2], ['DS_READY', 7]]) },
     oven: { scanner: { name: 'Flame scanner', actions: [['clean', 'Clean the lens'], ['replace', 'Replace the scanner']],
-        look: s => s.flt.scanner ? 'The scanner lens is grey with soot and flour dust.' : 'The lens is clean; its LED is steady while the burner is lit.', meter: s => [['FLAME signal', V(s.inputs()[3])]] },
+        look: s => s.flt.scanner ? 'The scanner lens is grey with soot and flour dust.' : 'The lens is clean.', meter: s => [['Flame signal at FSG1 (needs 1.25 V)', (s.fsg ? s.fsg.flameV : 0).toFixed(2) + ' V DC'], ['Burner', s.flame ? 'Lit' : 'Out']] },
       airsw: { name: 'Combustion air pressure switch', actions: [['clean', 'Blow out the sensing tube'], ['replace', 'Replace the switch']],
-        look: s => s.flt.airSw ? 'The sensing tube is packed with flour dust where it enters the fan housing.' : 'The tube is clear; the switch clicks when the fan starts.', meter: s => [['AIR_OK', V(s.inputs()[2])], ['Fan', s.out[1] ? 'Running' : 'Off']] },
+        look: s => s.flt.airSw ? 'The sensing tube is packed with flour dust where it enters the fan housing.' : 'The tube is clear; the switch clicks when the fan starts.', meter: s => [['Air switch contact (to FSG1)', s.air > 0.8 && !s.flt.airSw ? 'Made' : 'Open'], ['Fan', s.out[1] ? 'Running' : 'Off']] },
+      fsg: { name: 'Flame safeguard FSG1', actions: [],
+        look: s => `FSG1 shows: ${s.fsg ? s.fsg.text : 'Standby'}.${s.lockouts ? ` It has locked out ${s.lockouts} time${s.lockouts === 1 ? '' : 's'}.` : ''} The blue RESET on the pushbutton station resets it after a lockout.`,
+        meter: s => [['Flame signal (needs 1.25 V)', (s.fsg ? s.fsg.flameV : 0).toFixed(2) + ' V DC'], ['Call for heat (from O:0/2)', V(s.out[2])], ['Gas valves', s.gasOn ? 'Open' : 'Closed'], ['Igniter', s.ignOn ? 'Sparking' : 'Off']] },
       tc: { name: 'Oven thermocouple', actions: [['replace', 'Refit the thermocouple']],
         look: s => s.flt.tc ? 'The thermocouple has slid half out of its pocket and is reading the cooler air near the wall.' : 'The thermocouple is fully seated in its pocket.', meter: s => [['TEMP reading (I:1.0)', s.analog()[0] + ' °C'], ['Hand-held probe in the oven', Math.round(s.temp) + ' °C']] },
-      panel: panelPart([['START', 0], ['STOP', 1], ['AIR_OK', 2], ['FLAME', 3], ['DS_READY', 7]]) },
+      panel: panelPart([['START', 0], ['STOP', 1], ['BURNER_ON', 2], ['FSG_ALARM', 3], ['DS_READY', 7]]) },
     cooler: { fan: { name: 'Cooling fans', actions: [['reset', 'Reset the overload'], ['replace', 'Replace the fan motor']],
         look: s => s.flt.fan ? 'The fans are still. The overload in the panel has tripped; the fan guards are thick with flour dust.' : 'The fans are turning.', meter: s => [['Fan contactor', s.out[1] ? 'Pulled in' : 'Open'], ['Overload', s.flt.fan ? 'TRIPPED' : 'OK']] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_EXIT', 2], ['DS_READY', 7]]) },
@@ -422,7 +416,7 @@
     const s = m.sim, rows = [];
     if (m.st === 'mixer') { const B = m.plc ? m.plc.B : []; rows.push(['Step', B[1] ? '1 Flour' : B[2] ? '2 Water' : B[3] ? '3 Mixing' : B[4] ? '4 Dividing' : 'Idle'], ['Bowl', (s.flour + s.water).toFixed(1) + ' kg'], ['Water / flour', s.flour > 0.5 ? Math.round(s.water / s.flour * 100) + '%' : '-'], ['Batches', s.batches]); }
     if (m.st === 'proofer') rows.push(['Cabinet', s.temp.toFixed(1) + ' °C', s.temp > 40 ? 'bad' : s.temp < 33 ? 'warm' : ''], ['Heater', s.out[1] ? 'On' : 'Off']);
-    if (m.st === 'oven') { const B = m.plc ? m.plc.B : []; rows.push(['Burner', B[2] ? 'LOCKED OUT: press RESET' : s.flame ? 'Lit' : s.out[3] ? 'Trial for ignition' : B[1] ? 'Purged' : s.out[1] ? 'Purging' : 'Off', B[2] ? 'bad' : ''], ['Oven', s.temp.toFixed(0) + ' °C', s.temp > D.BURN ? 'bad' : s.temp < 200 ? 'warm' : ''], ['Firing rate', Math.round(s.fire) + '%']); }
+    if (m.st === 'oven') { const f = s.fsg; rows.push(['Burner (FSG1)', f ? f.text + (f.alarm ? ': press RESET' : '') : 'Standby', f && f.alarm ? 'bad' : ''], ['Flame signal', f ? f.flameV.toFixed(1) + ' V' : '0.0 V', f && f.run && f.flameV < 2 ? 'warm' : ''], ['Oven', s.temp.toFixed(0) + ' °C', s.temp > D.BURN ? 'bad' : s.temp < 200 ? 'warm' : ''], ['Firing rate', Math.round(s.fire) + '%']); }
     if (m.st === 'cooler') rows.push(['Loaf at exit', s.analog()[0] + ' °C'], ['Fans', s.out[1] && !s.flt.fan ? 'Running' : 'Off']);
     if (m.st === 'slicer') rows.push(['Guard', s.guard ? 'Closed' : 'OPEN', s.guard ? '' : 'bad'], ['Blades', Math.round(s.blade * 100) + '% speed']);
     if (m.st === 'bagger') rows.push(['Bags left', s.bags, s.bags < 40 ? 'warm' : '']);

@@ -19,8 +19,11 @@
     const three = /sensor|scanner|encoder|camera|transmitter/.test(d);
     const r = (kind, pre, o) => Object.assign({ kind, pre, nc: false, wires: three || /^(pe|prx|sr)$/.test(kind) ? 3 : 2 }, o || {});
     if (/from the hmi/.test(d)) return r('hmi', 'HMI', { wires: 0 });
+    if (/safety task|safety input card/.test(d)) return r('hmi', 'GLX', { wires: 0, glx: true });
+    if (/\by32\b/.test(d)) return r('sfy', 'SR', { fixed: 'SR1', wires: 2 });
     if (/pushbutton/.test(d)) return r('pb', 'PB', { nc: /\bnc\b/.test(d), wires: 2 });
     if (/relay from vfd|vfd healthy/.test(d)) return r('rly', 'VFD1', { fixed: 'VFD1', wires: 2 });
+    if (/flame safeguard/.test(d)) return r('rly', 'FSG1', { fixed: 'FSG1', wires: 2 });
     if (/overload/.test(d)) return r('ol', 'OL', { nc: true, wires: 2 });
     if (/handshake relay/.test(d)) return r('rly', 'CR', { ext: 'next machine', wires: 2 });
     if (/^robot/.test(d)) return r('rly', 'ROB', { ext: 'robot controller', wires: 2 });
@@ -112,7 +115,7 @@
       if (!d.wires) { loops.push({ isIn: true, k: d.k, d, hmi: true }); continue; }
       const L = d.line, n = d.term, a = d.addr, lp = { isIn: true, k: d.k, d, els: [], three: d.wires === 3 };
       const dv = d.dev + (d.ext ? ` (in the ${d.ext})` : '');
-      const pin = lp.three ? { p: 'pin 1 (brown, +24V)', o: 'pin 4 (black, output)', n: 'pin 3 (blue, 0V)' } : { p: 'terminal 3 (common, +24V side)', o: `terminal ${d.nc ? '2 (NC)' : '4 (NO)'}, wire ${L}` };
+      const pin = lp.three ? { p: 'pin 1 (brown, +24V)', o: 'pin 4 (black, output)', n: 'pin 3 (blue, 0V)' } : d.kind === 'sfy' ? { p: 'A1 side of the Y32 output (+24V)', o: `Y32 (auxiliary output to the PLC), wire ${L}` } : { p: 'terminal 3 (common, +24V side)', o: `terminal ${d.nc ? '2 (NC)' : '4 (NO)'}, wire ${L}` };
       N(L + ':p', `${dv} ${pin.p}`, 'field'); N(L + ':o', `${dv} ${pin.o}`, 'field');
       N('X' + n + ':f', `X1-${n}: field wire ${L} end (top)`, 'panel'); N('X' + n, `X1-${n} terminal screw`, 'panel');
       N(a + ':w', `Wire ${L} end at the input card (under the ${a} screw)`, 'panel'); N(a, `${a} terminal on the input card`, 'panel');
@@ -395,6 +398,7 @@
   function fmtR(r) { if (r === Infinity) return 'OL'; if (r < 10) return r.toFixed(2) + ' Ω'; if (r < 1000) return r.toFixed(1) + ' Ω'; if (r < 1e6) return (r / 1000).toFixed(2) + ' kΩ'; return 'OL'; }
   // Two leads on two points. mode 'V' (DC volts, power on) or 'R' (ohms and continuity, power off only).
   function measure(m, red, black, mode) {
+    if (P.safety && red && black) { const r = P.safety.measure(m, red, black, mode); if (r) return r; } // the safety circuit (sf: points)
     if (P.power && red && black) { const r = P.power.measure(m, red, black, mode); if (r) return r; } // the 480 V side, V AC and the clamp
     const N = net(m);
     if (!red || !black) return { text: '- - -', note: 'Put both leads on a point.' };
@@ -421,7 +425,7 @@
     N.loops.forEach(lp => { if (lp.path) lp.path.forEach(id => { const p = out.find(x => x.id === id); if (p && !p.loop && id !== '200' && id !== 'VDC') p.loop = lp.d.addr; }); });
     return out;
   }
-  const pointName = (m, id) => (net(m).nodes[id] || (P.power && P.power.net(m).nodes[id]) || { name: id }).name;
+  const pointName = (m, id) => (net(m).nodes[id] || (P.power && P.power.net(m).nodes[id]) || { name: (P.safety && P.safety.pointName(m, id)) || id }).name;
   const inText = t => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
   const pn = (m, id) => inText(pointName(m, id));
   // The I/O loop a point is on (bus points like 200, 0V or VDC belong to no single loop)
@@ -634,6 +638,7 @@
       if (d.kind === 'ol') return `${nm} has stopped and will not restart. The operator says nothing looks tripped.`;
       if (d.kind === 'rly' && d.ext === 'next machine') return `${nm} is sitting idle with its amber light on. The next machine says it is ready, but ${nm} will not send it anything.`;
       if (d.kind === 'rly' && d.ext === 'robot controller') return `${nm} is stuck waiting on the robot. The robot pendant says it has done its part.`;
+      if (d.kind === 'rly' && d.fixed === 'FSG1') return `${nm} has its burner lit and FSG1 says the flame is proven, but the belt will not move.`;
       if (d.kind === 'rly') return `${nm} has stopped with a drive fault and will not reset, but the drive display looks normal.`;
       if (d.nc || /_OK$|^OK_|GUARD|^LC_|CURTAIN|FLAME/.test(t)) return `${nm} has stopped with its red light on and will not reset. Nothing looks wrong at the machine.`;
       if (d.kind === 'pe' || d.kind === 'sr') return `${nm} is not working right. The operator says it acts as if the ${what(d)} cannot see the ${its}.`;

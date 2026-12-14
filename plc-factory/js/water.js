@@ -20,7 +20,7 @@
   const river = t => 42 + 14 * Math.sin(t / 70) + 5 * Math.sin(t / 23);
   const demand = t => 36 + 14 * Math.sin(t / 95 + 1) + 4 * Math.sin(t / 31);
 
-  const base = { 'I:0/0': PK.base['I:0/0'], 'I:0/1': PK.base['I:0/1'], 'I:0/7': { tag: 'DS_READY', desc: 'Handshake relay from the next unit, ON when it can take water' },
+  const base = { 'I:0/0': PK.base['I:0/0'], 'I:0/1': PK.base['I:0/1'], 'I:0/7': { tag: 'DS_READY', desc: 'Handshake relay from the next unit, ON when it can take water' }, 'I:0/15': PK.base['I:0/15'],
     'O:0/4': { tag: 'READY', desc: 'Handshake relay to the unit before, ON when this unit can take water' }, 'O:0/5': PK.base['O:0/5'], 'O:0/6': PK.base['O:0/6'], 'O:0/7': PK.base['O:0/7'], 'B3:0/0': { tag: 'RUN', desc: 'Unit in run mode' } };
   const IO = {
     intake: { 'I:0/2': { tag: 'P1_OK', desc: 'Pump 1 healthy (overload not tripped)' }, 'I:0/3': { tag: 'P2_OK', desc: 'Pump 2 healthy (overload not tripped)' }, 'I:1.0': { tag: 'WELL', desc: 'Wet well level transmitter, %' },
@@ -230,13 +230,14 @@
       } else {
         R.push(otl('Head loss over 2.5 m or turbidity over 0.3 NTU: start a backwash', [[c('XIC', 'B3:0/0'), c('XIO', 'B3:0/1'), c('XIO', 'B3:0/2'), cmp('GRT', 'I:1.0', 2.5)], [null, null, null, cmp('GRT', 'I:1.1', 0.3)]], 'B3:0/1', [[0, 3], [0, 4]]));
         R.push(ote('Inlet open while filtering (not backwashing)', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'B3:0/1'), c('XIO', 'B3:0/2')]], 'O:0/1'));
-        R.push(ote('Step 1: air scour', [[c('XIC', 'B3:0/1')]], 'O:0/3'));
-        R.push(ton('Air scour for 4 s', [[c('XIC', 'B3:0/1')]], 'T4:0', 4000));
+        R.push(ote('Step 1: air scour (holds while stopped)', [[c('XIC', 'B3:0/1'), c('XIC', 'B3:0/0')]], 'O:0/3'));
+        R.push(ton('Air scour for 4 s', [[c('XIC', 'B3:0/1'), c('XIC', 'B3:0/0')]], 'T4:0', 4000));
         R.push(otl('Go to step 2', [[c('XIC', 'T4:0/DN')]], 'B3:0/2'));
         R.push(otu('Leave step 1', [[c('XIC', 'B3:0/2')]], 'B3:0/1'));
       }
-      R.push(ote('Step 2: backwash pump', [[c('XIC', 'B3:0/2')]], 'O:0/2'));
-      R.push(ton('Backwash for 10 s', [[c('XIC', 'B3:0/2')]], 'T4:1', 10000));
+      // the sequence holds its step while the filter is stopped (a safety stop drops RUN), so nothing restarts on RESET
+      R.push(ote('Step 2: backwash pump (holds while stopped)', [[c('XIC', 'B3:0/2'), c('XIC', 'B3:0/0')]], 'O:0/2'));
+      R.push(ton('Backwash for 10 s', [[c('XIC', 'B3:0/2'), c('XIC', 'B3:0/0')]], 'T4:1', 10000));
       R.push(otu('Backwash done', [[c('XIC', 'T4:1/DN')]], 'B3:0/2'));
       R.push(readyIf([[c('XIC', 'O:0/1')]]));
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'O:0/1')]));

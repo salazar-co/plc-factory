@@ -38,12 +38,40 @@
     // Plant machines come with a working program loaded; the work order starter is one button away
     s.draft = s.draft || P.clone(first); s.plcProg = s.plcProg || P.clone(first);
     s.done = s.done || {}; s.wo = s.wo || m.wos[0].id; s.hints = s.hints || {};
+    // Step 5 part 3: a plant program saved before SAFETY_OK existed, but otherwise the known-good program, becomes the new
+    // good program (the oven and press ones changed completely: the flame safeguard and the safety task took over)
+    if (m.good && !s.sfMig) { for (const k of ['draft', 'plcProg']) if (oldGood(m, s[k])) s[k] = P.clone(m.good); s.sfMig = 1; }
     m.save = s;
+    // A safety setup job that passed puts its settings into service on the machine
+    if (P.safety && !SHIFT) for (const w of m.wos) if (w.setup && s.done[w.id] && s.setup && s.setup[w.id]) applySetup(m, w, s.setup[w.id]);
     // Shift: every cell runs its known-good program. Your Free play programs are not touched.
     if (SHIFT) { const good = m.good ? P.clone(m.good) : P.faults.goodProgram(m.id, P); m.save = { draft: P.clone(good), plcProg: P.clone(good), done: {}, wo: m.wos[0].id, hints: {} }; }
     m.plc = new P.PLC(); m.plc.load(m.save.plcProg);
     m.loto = { power: true, lock: false, dumped: false, tried: false, who: '' };
   }
+  // Was this program the machine's known-good program before SAFETY_OK (I:0/15) went into the seal-in? Or an old oven
+  // program (it drove the gas valves itself on O:0/3) or an old press program (its own SAFE / SAFETY_FLT bits)?
+  function oldGood(m, prog) {
+    if (!prog || !prog.rungs) return false;
+    const js = JSON.stringify(prog);
+    if (m.st === 'oven' && /"O:0\/3"/.test(js)) return true;
+    if (m.st === 'press' && /"B3:0\/2"/.test(js)) return true;
+    if (/"I:0\/15"/.test(js)) return false;
+    // the slicer's old guard interlock (WO-9501 is now a setup job): GUARD_OK in the seal-in
+    if (m.st === 'slicer') { const run = prog.rungs.find(r => r.out && r.out.addr === 'B3:0/0'); if (run && JSON.stringify(run).includes('"I:0/3"')) return true; }
+    // (branch links are left out: some "or when stopped" branches were not linked before, a bug fixed at the same time)
+    const strip = p => JSON.stringify(p.rungs.map(r => Object.assign({}, r, { links: null, rows: r.rows.map(row => row.filter(x => !(x && x.addr === 'I:0/15'))) })));
+    const g = P.clone(m.good);
+    // the red light rung changed too (it now also shows the safety circuit), so compare without the O:0/7 rung
+    const noRed = p => ({ rungs: p.rungs.filter(r => !(r.out && r.out.addr === 'O:0/7')) });
+    return strip(noRed(prog)) === strip(noRed(g));
+  }
+  function applySetup(m, w, cfg) {
+    const SF = P.safety, c = SF.norm(w.setup, cfg);
+    if (w.setup === 'fsg') m.sim.fsgCfg = c; else { m.sfCfg = c; m._sfnet = null; }
+  }
+  // The safety parts (E-stop, safety relay / GuardLogix and contactors, guard switch, light curtain cable) can be inspected on every machine
+  if (P.safety && P.faults) for (const m of MACHINES) if (m.kind !== 'custom' && P.safety.has(m)) P.faults.PARTS[m.id] = Object.assign({}, P.faults.PARTS[m.id] || {}, P.safety.parts(m));
   // Build bay: each job card keeps its own layout, wiring and programs
   const BC = P.buildCore;
   const jobOf = m => m.wos.find(w => w.id === m.save.wo) || m.wos[0];
@@ -209,7 +237,14 @@
     if (down && (action === 'start' || action === 'stop' || action === 'reset' || action === 'olreset')) P.sound && P.sound.play('click', m);
     if (action === 'start') s.startHeld = down;
     if (action === 'stop') s.stopHeld = down;
-    if (action === 'reset') s.resetHeld = down;
+    if (action === 'reset') resetButton(m, down);
+    if (action === 'estop' && down) {
+      s.estop = !s.estop; P.sound && P.sound.play(s.estop ? 'clunk' : 'click', m);
+      const SF = P.safety, ctl = SF && SF.has(m) ? SF.layout(m).ctl : 'the safety relay';
+      toast(s.estop ? `${m.short}: E-STOP pressed. ${ctl} dropped KS1 and KS2, so the motors have no power. An E-stop is not a lockout: lock out before you reach in.`
+        : `${m.short}: E-stop pulled out. Press the blue RESET, then START.`, s.estop ? 'warn' : '');
+      return;
+    }
     if (action === 'olreset' && down) {
       if (P.power && P.power.net(m).B.length) { const r = P.power.resetOL(m, 1); toast(r.ok ? `${r.text} Press START to run again.` : r.text, r.ok ? 'ok' : /hot/.test(r.text) ? 'warn' : undefined); } // also clears a jam trip
       else if (!s.ol.tripped) toast('OL1 is not tripped.');
@@ -226,6 +261,25 @@
     if (action === 'curtain' && down && s.toggleCurtain) { s.toggleCurtain(); }
     if (action === 'roll' && down && s.newRoll) { s.newRoll(); P.sound && P.sound.play('clunk', m); }
     if (action === 'computer' && down) openTerm(m);
+  }
+  // The blue RESET: the safety relay's monitored reset needs a press of 0.25 to 3 s, acting as it is let go. A quick tap is
+  // stretched to 0.35 s. If the circuit still does not make, say why.
+  function resetButton(m, down) {
+    const s = m.sim, now = performance.now();
+    if (down) { s.resetHeld = true; m.rsDown = now; m.rsUp = false; return; }
+    if (m.rsUp !== false) return;
+    m.rsUp = true;
+    const held = now - (m.rsDown || now), wait = Math.max(0, 350 - held);
+    setTimeout(() => {
+      if (m.rsUp) s.resetHeld = false;
+      const SF = P.safety; if (!SF || !SF.has(m)) return;
+      setTimeout(() => {
+        if (!m.loto.power) return;
+        const st = SF.status(m);
+        if (st.ok) toast(`${m.short}: safety circuit made, KS1 and KS2 pulled in. Press START to run.`, 'ok');
+        else toast(`${m.short}: ${held > 3000 && !SF.layout(m).glx ? 'RESET was held for more than 3 s, and a monitored reset only works on a short press. ' : ''}${st.text}.`, 'warn');
+      }, 120);
+    }, wait);
   }
   let scene = null;
   try { scene = new P.Scene3D($('#stage3d'), MACHINES, { press }); }
@@ -322,6 +376,7 @@
     if (SHIFT) { $('#wo-list').innerHTML = ''; $('#wo-body').innerHTML = '<h2>On shift</h2><p class="brief">Work orders are in Free play. On a shift, every cell already runs a working program. Your job is to keep them running: answer the breakdown calls at the top of the screen.</p><p class="note">You can still go online, watch the ladder, force I/O and fix the program if someone broke it. Changes here do not touch your Free play programs.</p>'; return; }
     const m = active, s = m.save, W = m.wos;
     const w = W.find(x => x.id === s.wo) || W[0];
+    if (w.setup && P.safety) { renderSetup(m, s, w, W); return; }
     const shown = s.hints[w.id] || 0;
     const ans = m.kind === 'custom' ? w.answerFor(m.layout) : w.answer, ansWhy = typeof ans === 'string' ? ans : '';
     $('#wo-list').innerHTML = W.map(x => `<button class="woc ${x.id === w.id ? 'cur' : ''} ${s.done[x.id] ? 'done' : ''}" data-wo="${x.id}">
@@ -356,6 +411,51 @@
       if (!s.hints[w.id + ':ans']) { s.hints[w.id + ':ans'] = true; persist(); renderWO(); return; }
       if (ansWhy) { toast(ansWhy, 'warn'); return; }
       editor.setProgram(ans); showTab('ladder'); toast('Answer loaded in the editor. Press Download to PLC to run it.');
+    };
+  }
+  // ---------- Setup jobs: a safety device's setup sheet and its validation tests (no ladder) ----------
+  const woList = (W, w, s) => W.map(x => `<button class="woc ${x.id === w.id ? 'cur' : ''} ${s.done[x.id] ? 'done' : ''}" data-wo="${x.id}">
+      <span class="won">${x.num}</span><span class="wot">${esc(x.title)}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
+  function renderSetup(m, s, w, W) {
+    const SF = P.safety, sheet = SF.SHEETS[w.setup], good = SF.GOOD[w.setup];
+    s.setup = s.setup || {};
+    const cfg = s.setup[w.id] = s.setup[w.id] || P.clone(SF.AS_FOUND[w.setup]);
+    const shown = s.hints[w.id] || 0, ansOn = !!s.hints[w.id + ':ans'];
+    const txt = (opts, v) => (opts.find(o => String(o[0]) === String(v)) || [null, String(v)])[1];
+    $('#wo-list').innerHTML = woList(W, w, s);
+    $('#wo-body').innerHTML = `
+      <div class="wohead"><span class="won">${w.num}</span><span>${esc(m.name)}</span><span>From: ${esc(w.from)}</span></div>
+      <h2>${esc(w.title)}</h2>
+      <p class="brief">${esc(w.brief)}</p>
+      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      <h3>Setup sheet</h3>
+      <p class="help">Wiring and settings of the safety device, as the job found them. Change any line, then run the validation tests. The machine keeps its current settings until the sheet passes.</p>
+      <table class="setup">${sheet.map(([k, label, opts]) => `<tr class="${String(cfg[k]) !== String(SF.AS_FOUND[w.setup][k]) ? 'chg' : ''}"><td>${esc(label)}</td><td><select data-sk="${k}" aria-label="${esc(label)}">${opts.map(([v, t]) => `<option value="${esc(String(v))}" ${String(cfg[k]) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table>
+      <div class="woacts"><button class="primary" id="wo-test">Run the validation tests</button><button id="wo-asfound" class="ghost">Back to the sheet as found</button></div>
+      <div id="wo-result">${lastResult && lastResult.id === w.id ? `<div class="result ${lastResult.r.pass ? 'pass' : 'fail'}"><b>${lastResult.r.pass ? 'Validation passed: the device is set up and in service on the machine' : 'Validation failed: fix the sheet and run the tests again'}</b>
+        <ul>${lastResult.r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('')}</ul></div>` : ''}</div>
+      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(l)}</p>`).join('')}
+      <h3>Hints</h3>
+      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(h)}</p>`).join('')}
+      <div class="woacts">${shown < w.hints.length ? `<button id="wo-hint">Show hint ${shown + 1} of ${w.hints.length}</button>` : ''}
+        <button id="wo-ans" class="ghost">${ansOn ? 'Load the answer into the sheet' : 'Show answer'}</button></div>
+      ${ansOn ? `<div class="answer">${sheet.map(([k, label, opts]) => `<p><b>${esc(label)}:</b> ${esc(txt(opts, good[k]))}</p>`).join('')}</div>` : ''}`;
+    document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
+    document.querySelectorAll('[data-sk]').forEach(sel => sel.onchange = () => {
+      const row = sheet.find(r => r[0] === sel.dataset.sk), o = row[2].find(x => String(x[0]) === sel.value);
+      cfg[row[0]] = o ? o[0] : sel.value; lastResult = null; persist(); renderWO();
+    });
+    $('#wo-test').onclick = () => {
+      const r = SF.validate(w.setup, cfg);
+      lastResult = { id: w.id, r };
+      if (r.pass) { s.done[w.id] = true; applySetup(m, w, cfg); persist(); toast(w.num + ' closed. The safety device is set up and validated.', 'ok'); }
+      renderWO();
+    };
+    $('#wo-asfound').onclick = () => { s.setup[w.id] = P.clone(SF.AS_FOUND[w.setup]); lastResult = null; persist(); renderWO(); };
+    const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
+    $('#wo-ans').onclick = () => {
+      if (!ansOn) { s.hints[w.id + ':ans'] = true; persist(); renderWO(); return; }
+      s.setup[w.id] = P.clone(good); lastResult = null; persist(); renderWO(); toast('The right settings are on the sheet. Run the validation tests.');
     };
   }
   function resultHTML(r) {
