@@ -376,7 +376,7 @@
       }
       R.push(...lights(true, [c('XIC', 'C5:0/DN')]));
     }
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type)); // analog machines start with their CPT scaling rungs
   }
 
   // ---------- Single-machine test benches (for work orders) ----------
@@ -525,7 +525,7 @@
       inject(m) { m.sim.flt.palEye = true; }, repair(m) { m.sim.flt.palEye = false; } },
     { id: 'k1-dswire', print: 'I:0/7', cell: 'k1', level: 2, title: 'Broken handshake wire',
       call: 'The case erector will not run. The loader is running and says it is ready, but the erector just sits there with its amber light on.',
-      hint: 'The loader turns READY (its O:0/4) on, but at the erector DS_READY (I:0/7) is 0 V. The handshake wire between the two panels has come out of the erector\'s terminal. Measure both ends, lock out, reconnect it.',
+      hint: 'The loader turns its READY output (Local:2:O.Pt04.Data) on, but at the erector DS_READY (I:0/7) is 0 V. The handshake wire between the two panels has come out of the erector\'s terminal. Measure both ends, lock out, reconnect it.',
       fix: { part: 'panel', action: 'rewire' },
       inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; }, fixed(m) { return !m.sim.flt.dsWire; } },
     { id: 'k5-coil', print: 'O:0/1', cell: 'k5', level: 2, title: 'Label pad valve coil burnt out',
@@ -570,9 +570,9 @@
         look: s => s.flt.chute ? 'A product is wedged sideways across the chute. Nothing behind it can slide down.' : 'Products slide down the chute freely.',
         meter: s => [['Chute level switch PROD_OK', V(s.supply && !s.flt.chute)]] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_LOAD', 2], ['PROD_OK', 3], ['DS_READY', 7]]) },
-    weigher: { scale: { name: 'Scale load cell', actions: [['calibrate', 'Zero and calibrate the scale'], ['replace', 'Replace the load cell']],
-        look: s => s.flt.drift ? 'The scale display reads 0.85 kg with nothing on it. The zero has drifted since the last calibration.' : 'The display reads 0.00 kg with nothing on it.',
-        meter: s => [['WEIGHT now (I:1.0)', s.analog()[0] + ' g'], ['Test weight 5.00 kg reads', s.flt.drift ? '5850 g' : '5000 g']] },
+    weigher: { scale: { name: 'Scale load cell', actions: [['calibrate', 'Zero and calibrate the scale'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace the load cell']],
+        look: s => (s.flt.drift ? 'The scale display reads 0.85 kg with nothing on it. The zero has drifted since the last calibration.' : 'The display reads 0.00 kg with nothing on it.') + ' ' + P.lx.rangeLook(s, 0),
+        meter: (s, m) => P.lx.txRows(s, m, 0, 'Scale display').concat([['Scale display with a 5.00 kg test weight', s.flt.drift ? '5850 g' : '5000 g']]) },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_SCALE', 2], ['PE_REJ', 3], ['DS_READY', 7]]) },
     sealer: { pein: { name: 'PE_IN infeed photo-eye', actions: [['clean', 'Clean the lens'], ['realign', 'Realign'], ['replace', 'Replace the sensor']],
         look: s => s.flt.peDirty ? 'The lens is caked with cardboard dust. You can barely see the red light.' : 'The lens is clean and the beam is on the reflector.',
@@ -582,9 +582,9 @@
         look: s => s.flt.coil ? 'The coil is cold even while APPLY is on, and there is a burnt smell.' : (s.out[1] ? 'The coil is warm and the valve clicked over.' : 'The valve looks fine.'),
         meter: s => [['Coil terminals', V(s.out[1])], ['Coil resistance (power off)', s.flt.coil ? 'open circuit' : '480 Ω']] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_LBL', 2], ['LABELS_OK', 3], ['DS_READY', 7]]) },
-    wrapper: { temp: { name: 'Tunnel temperature transmitter', actions: [['recal', 'Recalibrate'], ['replace', 'Replace the transmitter']],
-        look: s => 'A hand-held probe in the tunnel reads ' + s.temp.toFixed(0) + ' °C.',
-        meter: s => [['TUNNEL_TEMP the PLC sees (I:1.0)', s.analog()[0].toFixed(1) + ' °C'], ['Hand-held probe', s.temp.toFixed(1) + ' °C']] },
+    wrapper: { temp: { name: 'Tunnel temperature transmitter', actions: [['recal', 'Recalibrate'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace the transmitter']],
+        look: s => 'A hand-held probe in the tunnel reads ' + s.temp.toFixed(0) + ' °C. ' + P.lx.rangeLook(s, 0),
+        meter: (s, m) => P.lx.txRows(s, m, 0).concat([['Hand-held probe', s.temp.toFixed(1) + ' °C']]) },
       barsw: { name: 'BAR_UP prox switch', actions: [['adjust', 'Adjust the switch'], ['replace', 'Replace the switch']],
         look: s => s.flt.barSw ? 'The switch bracket has slipped down. With the bar fully up there is a 10 mm gap, too far for the prox to see it.' : 'The bar sits 2 mm from the switch face when it is up.',
         meter: s => [['Switch output', V(s.bar < 0.03 && !s.flt.barSw)], ['Switch LED', s.bar < 0.03 && !s.flt.barSw ? 'On' : 'Off']] },

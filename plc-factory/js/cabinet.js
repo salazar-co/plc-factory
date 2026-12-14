@@ -53,12 +53,12 @@
     if (!probe) return null;
     if (probe.startsWith('I:0/')) {
       const k = +probe.split('/')[1], sd = inputSides(k), tag = (m.io[probe] || {}).tag || '';
-      return { title: `${probe} ${tag}`, main: volts(sd.plc), rows: [['PLC terminal (top screw)', volts(sd.plc)], ['Field wire end (from the device)', volts(sd.field)]],
+      return { title: `${pt(probe)} ${tag}`, main: volts(sd.plc), rows: [['PLC terminal (top screw)', volts(sd.plc)], ['Field wire end (from the device)', volts(sd.field)]],
         note: sd.field !== sd.plc ? 'The wire end has 24 V but the PLC terminal does not. The signal is lost right here at the terminal.' : '' };
     }
     if (probe.startsWith('O:0/')) {
       const k = +probe.split('/')[1], tag = (m.io[probe] || {}).tag || '';
-      return { title: `${probe} ${tag}`, main: volts(outOn(k)), rows: [['PLC output terminal', volts(outOn(k))]], note: '' };
+      return { title: `${pt(probe)} ${tag}`, main: volts(outOn(k)), rows: [['PLC output terminal', volts(outOn(k))]], note: '' };
     }
     if (probe === 'psu') { const v = supply(); return { title: 'PS1 24 V power supply output', main: v.toFixed(1) + ' V DC', rows: [], note: !powered() ? 'The main disconnect is off, so the whole panel is dead.' : v < 22 ? 'Too low. 24 V DC cards need at least about 20 V, so inputs and outputs will drop out.' : '' }; }
     if (probe === 'f2' || probe === 'f3') {
@@ -68,14 +68,20 @@
         note: blown && powered() ? `Voltage in but not out: ${nm} is blown. Its indicator is lit. Find out why before you replace it.` : '' };
     }
     if (probe === 'q1') return { title: 'Main breaker Q1', main: powered() ? 'ON' : 'OFF', rows: [], note: hasPower(m) ? 'Its 480 V terminals are on the power side: tap "480 V power" to see them and put the meter on them.' : powered() ? 'Mains voltage. Measure only with the right meter and gloves. Never touch.' : 'Zero energy: the disconnect is off.' };
-    if (probe === 'ana' && m.kind === 'wrapper') return { title: 'I:1.0 TUNNEL_TEMP analog input', main: powered() ? (4 + 16 * Math.max(0, Math.min(250, m.sim.temp)) / 250).toFixed(1) + ' mA' : '0.0 mA', rows: [], note: '4 mA = 0 °C, 20 mA = 250 °C.' };
-    if (probe === 'ana' && F && F.PARTS.c4 && F.PARTS.c4.temp) { const r = F.PARTS.c4.temp.meter(m.sim); return { title: 'I:1.0 TEMP analog input', main: powered() ? r[0][1] : '0.0 mA', rows: [], note: '4 mA = 0 °C, 20 mA = 150 °C.' }; }
+    if (probe === 'ana' && m.io['I:1.0']) {
+      // what the 5069-IF8 reads: the loop current, set by the transmitter (and its range, which a breakdown can change)
+      const LX = P.lx, ma = powered() ? (LX.ai(m.sim)[0] || 0) : 0, rg = LX.rangeOf(LX.keyOf(m.sim), 0) || [0, 100, ''];
+      return { title: `Local:3:I.Ch00 ${m.io['I:1.0'].tag}_RAW, analog input`, main: ma.toFixed(2) + ' mA', rows: [['Value the program should get', (powered() ? LX.fromMA(ma, rg[0], rg[1]).toFixed(1) : '---') + ' ' + rg[2]]],
+        note: `On the drawings the transmitter is ${rg[0]} to ${rg[1]} ${rg[2]}: 4 mA = ${rg[0]} ${rg[2]}, 20 mA = ${rg[1]} ${rg[2]}.${ma < 3.6 ? ' Under 3.6 mA nothing is driving the loop: an open wire or a dead transmitter.' : ''}` };
+    }
     if (probe === 'vfd' && m.sim.vfd) { const d = m.sim.vfd; return { title: 'VFD1 output to the motor', main: powered() ? d.hz.toFixed(1) + ' Hz' : '0.0 Hz', rows: [['Motor current', d.amps.toFixed(1) + ' A'], ['Status', d.fault ? m.sim.faultText() : d.run ? 'Running' : 'Ready']], note: d.fault === 12 ? 'F12 HW OverCurrent: the motor drew far more current than it should. Something is holding the load, or the accel time is too short.' : d.fault === 5 ? 'F5 OverVoltage: the motor pushed energy back into the drive while stopping. The decel time is too short.' : '' }; }
     if (probe === 'k1') { const on = powered() && m.sim.contactor; return { title: 'K1 contactor, motor side', main: on ? '480 V AC' : '0 V AC', rows: [['Coil (A1 to A2)', volts(outOn(0))]], note: !on && outOn(0) ? 'The coil has 24 V but the contacts are open. Check the overload.' : '' }; }
     return null;
   }
 
   // ----- Drawing -----
+  const pt = id => P.logixAddr(id).replace(/\.Data$/, '');
+  const XH = t => (P.lx ? P.lx.text(t, m && m.io, { hw: true }) : t);
   const T = (x, y, txt, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 12}" fill="${o.c || '#1d2328'}" text-anchor="${o.a || 'start'}"${o.w ? ' font-weight="700"' : ''}${o.r ? ` transform="rotate(${o.r} ${x} ${y})"` : ''}>${esc(txt)}</text>`;
   const R = (x, y, w, h, fill, o = {}) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${o.rx || 3}" fill="${fill}"${o.st ? ` stroke="${o.st}" stroke-width="${o.sw || 1.5}"` : ''}${o.d ? ` data-p="${o.d}" class="hot${o.d === probe ? ' sel' : ''}"` : ''}/>`;
   // A test point: a small ring you can put a meter lead on (big invisible target for fingers)
@@ -211,7 +217,7 @@
       const led = (x, y, on, col, lab) => LED(x, y, on, col) + T(x + 9, y + 4, lab, { s: 9.5 });
       body += led(236, 116, pw && lt.pwr === 'green', '#3dff6e', 'PWR') + led(236, 136, pw && lt.in1, '#3dff6e', 'IN1  E-stop') + (L.di ? led(236, 156, pw && lt.in2, '#3dff6e', 'IN2  ' + (L.guard ? 'guard' : 'curtain')) : '') + led(236, 176, pw && lt.out, '#3dff6e', 'OUT  14, 24');
       body += T(330, 120, `Logic: ${c.logic === 'OR' ? 'IN1 OR IN2' : L.di ? 'IN1 AND IN2' : 'IN1'}`, { s: 9 }) + T(330, 134, `Reset: ${c.reset === 'AM' ? 'auto (AM)' : 'monitored (MM)'}`, { s: 9 });
-      body += T(330, 160, 'Y32 to PLC I:0/15', { s: 9 }) + T(330, 174, `SAFETY_OK ${pw && S.status15 ? 'ON' : 'off'}`, { s: 9, w: 1, c: pw && S.status15 ? '#0a7a2a' : '#c0392b' });
+      body += T(330, 160, 'Y32 to PLC slot 1 Pt15', { s: 9 }) + T(330, 174, `SAFETY_OK ${pw && S.status15 ? 'ON' : 'off'}`, { s: 9, w: 1, c: pw && S.status15 ? '#0a7a2a' : '#c0392b' });
     } else {
       const lt = SF.lights(m), dE = S.dE, dL = S.dL, cr = S.cr;
       body += R(196, 30, 64, 210, '#2a2f35') + T(228, 48, 'GLX1', { a: 'middle', c: '#fff', w: 1, s: 11 }) + T(228, 62, '5380 Safety', { a: 'middle', c: '#bbb', s: 8 });
@@ -245,7 +251,7 @@
       wires += `<path d="M${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}" fill="none" stroke="${e.flt && S.cx[e.flt] ? '#c0392b' : '#2a6edb'}" stroke-width="1.6" stroke-opacity=".45"${e.flt && S.cx[e.flt] ? ' stroke-dasharray="4 4"' : ''}/>`;
     }
     o += wires + body;
-    o += T(456, 336, `${L.ctl} cuts KS1 and KS2 itself.`, { s: 9.5, w: 1 }) + T(456, 350, 'The PLC only reads SAFETY_OK', { s: 9.5 }) + T(456, 364, '(I:0/15), stops its sequence and', { s: 9.5 }) + T(456, 378, 'waits for START after RESET.', { s: 9.5 });
+    o += T(456, 336, `${L.ctl} cuts KS1 and KS2 itself.`, { s: 9.5, w: 1 }) + T(456, 350, 'The PLC only reads SAFETY_OK', { s: 9.5 }) + T(456, 364, '(slot 1 Pt15), stops its sequence,', { s: 9.5 }) + T(456, 378, 'waits for START after RESET.', { s: 9.5 });
     if (!powered()) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });
     return o + '</svg>';
   }
@@ -262,7 +268,7 @@
     o += T(48, 120, 'Q1', { c: '#fff', a: 'middle', w: 1 }) + T(48, 136, pw ? 'ON' : 'OFF', { c: pw ? '#7cff9a' : '#ff8a8a', a: 'middle', s: 11 });
     o += R(82, 22, 70, 140, '#d9dde0', { st: '#6b737a' }) + T(117, 44, '24 V DC', { a: 'middle', w: 1 }) + T(117, 60, 'PS1', { a: 'middle', s: 11 }) + LED(117, 80, pw && WR.psuV(m) > 21, '#3dff6e') + T(117, 98, 'DC OK', { a: 'middle', s: 10 });
     o += T(100, 128, '+', { a: 'middle', w: 1, s: 13 }) + T(134, 128, '−', { a: 'middle', w: 1, s: 13 }) + TP(100, 144, 'PS+') + TP(134, 144, '0V');
-    o += R(160, 22, 80, 140, '#2a2f35') + T(200, 42, 'PLC CPU', { c: '#fff', a: 'middle', w: 1 });
+    o += R(160, 22, 80, 140, '#2a2f35') + T(200, 38, 'CompactLogix', { c: '#fff', a: 'middle', w: 1, s: 10 }) + T(200, 52, '5069-L320ER', { c: '#9fb3c4', a: 'middle', s: 9.5 });
     o += LED(176, 62, run, '#3dff6e') + T(186, 66, 'RUN', { c: '#ddd', s: 11 }) + LED(176, 82, pw && plc.hasForces && plc.hasForces(), '#ffb000') + T(186, 86, 'FORCE', { c: '#ddd', s: 11 });
     o += LED(176, 102, pw && plc.mode !== 'RUN', '#ff3a3a') + T(186, 106, 'PROG', { c: '#ddd', s: 11 }) + T(200, 150, pw ? plc.mode : 'no power', { c: '#9fb3c4', a: 'middle', s: 11 });
     const card = (x, w, title, list, isIn) => {
@@ -270,25 +276,25 @@
       const rowH = Math.min(15, 104 / Math.max(1, list.length)), r = Math.max(2.5, Math.min(4, rowH / 2 - 2));
       list.forEach((a, i) => {
         const k = +a.split('/')[1], on = isIn ? inputSides(k).plc : outOn(k), y = 54 + i * rowH;
-        c += TP(x + 9, y - 4, a, r) + LED(x + 22, y - 4, on, '#ffd23a') + T(x + 31, y, `${a.slice(2)} ${(m.io[a] || {}).tag || ''}`, { c: '#e8eef3', s: Math.min(11, rowH - 2) });
+        c += TP(x + 9, y - 4, a, r) + LED(x + 22, y - 4, on, '#ffd23a') + T(x + 31, y, `Pt${String(k).padStart(2, '0')} ${(m.io[a] || {}).tag || ''}`, { c: '#e8eef3', s: Math.min(11, rowH - 2) });
       });
       c += isIn ? T(x + 18, 156, 'DC COM', { c: '#e8eef3', s: 10 }) + TP(x + 9, 152, 'COM') : T(x + 18, 156, 'VDC (+24V in)', { c: '#e8eef3', s: 10 }) + TP(x + 9, 152, 'VDC');
       return c;
     };
-    o += card(248, 190, 'Input card I:0', ins, true) + card(446, 172, 'Output card O:0', outs, false);
+    o += card(248, 190, 'Slot 1  5069-IB16 in', ins, true) + card(446, 172, 'Slot 2  5069-OB16 out', outs, false);
     // Wire duct
     o += R(22, 172, W - 44, 18, '#8d959b') + [...Array(30)].map((_, i) => R(28 + i * 20, 174, 10, 14, '#7a8288', { rx: 1 })).join('');
     // Row 2: motor starter / analog / fuses
     if (m.id === 'c1') {
       const v1 = hasPower(m) ? PW().view(m)[0] : null, k1 = pw && (v1 ? v1.kin : s.contactor), tr = v1 ? v1.trip : s.ol && s.ol.tripped;
       o += `<g${ring('k1')}>${R(40, 200, 90, 88, '#d9dde0', { st: '#6b737a', d: 'k1' })}</g>` + T(85, 220, 'K1 contactor', { a: 'middle', w: 1, s: 12 });
-      o += R(62, 230, 46, 22, k1 ? '#3dbb5e' : '#6b737a') + T(85, 246, k1 ? 'PULLED IN' : 'open', { c: '#fff', a: 'middle', s: 10, w: 1 }) + T(85, 276, 'coil = O:0/0', { a: 'middle', s: 10 });
+      o += R(62, 230, 46, 22, k1 ? '#3dbb5e' : '#6b737a') + T(85, 246, k1 ? 'PULLED IN' : 'open', { c: '#fff', a: 'middle', s: 10, w: 1 }) + T(85, 276, 'coil: slot 2 Pt00', { a: 'middle', s: 10 });
       o += R(140, 200, 120, 88, '#d9dde0', { st: tr ? '#d42020' : '#6b737a', sw: tr ? 3 : 1.5 }) + T(200, 220, 'OL1 overload', { a: 'middle', w: 1, s: 12 });
       o += R(152, 230, 40, 22, tr ? '#ff7a1a' : '#3dbb5e') + T(172, 246, tr ? 'TRIP' : 'OK', { c: '#fff', a: 'middle', s: 10, w: 1 });
       o += `<circle cx="228" cy="246" r="20" fill="#2a6edb" stroke="#123" stroke-width="2" data-p="olreset" class="hot"/>` + T(228, 250, 'RESET', { c: '#fff', a: 'middle', s: 9, w: 1 });
       const heat = Math.min(1, Math.max(v1 ? v1.heat : 0, (s.ol ? s.ol.heat : 0) / 5));
       o += R(152, 262, 70, 8, '#bfc5ca', { rx: 2 }) + R(152, 262, 70 * heat, 8, heat > 0.6 ? '#ff5a1a' : '#f2a900', { rx: 2 }) + T(152, 282, 'heat', { s: 10 });
-      o += T(280, 230, 'Motor M1 leaves through', { s: 11 }) + T(280, 246, 'K1 then OL1. If OL1 trips,', { s: 11 }) + T(280, 262, 'its aux contact opens and', { s: 11 }) + T(280, 278, 'I:0/3 OL_OK goes to 0 V.', { s: 11 });
+      o += T(280, 230, 'Motor M1 leaves through', { s: 11 }) + T(280, 246, 'K1 then OL1. If OL1 trips,', { s: 11 }) + T(280, 262, 'its aux contact opens and', { s: 11 }) + T(280, 278, 'OL_OK (slot 1 Pt03) goes to 0 V.', { s: 11 });
     } else if (m.kind === 'labeler') {
       const d = s.vfd, lcd = !pw ? '' : d.fault ? s.faultText() : `${d.hz.toFixed(1)} Hz  ${d.amps.toFixed(1)} A`;
       o += `<g${ring('vfd')}>${R(40, 200, 200, 92, '#2a2f35', { d: 'vfd' })}</g>` + T(140, 218, 'VFD1 drive', { c: '#fff', a: 'middle', w: 1 });
@@ -297,12 +303,12 @@
       o += T(258, 222, 'The PLC tells the drive RUN (DI1)', { s: 11 }) + T(258, 238, 'and which preset (DI2). The drive', { s: 11 }) + T(258, 254, 'ramps the motor and reports back', { s: 11 }) + T(258, 270, 'on VFD_OK and AT_SPEED relays.', { s: 11 }) + T(258, 286, 'Keypad settings are on the right.', { s: 11, w: 1 });
     } else if (m.kind === 'wrapper') {
       const ok = s.guardOK();
-      o += `<g${ring('ana')}>${R(40, 200, 130, 88, '#3a414a', { d: 'ana' })}</g>` + T(105, 220, 'Analog card I:1', { c: '#fff', a: 'middle', w: 1 }) + T(105, 246, 'TUNNEL_TEMP', { c: '#e8eef3', a: 'middle', s: 11 }) + T(105, 270, pw ? s.temp.toFixed(1) + ' °C' : '---', { c: '#ffb27d', a: 'middle', s: 14, w: 1 });
+      o += `<g${ring('ana')}>${R(40, 200, 130, 88, '#3a414a', { d: 'ana' })}</g>` + T(105, 220, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 }) + T(105, 246, 'Ch00 TUNNEL_TEMP_RAW', { c: '#e8eef3', a: 'middle', s: 10 }) + T(105, 270, pw ? (P.lx.ai(s)[0] || 0).toFixed(2) + ' mA' : '---', { c: '#ffb27d', a: 'middle', s: 14, w: 1 });
       o += R(186, 200, 120, 88, '#e9d23c', { st: '#6b5d12' }) + T(246, 220, 'SR1 safety relay', { a: 'middle', w: 1, s: 11 }) + LED(206, 244, pw && ok, '#3dff6e') + T(216, 248, 'K1/K2 closed', { s: 10 }) + LED(206, 266, pw && !ok, '#ff3a3a') + T(216, 270, 'guard open', { s: 10 });
       o += ['The safety relay cuts power to', 'the seal bar valve and the motors', 'when the guard opens, whatever', 'the PLC program does. GUARD_OK', 'tells the PLC.'].map((t, i) => T(316, 216 + i * 14, t, { s: 10.5 })).join('');
     } else if (m.id === 'c4') {
-      o += `<g${ring('ana')}>${R(40, 200, 150, 88, '#3a414a', { d: 'ana' })}</g>` + T(115, 220, 'Analog card I:1', { c: '#fff', a: 'middle', w: 1 });
-      o += T(115, 246, 'TEMP 4-20 mA', { c: '#e8eef3', a: 'middle', s: 11 }) + T(115, 268, pw ? (m.sim.analog ? (+m.sim.analog()[0]).toFixed(1) + ' °C' : '') : '---', { c: '#7cff9a', a: 'middle', s: 14, w: 1 });
+      o += `<g${ring('ana')}>${R(40, 200, 150, 88, '#3a414a', { d: 'ana' })}</g>` + T(115, 220, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 });
+      o += T(115, 246, 'Ch00 TEMP_RAW, 4-20 mA', { c: '#e8eef3', a: 'middle', s: 10.5 }) + T(115, 268, pw ? (P.lx.ai(m.sim)[0] || 0).toFixed(2) + ' mA' : '---', { c: '#7cff9a', a: 'middle', s: 14, w: 1 });
       o += T(210, 230, 'The tank temperature sensor sends', { s: 11 }) + T(210, 246, '4 to 20 mA. Tap the card to measure.', { s: 11 });
     } else {
       o += T(40, 230, m.id === 'c2' || m.id === 'c3' ? 'Valve solenoids are wired straight to the output card.' : 'Outputs go straight to the field devices.', { s: 12 });
@@ -344,8 +350,8 @@
       ${MT() ? MT().html(m) : ''}
       ${r ? `<div class="dmm"><div class="dmm-lcd">${esc(r.main)}</div><div class="dmm-t">${esc(r.title)}</div></div>
       ${r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
-      ${r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}` : ''}
-      <h4>You look closely</h4><p>${esc(sview && hasSafety(m) ? safetyLook() : pview && hasPower(m) ? powerLook() : lookText(part))}</p>`;
+      ${r.note ? `<p class="small cv-note">${esc(XH(r.note))}</p>` : ''}` : ''}
+      <h4>You look closely</h4><p>${esc(XH(sview && hasSafety(m) ? safetyLook() : pview && hasPower(m) ? powerLook() : lookText(part)))}</p>`;
   }
   // The safety side at a glance: the controller's own status, the contactors, anything odd you can see
   function safetyLook() {
@@ -381,7 +387,7 @@
   function sideActs() {
     const sh = P.shift && P.shift.active, b = [];
     const red = MT() ? MT().S(m).red : null, lpr = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(m, red) : null;
-    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : ''}</button>`);
+    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(pt(lpr.d.addr)) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : ''}</button>`);
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {

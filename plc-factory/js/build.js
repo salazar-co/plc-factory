@@ -6,6 +6,8 @@
   const P = root.PLCF, BC = P.buildCore, PARTS = P.BUILD_PARTS, B7 = P.BUILD;
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  // A terminal on a 5069 card: Pt03 on the card buttons, Local:1:I.Pt03 in texts
+  const PTL = a => P.logixAddr(a).replace(/\.Data$/, ''), PT = a => PTL(a).replace(/^Local:\d:[IO]\./, '');
   const G = () => P.game;
   const el = document.createElement('div'); el.id = 'build'; el.hidden = true; document.body.appendChild(el);
   let m = null, tab = 'job', tool = 'pe', sel = null, msg = '', timer = null, dry = null, scored = null;
@@ -79,16 +81,16 @@
 
     if (tab === 'wiring') {
       const L = m.layout, pts = BC.points(L), W = L.wires;
-      const termRow = (list, kind) => `<div class="bd-terms ${kind}">${list.map(a => { const pk = Object.keys(W).find(k => W[k] === a), pt = pts.find(p => p.key === pk); return `<button class="bd-term ${pt ? 'used' : ''}" data-term="${a}"><span>${a}</span><small>${pt ? esc(pt.tag) : 'spare'}</small></button>`; }).join('')}</div>`;
+      const termRow = (list, kind) => `<div class="bd-terms ${kind}">${list.map(a => { const pk = Object.keys(W).find(k => W[k] === a), pt = pts.find(p => p.key === pk); return `<button class="bd-term ${pt ? 'used' : ''}" data-term="${a}"><span>${PT(a)}</span><small>${pt ? esc(pt.tag) : 'spare'}</small></button>`; }).join('')}</div>`;
       return `<div class="bd-split"><div class="bd-main">
-        <p class="bd-lead">Tap a wire in the Field wires list, then the terminal to land it on. Sensors and buttons go to the input card (I:0), loads go to the output card (O:0). The prints draw themselves as you go.</p>
-        <h4>Input card I:0 (24 V DC sinking)</h4>${termRow(BC.IN_ADDRS, 'in')}
-        <h4>Output card O:0 (24 V DC sourcing)</h4>${termRow(BC.OUT_ADDRS, 'out')}
+        <p class="bd-lead">Tap a wire in the Field wires list, then the terminal to land it on. Sensors and buttons go to the input card in slot 1, loads go to the output card in slot 2. The prints draw themselves as you go.</p>
+        <h4>Slot 1: 5069-IB16 inputs (24 V DC sinking), Local:1:I</h4>${termRow(BC.IN_ADDRS, 'in')}
+        <h4>Slot 2: 5069-OB16 outputs (24 V DC sourcing), Local:2:O</h4>${termRow(BC.OUT_ADDRS, 'out')}
         <p class="bd-msg ${msg ? 'on' : ''}">${esc(msg)}</p>
         <div class="woacts"><button id="bd-auto" class="ghost">Wire the rest in order</button><button id="bd-unwire" class="ghost">Unwire everything</button><button id="bd-prints2">Open the prints</button></div>
       </div><div class="bd-side">
         <h4>Field wires</h4>
-        ${pts.map(p => `<button class="bd-wire ${sel === p.key ? 'on' : ''} ${W[p.key] ? 'done' : ''} ${p.io}" data-pt="${p.key}"><b>${esc(p.tag)}</b> <span class="bd-at">${W[p.key] ? esc(W[p.key]) : p.need ? 'needed' : 'optional'}</span><small>${esc(p.desc)}</small></button>`).join('')}
+        ${pts.map(p => `<button class="bd-wire ${sel === p.key ? 'on' : ''} ${W[p.key] ? 'done' : ''} ${p.io}" data-pt="${p.key}"><b>${esc(p.tag)}</b> <span class="bd-at">${W[p.key] ? esc(PTL(W[p.key])) : p.need ? 'needed' : 'optional'}</span><small>${esc(p.desc)}</small></button>`).join('')}
         ${st.unwired.length ? `<p class="bd-warn">Still to wire: ${st.unwired.map(p => esc(p.tag)).join(', ')}.</p>` : '<p class="bd-good">All needed wires landed.</p><button class="primary" data-next="program">Next: program it</button>'}
       </div></div>`;
     }
@@ -102,7 +104,7 @@
         <div class="woacts"><button class="primary" id="bd-term">Open the programming terminal</button></div>
         <p class="bd-small">The Work orders tab in the terminal has hints for this job and can test the program in the editor.</p>
       </div><div class="bd-side"><h4>Your I/O list</h4>
-        <table class="bd-io">${list.map(a => `<tr><td><b>${a}</b></td><td>${esc(io[a].tag)}</td></tr>`).join('') || '<tr><td>Nothing wired yet.</td></tr>'}</table>
+        <table class="bd-io">${list.map(a => `<tr><td><b>${esc(io[a].tag)}</b></td><td class="alias">${esc(P.logixAddr(a))}</td></tr>`).join('') || '<tr><td>Nothing wired yet.</td></tr>'}</table>
         <p class="${st.program ? 'bd-good' : 'bd-warn'}">${st.program ? 'Program downloaded and online.' : m.save.plcProg.rungs.length ? 'The editor has changes that are not in the PLC yet.' : 'No program in the PLC yet.'}</p>
         ${st.program ? '<button class="primary" data-next="commission">Next: commission it</button>' : ''}
       </div></div>`;
@@ -197,10 +199,10 @@
     el.querySelectorAll('[data-pt]').forEach(b => b.onclick = () => { sel = sel === b.dataset.pt ? null : b.dataset.pt; msg = sel ? 'Now tap a terminal for ' + BC.points(m.layout).find(p => p.key === sel).tag + '.' : ''; render(); });
     el.querySelectorAll('[data-term]').forEach(b => b.onclick = () => {
       const a = b.dataset.term, W = m.layout.wires;
-      if (!sel) { const k = Object.keys(W).find(x => W[x] === a); if (k) { sel = k; msg = 'Picked the wire on ' + a + '. Tap another terminal to move it, or Unwire.'; render(); } return; }
+      if (!sel) { const k = Object.keys(W).find(x => W[x] === a); if (k) { sel = k; msg = 'Picked the wire on ' + PTL(a) + '. Tap another terminal to move it, or Unwire.'; render(); } return; }
       const pt = BC.points(m.layout).find(p => p.key === sel), err = BC.wire(m.layout, sel, a);
       if (err) { msg = err; P.sound && P.sound.play('bad'); }
-      else { msg = `${pt.tag} landed on ${a}.`; sel = null; P.sound && P.sound.play('click', m); changed(); }
+      else { msg = `${pt.tag} landed on ${PTL(a)}.`; sel = null; P.sound && P.sound.play('click', m); changed(); }
       render();
     });
     const un = $('#bd-unwire'); if (un) un.onclick = () => { if (sel) { BC.wire(m.layout, sel, null); msg = 'Wire taken off.'; sel = null; } else { m.layout.wires = {}; msg = 'All wires taken off.'; } changed(); render(); };

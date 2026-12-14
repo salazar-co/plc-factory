@@ -25,7 +25,7 @@ module.exports = function safetyChecks(P, check, wantPlant) {
     for (let i = 0; i < Math.round(sec * 100); i++) {
       for (const x of M) {
         if (ops) ops(x, i / 100);
-        x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); if (x.sim.analog) x.plc.setAnalog(x.sim.analog()); x.plc.scan(10);
+        x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); if (x.sim.analog) x.plc.setAnalog(P.lx.ai(x.sim)); x.plc.scan(10);
         const o = F.elecOut(x, x.loto.power ? x.plc.out() : Array(16).fill(false), 0.01);
         x.sim.applyOutputs(x.loto.power ? o : Array(16).fill(false)); if (x.sim.setAO) x.sim.setAO(x.plc.AO); x.sim.step(0.01);
       }

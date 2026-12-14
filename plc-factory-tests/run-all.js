@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, wiring, power, safety, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, logix, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -108,7 +108,13 @@ function powerPick(m, i, all) {
 
 // ---------- Work orders: the answer must pass, the starting program must fail ----------
 function testWO(w, prog, m) {
-  return w.test.kind === 'run' ? P.runSimTest(prog, w.test, w.test.Sim || m.Sim) : P.runTest(prog, w.test, m.init);
+  const r = w.test.kind === 'run' ? P.runSimTest(prog, w.test, w.test.Sim || m.Sim) : P.runTest(prog, w.test, m.init);
+  seeLines(w.num, r, m.io); return r;
+}
+// Every result line a work order test shows must read in tags once converted (the game shows them through lx.text)
+const lineLeft = []; let lineN = 0;
+function seeLines(label, r, io) {
+  for (const l of (r && r.lines) || []) { lineN++; const t = P.lx.text(l.text, io), left = P.lx.leftovers(t); if (left.length) lineLeft.push(`${label}: ${left.join(' ')} in "${t.slice(0, 60)}"`); }
 }
 function trainingWOs() {
   for (const m of P.TRAINING_CELLS) {
@@ -142,9 +148,9 @@ function plantWOs() {
           }
           continue;
         }
-        const r = P.runSimTest(w.answer, w.test, w.test.Sim);
+        const r = P.runSimTest(w.answer, w.test, w.test.Sim); seeLines(w.num, r, MOD.ioFor(t));
         check('plant WO', `${w.num} ${name}/${t}`, r.pass, r.pass ? w.title : 'answer fails: ' + firstFail(r));
-        if (w.starter) { const r0 = P.runSimTest(w.starter, w.test, w.test.Sim); check('plant WO', `${w.num} start`, !r0.pass, r0.pass ? 'the starter already passes' : 'fails as it should: ' + firstFail(r0)); }
+        if (w.starter) { const r0 = P.runSimTest(w.starter, w.test, w.test.Sim); seeLines(w.num, r0, MOD.ioFor(t)); check('plant WO', `${w.num} start`, !r0.pass, r0.pass ? 'the starter already passes' : 'fails as it should: ' + firstFail(r0)); }
       }
     }
   }
@@ -180,7 +186,7 @@ function trainingFaults() {
   const run = (m, sec, ops, sig, each) => {
     for (let i = 0; i < sec * 100; i++) {
       const t = i / 100; if (ops) ops(m, t);
-      m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+      m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(P.lx.ai(m.sim));
       m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out())); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01);
       if (sig) sigAdd(sig, m.plc);
       if (each && i % 100 === 99 && each(m, t)) return true;
@@ -278,7 +284,7 @@ function plantRun(MOD, f) {
       starts.push(REP + 1); base = MOD.counters(m);
     }
     for (const x of M) {
-      x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(x.sim.analog()); x.plc.scan(10);
+      x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(P.lx.ai(x.sim)); x.plc.scan(10);
       x.sim.applyOutputs(F.elecOut(x, x.plc.out())); x.sim.setAO(x.plc.AO); x.sim.step(0.01);
     }
     for (const x of M) x.sim.events.length = 0;
@@ -326,8 +332,12 @@ function browser() {
   check('browser', 'all plants', r.status === 0, r.status === 0 ? 'no page errors' : r.status === 2 ? 'could not run: playwright missing' : 'see the browser output above');
 }
 
-if (want('wo')) time('work orders', () => { if (wantPlant('training')) trainingWOs(); plantWOs(); });
+if (want('wo')) time('work orders', () => {
+  if (wantPlant('training')) trainingWOs(); plantWOs();
+  check('logix', 'test result texts', !lineLeft.length, lineLeft.length ? `${lineLeft.length} lines still show SLC: ${lineLeft.slice(0, 3).join(' | ')}` : `${lineN} result lines, all in tags`);
+});
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
+if (want('logix')) time('studio 5000', () => require('./logix-checks.js')(P, check, wantPlant));
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));
 if (want('safety')) time('safety', () => require('./safety-checks.js')(P, check, wantPlant));

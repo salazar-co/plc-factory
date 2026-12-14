@@ -53,7 +53,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
         const M = PLCF.game.MACHINES;
         // through the wiring, the 480 V side and the safety circuit, as the game's own loop does
         const F = PLCF.faults;
-        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(m.sim.analog()); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
         for (const m of M) m.sim.events.length = 0;
         const s = PLCF.game.LINE.stats; return 'made ' + s.made + ', good ' + s.good;
       });

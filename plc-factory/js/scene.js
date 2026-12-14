@@ -16,16 +16,23 @@
   const at = (o, x, y, z) => { o.position.set(x, y, z); return o; };
 
   function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+  // Device labels: addresses in them are written with the internal ids and shown as 5069 card points (Local:1:I.Pt02)
+  const hwText = t => (root.PLCF && root.PLCF.lx ? root.PLCF.lx.text(t, null, { hw: true }) : t);
   function labelSprite(text, sub) {
-    const H = sub ? 84 : 52, c = document.createElement('canvas'); const s = 2; c.width = 320 * s; c.height = H * s;
+    text = hwText(text); sub = hwText(sub);
+    const H = sub ? 84 : 52, c = document.createElement('canvas'); const s = 2;
+    const g0 = c.getContext('2d'); g0.font = '600 24px Barlow, sans-serif'; let need = g0.measureText(text).width;
+    if (sub) { g0.font = '20px Barlow, sans-serif'; need = Math.max(need, g0.measureText(sub).width); }
+    const W = Math.max(320, Math.min(640, Math.ceil(need + 34)));
+    c.width = W * s; c.height = H * s;
     const g = c.getContext('2d'); g.scale(s, s);
-    g.fillStyle = 'rgba(16,20,24,0.82)'; roundRect(g, 0, 0, 320, H, 10); g.fill();
+    g.fillStyle = 'rgba(16,20,24,0.82)'; roundRect(g, 0, 0, W, H, 10); g.fill();
     g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 6, H);
     g.fillStyle = '#fff'; g.font = '600 24px Barlow, sans-serif'; g.fillText(text, 18, 34);
     if (sub) { g.fillStyle = '#b9c3cc'; g.font = '20px Barlow, sans-serif'; g.fillText(sub, 18, 66); }
     const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    const h = sub ? 0.28 : 0.18; sp.scale.set(h * 320 / H, h, 1); sp.renderOrder = 10; sp.userData.base = sp.scale.clone();
+    const h = sub ? 0.28 : 0.18; sp.scale.set(h * W / H, h, 1); sp.renderOrder = 10; sp.userData.base = sp.scale.clone();
     return sp;
   }
   function beltTexture(rep) {
@@ -726,7 +733,7 @@
       const ttex = new THREE.CanvasTexture(tc);
       g.add(at(box(0.26, 0.18, 0.08, mat(0x2a6edb)), TX - 0.6, 1.3, TZ + 0.62));
       const disp = new THREE.Mesh(new THREE.PlaneGeometry(0.22, 0.11), new THREE.MeshBasicMaterial({ map: ttex })); g.add(at(disp, TX - 0.6, 1.3, TZ + 0.665));
-      this.label(g, 'Temperature', 'TEMP I:1.0, analog °C', TX - 0.9, 1.65, TZ + 0.8);
+      this.label(g, 'Temperature', 'TEMP I:1.0, 4-20 mA', TX - 0.9, 1.65, TZ + 0.8);
       let lastTxt = '';
       const stack = this.stackLight(g, 4.5, -1.1, [0x22dd55, 0xff2a2a], 'O:0/4 green, O:0/5 red');
       const btn = this.pushbuttons(g, m, 0.6, 1.45, 'START I:0/0, STOP I:0/1');
@@ -750,7 +757,7 @@
           const inp = cell.inputs();
           lLow.material.color.setHex(inp[2] ? 0xffd000 : 0x221a00); lHigh.material.color.setHex(inp[3] ? 0xffd000 : 0x221a00); lOver.material.color.setHex(inp[4] ? 0x30c060 : 0xff2a2a);
           lo.update();
-          const txt = cell.analog()[0].toFixed(1) + ' °C';
+          const txt = cell.flt.tempDead ? '' : cell.analog()[0].toFixed(1) + ' °C'; // a dead transmitter's display is blank
           if (txt !== lastTxt) { lastTxt = txt; tg.fillStyle = '#0d1a10'; tg.fillRect(0, 0, 256, 128); tg.fillStyle = '#7dffa8'; tg.font = 'bold 64px monospace'; tg.textAlign = 'center'; tg.fillText(txt, 128, 86); ttex.needsUpdate = true; }
           stack.update(cell.lights);
           btn.start.position.z = 1.45 + (cell.startHeld ? 0.075 : 0.1);
@@ -894,6 +901,7 @@
       let lastT = '';
       this.label(g, 'Heat tunnel', 'heater O:0/3, TUNNEL_TEMP I:1.0', tcx, 2.35, 0.3);
       this.hit(g, m.id, 'inspect:heater', 0.6, tcx, 1.4, 0.5, 'Inspect the tunnel heaters');
+      this.hit(g, m.id, 'inspect:temp', 0.22, tx1 - 0.3, 1.9, 0.54, 'Inspect the tunnel temperature transmitter');
       const fan2 = this.motor(g, 5.5, -0.98);
       this.label(g, 'M2 tunnel conveyor', 'K2, O:0/2', 5.5, 1.55, -1.0);
       g.add(at(box(0.7, 0.04, 0.9, mat(0x3a7d44)), 6.4, 0.02, 0));
@@ -1245,7 +1253,7 @@
       }
       if (T === 'oven') {
         v.tun = mat(0x5c636a, { emissive: 0x000000, metalness: 0.4 }); g.add(at(box(4.2, 0.9, 1.3, v.tun), 2.5, 1.45, 0));
-        g.add(at(box(0.8, 0.6, 0.5, mat(0xc0392b)), 2.5, 0.65, -1.1)); this.label(g, 'Gas burner', 'GAS O:0/3, IGNITER O:0/2, FIRE_RATE O:1.0', 2.5, 2.4, -1.0);
+        g.add(at(box(0.8, 0.6, 0.5, mat(0xc0392b)), 2.5, 0.65, -1.1)); this.label(g, 'Gas burner', 'FSG1 runs the gas valves; CALL_HEAT O:0/2, FIRE_RATE O:1.0', 2.5, 2.4, -1.0);
         v.flame = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.35, 10), new THREE.MeshBasicMaterial({ color: 0x4da3ff, transparent: true, opacity: 0.8 })); g.add(at(v.flame, 2.5, 1.1, -1.1));
         g.add(at(box(0.1, 0.1, 0.12, mat(0x222831)), 2.95, 0.85, -1.38)); this.hit(g, m.id, 'inspect:scanner', 0.25, 2.95, 0.85, -1.4, 'Inspect the flame scanner');
         g.add(at(box(0.15, 0.15, 0.08, mat(0x2a6edb)), 1.95, 0.85, -1.38)); this.hit(g, m.id, 'inspect:airsw', 0.25, 1.95, 0.85, -1.4, 'Inspect the air pressure switch');

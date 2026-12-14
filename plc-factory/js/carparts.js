@@ -248,7 +248,7 @@
   const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('a2-align', 'a2', 1, 'Light curtain knocked out of line', 'The press has stopped with its red light on. Nobody is near it, and RESET does nothing.',
-      'LC_A and LC_B (I:0/3, I:0/4: the safety card\'s In2 and In3) are both off with nobody in the curtain, so DCS_LC is off. A forklift clipped the receiver column. Lock out, realign the curtain until all beams are green. Then, after the power is back: press and pull out the E-stop (the safety task wants it tested after power-up), press RESET, then START.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
+      'LC_A and LC_B (the safety card\'s In2 and In3) are both off with nobody in the curtain, so DCS_LC is off. A forklift clipped the receiver column. Lock out, realign the curtain until all beams are green. Then, after the power is back: press and pull out the E-stop (the safety task wants it tested after power-up), press RESET, then START.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
     fl('a3-clampsw', 'a3', 1, 'Clamp prox out of adjustment', 'The weld cell is stuck: the clamps are shut on a part but the robot never starts.',
       'CLAMP (O:0/1) is on and the clamps are visibly closed, but CLAMPED (I:0/3) is off, so R_START never comes on. The prox has backed out of its bracket. Lock out, dump the air, set it 2 mm from the clamp arm.', 'clampsw', 'adjust', 'clampSw', 'I:0/3'),
     fl('a4-filter', 'a4', 1, 'Booth exhaust filter clogged', 'The paint booth has stopped spraying. Unpainted parts are coming out.',
@@ -258,7 +258,7 @@
     fl('a1-loopsw', 'a1', 2, 'Loop high sensor dirty', 'Steel strip is piling up out of the loop pit at the coil feeder.',
       'LOOP_HIGH (I:0/3) never comes on, so the uncoiler never stops. The sensor lens is covered in mill oil and dust. Lock out, clean it.', 'loopsw', 'clean', 'loopSw', 'I:0/3'),
     fl('a2-chA', 'a2', 2, 'Light curtain channel A failed', 'The press has stopped with a red light. Pressing RESET does nothing.',
-      'LC_A (I:0/3, the safety card\'s In2) stays off with the curtain clear, while LC_B (In3) is on. DCS_LC shows fault 16#4001 (channel B active, channel A safe) and will not reset while the channels disagree. The receiver\'s OSSD1 output has failed. Lock out, replace the receiver. With the power back: press and pull out the E-stop, press RESET, then START.', 'curtain', 'replace', 'chA', 'I:0/3'),
+      'LC_A (the safety card\'s In2) stays off with the curtain clear, while LC_B (In3) is on. DCS_LC shows fault 16#4001 (channel B active, channel A safe) and will not reset while the channels disagree. The receiver\'s OSSD1 output has failed. Lock out, replace the receiver. With the power back: press and pull out the E-stop, press RESET, then START.', 'curtain', 'replace', 'chA', 'I:0/3'),
     fl('a4-nozzle', 'a4', 2, 'Spray gun nozzle partly blocked', 'Inspection is rejecting a lot of parts for thin paint.',
       'GUN (O:0/1) fires on every part, but the spray pattern is narrow and spitting. Dried paint in the nozzle. Lock out, dump the air, clean the nozzle.', 'gun', 'clean', 'nozzle', 'O:0/1'),
     fl('a3-tip', 'a3', 3, 'Worn weld tip', 'Inspection is rejecting welded parts. The weld cell looks like it is working normally.',
@@ -266,7 +266,7 @@
     fl('a5-enc', 'a5', 3, 'Encoder coupling slipping', 'Inspection is letting bad parts through and throwing good ones in the reject bin.',
       'ENCODER (I:0/4) misses pulses (count them against a tape measure on the belt): the coupling set screw is loose, so the shift register falls behind the parts. Lock out, tighten the coupling.', 'encoder', 'tighten', 'enc', 'I:0/4'),
     fl('a1-dswire', 'a1', 3, 'Broken handshake wire', 'The coil feeder will not run. The press is running and ready.',
-      'The press turns READY (its O:0/4) on, but at the coil feeder DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7')
+      'The press turns its READY output (Local:2:O.Pt04.Data) on, but at the coil feeder DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7')
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',

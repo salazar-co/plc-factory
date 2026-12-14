@@ -20,7 +20,9 @@
     if (m.id === 'c3') return { a: s.placed, bad: s.dropped + s.crashes };
     if (m.id === 'c5') return { a: s.good, bad: s.missed + s.crooked + s.vfd.trips };
     if (m.id === 'c6') return { a: s.good, bad: s.loose + s.torn + s.burnt + s.crushed };
-    return { a: s.batches, bad: s.badBatches + (s.spilled > 0 ? 1 : 0) };
+    // a batch that drained below 50 °C never got its heat (the good program holds it at 60 °C or more while it mixes)
+    const cold = (s.batchLog || []).filter(b => b.temp !== null && b.temp < 50).length;
+    return { a: s.batches, bad: s.badBatches + (s.spilled > 0 ? 1 : 0) + cold };
   }
   // Has the machine produced good work since `base`, with nothing going wrong?
   function runningOK(m, base) {
@@ -81,7 +83,7 @@
       inject(m) { m.sim.flt.headSw = true; }, repair(m) { m.sim.flt.headSw = false; } },
     { id: 'c4-temp', print: 'I:1.0', cell: 'c4', level: 2, title: 'Temperature sensor failed',
       call: 'Cell 4: the batch has been heating for ages and never drains. The tank feels very hot.',
-      hint: 'TEMP (I:1.0) reads -50 °C, which is impossible. The sensor or its cable has failed, so the heater never turns off. Replace the sensor.',
+      hint: 'TEMP reads -37.5 °C, which is impossible: TEMP_RAW is 0.0 mA, so nothing is driving the 4-20 mA loop. The sensor or its cable has failed, so the heater never turns off. Replace the sensor.',
       fix: { part: 'temp', action: 'replace' },
       inject(m) { m.sim.flt.tempDead = true; }, repair(m) { m.sim.flt.tempDead = false; } },
     { id: 'c4-prog', cell: 'c4', level: 3, title: 'Bad program edit',
@@ -158,7 +160,15 @@
       call: 'Cell 4 is acting haunted: valves drop out for a moment, sensors blink, and it lost a batch.',
       hint: 'Random inputs and outputs drop out at once. Measure PS1 under load: it sags to about 19 V, too low for the cards. Replace the power supply.',
       fix: { part: 'panel', action: 'psu' },
-      inject(m) { elec(m).psuLow = true; }, repair(m) { elec(m).psuLow = false; }, fixed(m) { return !elec(m).psuLow; } }
+      inject(m) { elec(m).psuLow = true; }, repair(m) { elec(m).psuLow = false; }, fixed(m) { return !elec(m).psuLow; } },
+    // ----- Step 5: Studio 5000 analog. A transmitter set to the wrong range, a scaling rung edited wrong -----
+    P.lx.rangeFault({ id: 'c6-range', cell: 'c6', level: 2, title: 'Tunnel transmitter set to the wrong range', part: 'temp', range: [0, 400, '°C'],
+      call: 'Cell 6: the film is coming out brown and full of holes. The tunnel temperature transmitter was changed on the night shift.',
+      hint: 'TUNNEL_TEMP (I:1.0) says about 160 °C, but the transmitter\'s own display and a hand-held probe say about 255 °C. The drawing and the CPT say 4-20 mA is 0 to 250 °C, but the new transmitter sends 20 mA at 400 °C, so the PLC sees too little heat. Set its 4-20 mA range to 0 to 250 °C, like the drawing.' }),
+    P.lx.scaleFault({ id: 'c4-scale', cell: 'c4', level: 3, title: 'Scaling rung edited wrong',
+      call: 'Cell 4: quality says the last batches came out lukewarm. The night shift was "tidying up" the PLC program.',
+      hint: 'TEMP (I:1.0) reads 37.5 °C more than the transmitter\'s own display. TEMP_RAW is right for the display (for example 6.1 mA is 20 °C on a 0 to 150 °C transmitter), so the transmitter is fine and the scaling rung is wrong: someone took the "- 4.0" out of the CPT, so 4 mA no longer gives 0 °C. Put it back and download.',
+      wrong: (ch, lo, hi) => `IR:${ch} * (${P.lx.f1(hi)} - ${P.lx.f1(lo)}) / (20.0 - 4.0) + ${P.lx.f1(lo)}` })
   ];
 
   // ---------- Electrical layer: the 24 V control wiring between the field and the PLC (wiring.js) ----------
@@ -229,6 +239,9 @@
       heater: { name: 'Tunnel heater elements', actions: [['replace', 'Replace the burnt element']],
         look: s => s.flt.heaterBurnt ? 'Through the tunnel window, one of the two heater elements is dark even though K3 is pulled in.' : (s.out[3] ? 'Both heater elements glow orange.' : 'The heater elements are off.'),
         meter: s => [['Heater current (clamp meter)', s.out[3] ? (s.flt.heaterBurnt ? '0.4 A (should be about 11 A)' : '11.2 A') : '0 A'], ['Element resistance (power off)', s.flt.heaterBurnt ? 'open circuit' : '42 Ω']] },
+      temp: { name: 'Tunnel temperature transmitter', actions: [['rerange', 'Set its 4-20 mA range'], ['recal', 'Recalibrate'], ['replace', 'Replace the transmitter']],
+        look: s => `Its display reads ${Math.round(s.temp)} °C. ${P.lx.rangeLook(s, 0)}`,
+        meter: (s, m) => P.lx.txRows(s, m, 0).concat([['Hand-held probe in the tunnel', s.temp.toFixed(0) + ' °C']]) },
       guardsw: { name: 'Guard door safety switch', actions: [['adjust', 'Adjust the switch actuator'], ['replace', 'Replace the safety switch']],
         look: s => s.flt.guardSw ? 'The actuator tongue on the door has slipped in its slot, so it stops short of the switch when the door closes.' : 'The door closes fully and the actuator goes straight into the switch.',
         meter: s => [['Safety relay output (GUARD_OK)', V(s.guardOK())], ['Door', s.guardOpen ? 'Open' : 'Closed']] },
@@ -244,9 +257,9 @@
         ops: [['bypass', 'Open the manual drain bypass (closes itself below 700 L)', m => { m.sim.bypass = true; }]],
         look: s => `The tank holds ${Math.round(s.level)} L.${s.bypass ? ' The bypass hand valve is open and product is running to the drain.' : s.level >= 950 ? ' That is above the overflow switch: the PLC will not reset the fault until the level is below 950 L. Open the bypass to drain it down.' : ''}`,
         meter: s => [['Level', Math.round(s.level) + ' L'], ['Drain valve coil (O:0/1)', V(s.out[1])]] },
-      temp: { name: 'Temperature transmitter', actions: [['replace', 'Replace the sensor'], ['recal', 'Recalibrate']],
-        look: s => s.flt.tempDead ? 'The sensor cable is crushed flat where it enters the tank. The display shows -50.0 °C.' : 'Cable and fitting look good.',
-        meter: s => [['4-20 mA loop current', s.flt.tempDead ? '0.0 mA (open circuit)' : (4 + 16 * Math.max(0, Math.min(150, s.temp)) / 150).toFixed(1) + ' mA']] },
+      temp: { name: 'Temperature transmitter', actions: [['replace', 'Replace the sensor'], ['recal', 'Recalibrate'], ['rerange', 'Set its 4-20 mA range']],
+        look: s => s.flt.tempDead ? 'The sensor cable is crushed flat where it enters the tank. The transmitter display is blank.' : `Cable and fitting look good. ${P.lx.rangeLook(s, 0)}`,
+        meter: (s, m) => P.lx.txRows(s, m, 0, 'Transmitter display', s.flt.tempDead ? 'blank' : undefined).concat([['Hand-held probe in the tank', s.temp.toFixed(1) + ' °C']]) },
       panel: { name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
         look: () => 'All the terminal screws are tight.',
         meter: (s, m) => { const i = s.inputs(); return ['START', 'STOP', 'LVL_LOW', 'LVL_HIGH', 'OVERFLOW_OK'].map((n, k) => ['PLC terminal I:0/' + k + ' ' + n, at(m, 'I:0/' + k, i[k])]); } }

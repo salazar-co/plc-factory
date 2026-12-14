@@ -9,6 +9,8 @@
   const P = root.PLCF, G = P.game, W = P.wiring;
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const toast = (t, k) => G && G.toast && G.toast(t, k);
+  // Point names and hints use the internal ids; the meter shows them as 5069 card points (Local:1:I.Pt03)
+  const XH = (t, m) => (P.lx ? P.lx.text(t, m && m.io, { hw: true }) : t);
   const ST = {}; // machine id -> meter state
   function S(m) { return ST[m.id] || (ST[m.id] = { red: null, black: '0V', mode: 'V', next: null, hint: null, marks: {} }); }
   const level = () => (P.shiftUI ? P.shiftUI.level : 1);
@@ -98,11 +100,11 @@
     if (powered(m)) { toast('Lock out first: turn the main disconnect OFF before you touch any wiring.', 'warn'); return; }
     const res = W.repair(m, id);
     if (res.none) { toast(pr && !pr.done ? `Nothing changed: that was fine. Measure before you replace parts.` : 'Nothing is broken there. In Free play, use "Practice fault" in the panel to break something on purpose.'); if (pr && !pr.done) pr.wrong = (pr.wrong || 0) + 1; return; }
-    toast(`${m.short}: fixed ${res.fixed.join(', ')}.`, 'ok');
+    toast(XH(`${m.short}: fixed ${res.fixed.join(', ')}.`, m), 'ok');
     if (pr && !pr.done && pr.f.fixed(m)) {
       pr.done = true;
       const t = Math.round((Date.now() - pr.t0) / 1000);
-      toast(`Practice fault found and fixed in ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}${pr.wrong ? `, with ${pr.wrong} wasted repair${pr.wrong > 1 ? 's' : ''}` : ''}. It was ${pr.f.title}. Turn the power back on and restart.`, 'ok');
+      toast(`Practice fault found and fixed in ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}${pr.wrong ? `, with ${pr.wrong} wasted repair${pr.wrong > 1 ? 's' : ''}` : ''}. It was ${XH(pr.f.title, m)}. Turn the power back on and restart.`, 'ok');
     }
   }
   // Free play: break something on this machine on purpose (a circuit fault at the player's level)
@@ -111,7 +113,7 @@
       const f = m.practice.f; f.repair(m); m.practice.done = true;
       const e = W.elec(m); if (f.cause === 'short') e.f2 = false; if (f.cause === 'shorted') e.f3 = false;
       if (f.power) PW().net(m).B.forEach(b => { const st = PW().brs(m, b.n); st.trip = false; st.heat = 0; });
-      toast(`It was ${f.title}. Mended.`, 'ok'); return;
+      toast(`It was ${XH(f.title, m)}. Mended.`, 'ok'); return;
     }
     const lv = (P.profiles && P.profiles.current() && { apprentice: 1, technician: 2, engineer: 3 }[P.profiles.current().diff]) || 2;
     const list = W.circuitFaults(m, { item: m.item }).concat(PW() ? PW().faults(m, { item: m.item }) : []).filter(f => f.level <= lv);
@@ -119,12 +121,12 @@
     const f = list[Math.floor(Math.random() * list.length)];
     f.inject(m); m.practice = { f, t0: Date.now(), wrong: 0, done: false };
     const sm = S(m); sm.marks = {}; sm.hint = null; W.elec(m).taken = {}; if (PW()) PW().st(m).taken = {};
-    toast(`Practice call: ${f.call}`, 'warn');
+    toast(`Practice call: ${XH(f.call, m)}`, 'warn');
   }
 
   function html(m) {
     const s = S(m), r = reading(m), lv = level(), sh = onShift();
-    const name = id => id ? esc(W.pointName(m, id)) : '<i>not placed</i>';
+    const name = id => id ? esc(XH(W.pointName(m, id), m)) : '<i>not placed</i>';
     const waiting = l => s.next === l || (l === 'red' && !s.red && s.next !== 'black') ? ' wait' : '';
     const h = holdFor(m), lp = W.loopAt(m, s.red);
     const reps = s.red ? W.repairs(m, s.red) : [];
@@ -133,7 +135,7 @@
       <div class="dmm-lcd${r.warn ? ' warn' : ''}">${esc(r.text)}${r.beep ? ' <span class="beep">beep</span>' : ''}</div>
       <div class="dmm-modes">${Object.keys(MODES).filter(k => PW() || (k !== 'VAC' && k !== 'A')).map(k => `<button data-mt="mode:${k}" aria-pressed="${s.mode === k}">${MODES[k]}</button>`).join('')}</div>
       ${PW() && PW().net(m).B.length ? `<div class="acts2"><button data-mt="ppe" aria-pressed="${!!s.ppe}">${s.ppe ? 'PPE on: take it off' : 'Put on PPE (arc flash)'}</button></div>` : ''}
-      ${r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}
+      ${r.note ? `<p class="small cv-note">${esc(XH(r.note, m))}</p>` : ''}
       <div class="dmm-lead red${waiting('red')}"><i></i><b>Red</b><span>${name(s.red)}</span><button data-mt="move:red">${waiting('red') ? 'Tap a point' : 'Move'}</button></div>
       <div class="dmm-lead blk${waiting('black')}"><i></i><b>Black</b><span>${name(s.black)}</span><button data-mt="move:black">${waiting('black') ? 'Tap a point' : 'Move'}</button>${s.black !== '0V' ? '<button data-mt="zero">0V</button>' : ''}</div>
       <div class="acts2">
@@ -142,9 +144,9 @@
         ${!(sh && lv === 3) ? `<button data-mt="hint">Where next?${sh && lv === 2 ? ' (−25)' : ''}</button>` : ''}
         ${h ? `<button data-mt="hold" aria-pressed="${h.on}">${esc(h.on ? 'Let go' : h.label)}</button>` : ''}
       </div>
-      ${s.hint ? `<p class="small hint">${esc(s.hint)}</p>` : ''}
-      ${reps.length ? `<h4>Work at this point</h4><div class="acts2 fixes">${reps.map(x => `<button data-mt="fix:${esc(x.id)}">${esc(x.label)}</button>`).join('')}</div>` : ''}
-      ${pr ? `<p class="small cv-note">Practice call: ${esc(pr.f.call)}</p>` : ''}
+      ${s.hint ? `<p class="small hint">${esc(XH(s.hint, m))}</p>` : ''}
+      ${reps.length ? `<h4>Work at this point</h4><div class="acts2 fixes">${reps.map(x => `<button data-mt="fix:${esc(x.id)}">${esc(XH(x.label, m))}</button>`).join('')}</div>` : ''}
+      ${pr ? `<p class="small cv-note">Practice call: ${esc(XH(pr.f.call, m))}</p>` : ''}
     </div>`;
   }
   // A click on one of the meter's buttons. Returns true when it was the meter's.

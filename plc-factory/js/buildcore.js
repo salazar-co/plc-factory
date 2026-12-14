@@ -77,7 +77,7 @@
   }
   function wire(layout, key, addr) {
     const pt = points(layout).find(x => x.key === key); if (!pt) return 'Unknown wire.';
-    if (addr && addr[0] !== pt.io) return pt.io === 'I' ? `${pt.tag} is a sensor or button: land its wire on an input terminal (I:0).` : `${pt.tag} is a load: land its wire on an output terminal (O:0).`;
+    if (addr && addr[0] !== pt.io) return pt.io === 'I' ? `${pt.tag} is a sensor or button: land its wire on the input card (slot 1).` : `${pt.tag} is a load: land its wire on the output card (slot 2).`;
     if (addr) { for (const k of Object.keys(layout.wires)) if (layout.wires[k] === addr) delete layout.wires[k]; layout.wires[key] = addr; }
     else delete layout.wires[key];
     return null;

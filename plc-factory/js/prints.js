@@ -70,6 +70,12 @@
     return s;
   }
   const lineNo = (y, n) => T(36, y + 4, String(n), { s: 12, w: 1 });
+  // I/O point of the 5069 card, as on Logix drawings: Local:1:I.Pt03
+  const pt = id => P.logixAddr(id).replace(/\.Data$/, '');
+  // The transmitter's range on the drawings (what a correct CPT scales with), and its ISA tag
+  const anaRange = (m, ch) => (P.lx && P.lx.rangeOf(P.lx.keyOfM(m), ch)) || [0, 100, '%'];
+  const anaDev = (rg, i) => ({ '°C': 'TT', g: 'WT', kg: 'WT', m: 'LT', '%': 'LT', 'L/s': 'FT', bar: 'PT', NTU: 'AT', 'mg/L': 'AT' }[rg[2]] || 'XT') + (i + 1);
+  const ANA_NAME = { TT: 'temperature transmitter', WT: 'load cell and weight transmitter', LT: 'level transmitter', FT: 'flow transmitter', PT: 'pressure transmitter', AT: 'analyzer transmitter' };
   const wireNo = (x, y, n) => T(x, y - 5, String(n), { s: 10.5, a: 'middle' });
   const term = (x, y, n) => C(x, y, 5, { f: '#fff' }) + T(x, y + 18, 'X1-' + n, { s: 9.5, a: 'middle' });
 
@@ -154,12 +160,12 @@
 
   // ---------- Sheet 2: inputs ----------
   function inputSheet(m, D, hl, marks) {
-    let s = sheetFrame(m, 2, NS(m), 'PLC INPUTS  I:0');
-    const rows = D.I, y0 = 160, rowH = Math.min(56, (m.io['I:1.0'] ? 380 : 450) / Math.max(1, rows.length)), mx = 760;
+    let s = sheetFrame(m, 2, NS(m), 'PLC INPUTS  LOCAL SLOT 1');
+    const rows = D.I, y0 = 160, ach = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)), rowH = Math.min(56, (ach.length ? 450 - 70 * ach.length : 450) / Math.max(1, rows.length)), mx = 760;
     s += T(70, 54, '+24V DC', { w: 1 }) + T(70, 70, 'FROM PS1 (SH 1)', { s: 10 }) + lineNo(y0 - 46, 200);
     s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  2 A', { s: 10 }) + TP(m, 90, 88, 'F2:L', { mx: -8, ma: 'end' }) + TP(m, 90, 126, '200', { mx: -8, ma: 'end' });
     s += L(90, 118, 90, y0 + rowH * (rows.length - 1)) + wireNo(108, y0 - 22, 200);
-    s += Rc(mx, y0 - 30, 110, rowH * rows.length + 50, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 38, 'DC INPUT  I:0', { a: 'middle', w: 1, s: 12 }) + T(mx + 55, y0 - 54, '16 PT SINKING', { a: 'middle', s: 10 });
+    s += Rc(mx, y0 - 30, 110, rowH * rows.length + 50, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 38, '5069-IB16  SLOT 1', { a: 'middle', w: 1, s: 11 }) + T(mx + 55, y0 - 54, '16 PT SINKING', { a: 'middle', s: 10 }) + T(mx + 118, y0 - 38, 'ALIAS FOR', { s: 9.5 }) + T(mx + 228, y0 - 38, 'TAG', { s: 9.5 });
     rows.forEach((d, i) => {
       const y = y0 + i * rowH, on = hl === d.addr;
       s += `<g data-p="${d.addr}" class="hot${on ? ' hl' : ''}">`;
@@ -168,13 +174,13 @@
       s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="transparent"/>`;
       if (d.kind === 'hmi') {
         s += lineNo(y, d.line) + T(220, y + 4, 'SET FROM THE HMI OVER THE NETWORK  ·  NO FIELD WIRING', { s: 10.5 }) + L(545, y, mx, y, { d: '4 4', w: 1 });
-        s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, d.addr, { s: 12, w: 1 }) + T(mx + 184, y + 4, d.tag, { s: 11 }) + '</g>';
+        s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, pt(d.addr), { s: 11, w: 1 }) + T(mx + 228, y + 4, d.tag, { s: 11 }) + '</g>';
         return;
       }
       s += lineNo(y, d.line) + dot(90, y) + L(90, y, 220, y) + inSym(d, 220, y) + L(280, y, 540, y) + term(540, y, d.term) + L(545, y, mx, y);
       s += T(212, y - 7, d.dev, { a: 'end', w: 1, s: 12 });
       s += wireNo(130, y, 200) + wireNo(420, y, d.wire) + wireNo(650, y, d.wire);
-      s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, d.addr, { s: 12, w: 1 }) + T(mx + 184, y + 4, d.tag, { s: 11 });
+      s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, pt(d.addr), { s: 11, w: 1 }) + T(mx + 228, y + 4, d.tag, { s: 11 });
       if (d.kind === 'ol') s += T(296, y + 4, '(SH 1)', { s: 9 });
       if (d.ext) s += T(250, y - 14, 'IN THE ' + d.ext.toUpperCase(), { s: 8.5, a: 'middle' });
       // test points: device +24V side and output side (3-wire sensors also have their 0V wire), X1, the card
@@ -187,30 +193,34 @@
     const ey = y0 + rowH * rows.length;
     s += T(mx + 8, ey + 4, 'DC COM', { s: 11 }) + L(mx, ey, 600, ey) + L(600, ey, 600, ey + 40) + T(590, ey + 56, '0V  (DC COM) FROM PS1', { s: 10.5, w: 1, a: 'middle' });
     s += TP(m, mx, ey, 'COM') + TP(m, 600, ey + 40, '0V', { mx: 8 });
-    if (m.io['I:1.0']) {
-      const ay = Math.min(H - 150, ey + 70);
-      s += `<g data-p="ana" class="hot${hl === 'I:1.0' ? ' hl' : ''}">` + (hl === 'I:1.0' ? `<rect x="60" y="${ay - 26}" width="${mx + 270}" height="52" fill="#ffd54a55"/>` : `<rect x="60" y="${ay - 26}" width="${mx + 270}" height="52" fill="transparent"/>`);
-      s += lineNo(ay, 200 + rows.length + 2) + C(250, ay, 18, { f: '#fff' }) + T(250, ay + 4, 'TT', { a: 'middle', w: 1, s: 11 }) + T(250, ay - 24, 'TT1', { a: 'middle', w: 1, s: 12 });
+    // Analog inputs: each transmitter loop into the 5069-IF8 in slot 3, with the range the program must scale with
+    ach.forEach((a, i) => {
+      const ch = +a.split('.')[1], key = i ? 'ana:' + ch : 'ana', ay = Math.min(H - 150 + i * 60, ey + 70 + i * 66), rg = anaRange(m, ch), tag = m.io[a].tag, dev = anaDev(rg, i);
+      s += `<g data-p="${key}" class="hot${hl === key ? ' hl' : ''}"><rect x="60" y="${ay - 26}" width="${mx + 270}" height="52" fill="${hl === key ? '#ffd54a55' : 'transparent'}"/>`;
+      s += lineNo(ay, 200 + rows.length + 2 + i) + C(250, ay, 18, { f: '#fff' }) + T(250, ay + 4, dev.slice(0, 2), { a: 'middle', w: 1, s: 11 }) + T(250, ay - 24, dev, { a: 'middle', w: 1, s: 12 });
+      s += T(296, ay + 22, `RANGE ${rg[0]} TO ${rg[1]} ${rg[2]}  =  4 TO 20 mA`, { s: 10, w: 1 });
       s += L(268, ay - 6, 540, ay - 6) + L(268, ay + 6, 540, ay + 6) + T(420, ay - 10, '+  4-20 mA', { s: 10, a: 'middle' }) + Rc(mx, ay - 22, 110, 44, { f: '#eef1f4', w: 2 }) + L(540, ay - 6, mx, ay - 6) + L(540, ay + 6, mx, ay + 6);
-      s += T(mx + 8, ay + 4, 'IN0 +/-', { s: 11 }) + T(mx + 118, ay + 4, 'I:1.0', { s: 12, w: 1 }) + T(mx + 184, ay + 4, 'TEMP 0-150 °C', { s: 11 }) + T(mx + 55, ay - 28, 'ANALOG IN  I:1', { a: 'middle', w: 1, s: 11 }) + '</g>';
-    }
+      s += T(mx + 8, ay + 4, `IN${ch} +/-`, { s: 11 }) + T(mx + 118, ay + 4, pt('IR:' + ch), { s: 11, w: 1 }) + T(mx + 228, ay + 4, tag + '_RAW', { s: 11 });
+      if (!i) s += T(mx + 55, ay - 28, '5069-IF8  SLOT 3', { a: 'middle', w: 1, s: 11 });
+      s += '</g>';
+    });
     return s;
   }
 
   // ---------- Sheet 3: outputs ----------
   function outputSheet(m, D, hl, marks) {
-    let s = sheetFrame(m, 3, NS(m), 'PLC OUTPUTS  O:0');
+    let s = sheetFrame(m, 3, NS(m), 'PLC OUTPUTS  LOCAL SLOT 2');
     const rows = D.O, rowH = Math.min(52, 520 / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
     s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  4 A', { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
     s += TP(m, mx + 55, 72, 'F3:L', { mx: -8, ma: 'end' }) + TP(m, mx + 55, 106, '300', { mx: -8, ma: 'end' }) + TP(m, mx + 75, y0 - 40, 'VDC', { my: -6 });
     s += lineNo(y0 - 50, 300) + T(mx + 40, y0 - 46, '300', { s: 10.5, a: 'end' });
-    s += Rc(mx, y0 - 40, 110, rowH * rows.length + 30, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 22, 'DC OUTPUT  O:0', { a: 'middle', w: 1, s: 12 }) + T(mx + 55, y0 - 8, 'VDC', { a: 'middle', s: 10 });
+    s += Rc(mx, y0 - 40, 110, rowH * rows.length + 30, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 22, '5069-OB16  SLOT 2', { a: 'middle', w: 1, s: 11 }) + T(mx - 6, y0 - 22, 'Local:2:O.', { a: 'end', s: 9.5 }) + T(mx + 55, y0 - 8, 'VDC', { a: 'middle', s: 10 });
     s += T(rr - 10, 70, '0V', { w: 1, a: 'end' }) + T(rr - 10, 86, '(DC COM)', { s: 10, a: 'end' }) + L(rr, 76, rr, y0 + rowH * (rows.length - 1)) + TP(m, rr, 92, '0V', { mx: 8 });
     rows.forEach((d, i) => {
       const y = y0 + i * rowH, on = hl === d.addr;
       s += `<g data-p="${d.addr}" class="hot${on ? ' hl' : ''}">`;
       s += `<rect x="40" y="${y - rowH / 2 + 2}" width="${rr - 30}" height="${rowH - 4}" fill="${on ? '#ffd54a55' : 'transparent'}"/>`;
-      s += lineNo(y, d.line) + T(mx - 6, y + 4, d.addr, { s: 12, w: 1, a: 'end' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1], { s: 11 });
+      s += lineNo(y, d.line) + T(mx - 6, y + 4, pt(d.addr).replace(/^Local:2:O\./, ''), { s: 12, w: 1, a: 'end' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1], { s: 11 });
       s += L(mx + 110, y, 470, y) + term(470, y, d.term) + L(475, y, 700, y) + outSym(d, 700, y) + L(760, y, rr, y) + dot(rr, y);
       s += wireNo(300, y, d.wire) + wireNo(600, y, d.wire) + T(730, y - 18, d.dev, { a: 'middle', w: 1, s: 12 }) + T(790, y - 6, d.tag, { s: 10.5 });
       const ref = d.load ? (d.load.drive ? 'drive input' : `contacts ${103 + D.loads.indexOf(d.load)}`) : '';
@@ -317,10 +327,10 @@
       note(`GLX1: Compact GuardLogix 5380 safety task. DCS_ESTOP on In0/In1 (T0/T1), equivalent, ${G.disc} ms discrepancy, manual restart.`);
       if (Lo.curtain) note(`DCS_LC on In2/In3 (OSSDs, no test outputs), equivalent, auto cold start. CROUT drives Out0/Out1, negative feedback In5/In6, ${G.fbTime} ms.`);
       else note(`CROUT drives Out0/Out1 with negative feedback on In5/In6 (${G.fbTime} ms). RESET on In4 (trailing edge).`);
-      note('SAFETY_OK and SAFETY_FLT reach the standard PLC as tags, not wires (I:0/15, I:0/14 on sheet 2).');
+      note('SAFETY_OK and SAFETY_FLT reach the standard PLC over the network, not wires (Pt15 and Pt14 on sheet 2).');
     } else {
       note(`${ctl} settings: ${Lo.di ? 'IN1 AND IN2' : 'IN1 only'}, monitored manual reset (MM) on S34: press and release within 3 s. KS1/KS2 mirror contacts in series with RESET.`);
-      note(`${ctl} Y32 (auxiliary, not a safety output) to PLC input I:0/15 SAFETY_OK (sheet 2). The PLC only reads it.`);
+      note(`${ctl} Y32 (auxiliary, not a safety output) to PLC input Local:1:I.Pt15 SAFETY_OK (sheet 2). The PLC only reads it.`);
     }
     note('Test the E-stop (and the guard or curtain) after any work on this sheet. Never bridge a safety contact.');
     return s;
@@ -376,15 +386,19 @@
   function info(addr) {
     const D = devices(m), d = D.I.concat(D.O).find(x => x.addr === addr);
     if (String(addr).startsWith('sf:')) return sfInfo(addr);
-    if (addr === 'ana') return showSide(`<h4>TT1 temperature transmitter</h4><p>Loop powered, 4-20 mA into analog input I:1.0. 4 mA is 0 °C, 20 mA is 150 °C. A broken wire reads 0 mA.</p><button data-panel="ana">Measure it in the panel</button>`);
+    if (/^ana(:\d+)?$/.test(addr)) {
+      const ch = addr === 'ana' ? 0 : +addr.split(':')[1], i = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)).indexOf('I:1.' + ch), rg = anaRange(m, ch), dev = anaDev(rg, Math.max(0, i)), tag = (m.io['I:1.' + ch] || {}).tag || '';
+      return showSide(`<h4>${dev} ${ANA_NAME[dev.slice(0, 2)] || 'transmitter'}</h4><p>Loop powered, 4-20 mA into the analog input card, ${pt('IR:' + ch)} (tag ${esc(tag)}_RAW). Range ${rg[0]} to ${rg[1]} ${esc(rg[2])}: 4 mA is ${rg[0]} ${esc(rg[2])}, 20 mA is ${rg[1]} ${esc(rg[2])}. A broken wire reads 0 mA.</p>
+        <p class="small">The PLC gets only the mA. The program scales it into ${esc(tag)} with a CPT: (${esc(tag)}_RAW - 4.0) * (${rg[1]}.0 - ${rg[0]}.0) / (20.0 - 4.0) + ${rg[0]}.0</p>${!ch && (m.id === 'c4' || m.kind === 'wrapper') ? '<button data-panel="ana">Measure it in the panel</button>' : ''}`);
+    }
     if (addr === 'psu') return showSide(`<h4>PS1 24 V DC power supply</h4><p>Feeds every input (through F2) and every output (through F3). If it is low or dead, everything goes strange at once.</p><button data-panel="psu">Measure it in the panel</button>`);
     if (!d) return showSide('');
     const isIn = d.addr.startsWith('I');
     showSide(`<h4>${esc(d.dev)}  ·  ${esc(d.tag)}</h4>
-      <table class="meter"><tr><td>PLC address</td><td><b>${esc(d.addr)}</b></td></tr><tr><td>Line / wire number</td><td><b>${d.line}</b></td></tr>
+      <table class="meter"><tr><td>PLC address</td><td><b>${esc(P.logixAddr(d.addr))}</b></td></tr><tr><td>Line / wire number</td><td><b>${d.line}</b></td></tr>
       <tr><td>Terminal</td><td><b>X1-${d.term}</b></td></tr><tr><td>Contact</td><td><b>${isIn ? (d.nc ? 'Normally closed (NC)' : 'Normally open (NO)') : d.kind === 'lt' ? 'Pilot light' : d.kind === 'sol' ? 'Solenoid' : 'Coil'}</b></td></tr></table>
       <p>${esc(d.desc)}.</p>
-      <p class="small">${d.kind === 'hmi' ? 'This bit is set from the HMI screen over the network. There is nothing to measure.' : isIn ? `With the device made, 24 V flows from +24V through F2, ${esc(d.dev)}, wire ${d.wire} and terminal X1-${d.term} into ${esc(d.addr)}. Black lead on 0V, then tap the rings along line ${d.line}: where the 24 V stops, the fault is just before.` : `When ${esc(d.addr)} turns on, the card sends 24 V out on wire ${d.wire} through X1-${d.term} to ${esc(d.dev)}, and back to 0V. Tap the rings along line ${d.line} to follow it.`}</p>
+      <p class="small">${d.kind === 'hmi' ? 'This bit is set from the HMI screen over the network. There is nothing to measure.' : isIn ? `With the device made, 24 V flows from +24V through F2, ${esc(d.dev)}, wire ${d.wire} and terminal X1-${d.term} into ${esc(pt(d.addr))}. Black lead on 0V, then tap the rings along line ${d.line}: where the 24 V stops, the fault is just before.` : `When ${esc(d.tag)} (${esc(pt(d.addr))}) turns on, the card sends 24 V out on wire ${d.wire} through X1-${d.term} to ${esc(d.dev)}, and back to 0V. Tap the rings along line ${d.line} to follow it.`}</p>
       <button data-panel="${esc(d.addr)}">Find it in the panel</button>`);
   }
 

@@ -70,7 +70,7 @@ module.exports = function wiringChecks(P, check, wantPlant) {
       const t = i / 100;
       if (c.id === 'c4') { const idle = !plc.out().slice(0, 4).some(Boolean); m.sim.startHeld = idle && (t % 3) < 0.3; }
       else { m.sim.startHeld = t >= 1 && t < 1.3; if (['c3', 'c5', 'c6'].includes(c.id)) m.sim.resetHeld = t >= 0.4 && t < 0.7; }
-      const I = F.elecIn(m, m.sim.inputs(), 0.01); plc.setInputs(I); if (m.sim.analog) plc.setAnalog(m.sim.analog());
+      const I = F.elecIn(m, m.sim.inputs(), 0.01); plc.setInputs(I); if (m.sim.analog) plc.setAnalog(P.lx.ai(m.sim));
       plc.scan(10); const O = F.elecOut(m, plc.out(), 0.01); m.sim.applyOutputs(O); if (m.sim.setAO) m.sim.setAO(plc.AO); m.sim.step(0.01);
       I.forEach((v, k) => { if (v) sI[k] = 1; }); O.forEach((v, k) => { if (v) sO[k] = 1; });
     }
@@ -85,7 +85,7 @@ module.exports = function wiringChecks(P, check, wantPlant) {
       const t = i / 100;
       for (const x of M) { x.sim.startHeld = t > 0.5 && t < 0.8; x.sim.resetHeld = t < 0.3; }
       for (const x of M) {
-        const I = F.elecIn(x, x.sim.inputs(), 0.01); x.plc.setInputs(I); x.plc.setAnalog(x.sim.analog()); x.plc.scan(10);
+        const I = F.elecIn(x, x.sim.inputs(), 0.01); x.plc.setInputs(I); x.plc.setAnalog(P.lx.ai(x.sim)); x.plc.scan(10);
         const O = F.elecOut(x, x.plc.out(), 0.01); x.sim.applyOutputs(O); x.sim.setAO(x.plc.AO); x.sim.step(0.01);
         I.forEach((v, j) => { if (v) seen[x.id].I[j] = 1; }); O.forEach((v, j) => { if (v) seen[x.id].O[j] = 1; });
       }

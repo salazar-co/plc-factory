@@ -456,12 +456,12 @@
     ['B3:0/1', 'B3:0/2', 'B3:0/3'].forEach(b => R.push(rung('Abort clears the step', [[c('XIC', 'B3:0/5')]], { op: 'OTU', addr: b, pre: 0 })));
     R.push(rung('Green: batch running', [[c('XIC', 'B3:0/1')], [c('XIC', 'B3:0/2')], [c('XIC', 'B3:0/3')]], { op: 'OTE', addr: 'O:0/4', pre: 0 }, [[0, 0], [0, 1], [1, 0], [1, 1]]));
     if (o.fault) R.push(rung('Red: fault', [[c('XIC', 'B3:0/6')]], { op: 'OTE', addr: 'O:0/5', pre: 0 }));
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, 'c4', MIX_IO); // starts with the CPT that scales TEMP_RAW into TEMP
   }
-  const mixStarter = { version: 1, rungs: [
+  const mixStarter = P.lx.withScaling({ version: 1, rungs: [
     rung('START opens the fill valve. Nothing ever closes it!', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1')]], { op: 'OTL', addr: 'B3:0/1', pre: 0 }),
     rung('Step 1: fill', [[c('XIC', 'B3:0/1')]], { op: 'OTE', addr: 'O:0/0', pre: 0 })
-  ] };
+  ] }, 'c4', MIX_IO);
   const MIX_WO = [
     {
       id: 'wo41', num: 'WO-4101', title: 'Mixer overflows every batch',
@@ -749,11 +749,11 @@
       R.push(rung('RESET clears the fault once the guard is closed', [[c('XIC', 'I:0/5'), c('XIC', 'I:0/4')]], { op: 'OTU', addr: 'B3:0/6', pre: 0 }));
       R.push(rung('Red: guard fault', [[c('XIC', 'B3:0/6')]], { op: 'OTE', addr: 'O:0/5', pre: 0 }));
     }
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, 'c6', WRAP_IO);
   }
-  const wrapStarter = { version: 1, rungs: [
+  const wrapStarter = P.lx.withScaling({ version: 1, rungs: [
     rung('Hold START to run the infeed', [[c('XIC', 'I:0/0'), c('XIC', 'I:0/1')]], { op: 'OTE', addr: 'O:0/0', pre: 0 })
-  ] };
+  ] }, 'c6', WRAP_IO);
   const WRAP_WO = [
     {
       id: 'wo61', num: 'WO-6101', title: 'Seal and cut every box',
@@ -840,7 +840,7 @@
           if (st.clear) sim.faults[st.clear] = false;
           if (st.prop) Object.assign(sim, st.prop);
         }
-        plc.setInputs(sfPad(sim.inputs(), sim)); if (sim.analog) plc.setAnalog(sim.analog());
+        plc.setInputs(sfPad(sim.inputs(), sim)); if (sim.analog) plc.setAnalog(P.lx.ai(sim));
         plc.scan(10); sim.applyOutputs(plc.O); if (sim.setAO) sim.setAO(plc.AO); sim.step(0.01); if (run.hold) Object.assign(sim, run.hold);
         if (run.watch) run.watch(sim, Math.round(t * 100) / 100, plc.O, log);
       }

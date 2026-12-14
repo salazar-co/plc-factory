@@ -268,7 +268,7 @@
       R.push(ote('Amber: low clear well', [[c('XIC', 'B3:0/1')]], 'O:0/6'));
       R.push(ote('Red: VFD tripped', [[c('XIO', 'I:0/2')]], 'O:0/7'));
     }
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type)); // analog machines start with their CPT scaling rungs
   }
 
   // ---------- Test benches: one unit with the rest of the plant simulated ----------
@@ -353,10 +353,13 @@
       'BLANKET (I:1.0) reads 1.0 m lower than a hand sample with the sludge judge. Algae on the detector face. Clean it.', 'blanket', 'clean', 'blanketSensor', 'I:1.0', { noLockout: true }),
     fl('w5-reagent', 'w5', 3, 'Chlorine analyser out of reagent', 'Customers say the water smells strongly of chlorine.',
       'CL2 (I:1.1) reads 0.00, so the PID drives the chlorine pump to 100%. A hand test shows over 2 mg/L. The analyser reagent bottle is empty. Replace the reagent.', 'analyser', 'replace', 'reagent', 'I:1.1', { noLockout: true }),
+    P.lx.rangeFault({ id: 'w5-range', cell: 'w5', level: 3, title: 'Chlorine analyser output set to the wrong range', part: 'analyser', ch: 1, range: [0, 20, 'mg/L'],
+      call: 'Customers say the water tastes of chlorine. The chlorine analyser was swapped for a new one yesterday.',
+      hint: 'The analyser display and a hand test kit both read about 2 mg/L, but CL2 (I:1.1) in the PLC says only 0.5, so the PID keeps the chlorine pump flat out. The drawing says 4-20 mA is 0 to 5 mg/L, but the new analyser sends 20 mA at 20 mg/L. Set its 4-20 mA range to 0 to 5 mg/L, like the drawing.' }),
     fl('w6-ps', 'w6', 3, 'Pressure transmitter impulse line blocked', 'Pressure in town is far too high; a main has burst on Hill Street.',
       'PRESSURE (I:1.0) reads 1.8 bar low (compare with the gauge on the header), so the PID runs the pump too fast. The impulse line to the transmitter is blocked. Lock out, clear the line.', 'ps', 'clear', 'ps', 'I:1.0'),
     fl('w1-dswire', 'w1', 3, 'Broken handshake wire', 'The intake pumps will not run. Dosing is running and ready.',
-      'Dosing turns READY (its O:0/4) on, but at the intake DS_READY (I:0/7) is 0 V. Wait: the intake reads the dosing unit. The wire at the intake terminal has come loose. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7', { cell: 'w1' })
+      'Dosing turns its READY output (Local:2:O.Pt04.Data) on, but at the intake DS_READY (I:0/7) is 0 V. Wait: the intake reads the dosing unit. The wire at the intake terminal has come loose. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7', { cell: 'w1' })
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next unit (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
@@ -364,20 +367,20 @@
   const sensor = (name, act, bad, good, meter) => ({ name, actions: act, look: s => bad(s) ? bad(s) : good(s), meter });
   const PB = {
     intake: { pump1: sensor('Raw water pump 1', [['clear', 'Clear the impeller and reset'], ['replace', 'Replace the pump']], s => s.flt.p1trip && 'The overload has tripped. With the pump locked out you find a rag wound round the impeller.', () => 'The pump runs smoothly.', s => [['P1_OK', V(!s.flt.p1trip)]]),
-      level: sensor('Wet well level transmitter', [['calibrate', 'Clean and recalibrate']], s => s.flt.level && `The sight gauge shows ${Math.round(s.well)}%; the transmitter says ${s.analog()[0]}%. The face is covered in silt.`, s => `Sight gauge and transmitter agree: ${Math.round(s.well)}%.`, s => [['WELL (I:1.0)', s.analog()[0] + ' %']]),
+      level: sensor('Wet well level transmitter', [['calibrate', 'Clean and recalibrate']], s => s.flt.level && `The sight gauge shows ${Math.round(s.well)}%; the transmitter says ${s.analog()[0]}%. The face is covered in silt.`, s => `Sight gauge and transmitter agree: ${Math.round(s.well)}%.`, (s, m) => P.lx.txRows(s, m, 0)),
       panel: panelPart([['START', 0], ['STOP', 1], ['P1_OK', 2], ['P2_OK', 3], ['DS_READY', 7]]) },
     coag: { dosepump: sensor('Coagulant dosing pump', [['bleed', 'Bleed the air'], ['replace', 'Replace the pump head']], s => s.flt.airlock && 'The pump is clicking away, but the clear suction tube is full of air bubbles and nothing comes out.', () => 'Coagulant pulses through the discharge tube.', s => [['DOSE_SPEED', (s.ao[0] || 0) + ' %'], ['DOSE', s.analog()[0] + ' mg/L']]),
       panel: panelPart([['START', 0], ['STOP', 1], ['DS_READY', 7]]) },
     settle: { sludgepump: sensor('Sludge pump', [['clear', 'Rod out the suction'], ['replace', 'Replace the pump']], s => s.flt.sludge && 'The pump is running but its discharge pipe is cold and quiet. The suction is packed solid.', () => 'Sludge flows when the pump runs.', s => [['Pump contactor', s.out[1] ? 'Pulled in' : 'Open']]),
-      blanket: sensor('Sludge blanket detector', [['clean', 'Clean the sensor face']], s => s.flt.blanketSensor && `A hand sample with the sludge judge finds the blanket at ${s.blanket.toFixed(1)} m; the detector says ${s.analog()[0]} m. Green algae on the face.`, s => `The sludge judge and the detector agree: ${s.blanket.toFixed(1)} m.`, s => [['BLANKET (I:1.0)', s.analog()[0] + ' m']]),
+      blanket: sensor('Sludge blanket detector', [['clean', 'Clean the sensor face']], s => s.flt.blanketSensor && `A hand sample with the sludge judge finds the blanket at ${s.blanket.toFixed(1)} m; the detector says ${s.analog()[0]} m. Green algae on the face.`, s => `The sludge judge and the detector agree: ${s.blanket.toFixed(1)} m.`, (s, m) => P.lx.txRows(s, m, 0, 'Detector display')),
       panel: panelPart([['START', 0], ['STOP', 1], ['DS_READY', 7]]) },
     filter: { valve: sensor('Filter inlet valve', [['replace', 'Replace the actuator air line']], s => s.flt.valve && 'The actuator air line has split; air hisses out and the valve stays shut.', () => 'The valve strokes open and shut.', s => [['INLET command', V(s.out[1])], ['Valve position', s.accepting ? 'Open' : 'Shut']]),
-      turbmeter: sensor('Filtered water turbidimeter', [['clean', 'Clean the lens']], s => s.flt.turbLens && `The lens is coated with a brown film. A lab sample reads ${s.turb.toFixed(2)} NTU.`, s => `The lens is clean. A lab sample reads ${s.turb.toFixed(2)} NTU.`, s => [['TURB (I:1.1)', s.analog()[1] + ' NTU']]),
+      turbmeter: sensor('Filtered water turbidimeter', [['clean', 'Clean the lens']], s => s.flt.turbLens && `The lens is coated with a brown film. A lab sample reads ${s.turb.toFixed(2)} NTU.`, s => `The lens is clean. A lab sample reads ${s.turb.toFixed(2)} NTU.`, (s, m) => P.lx.txRows(s, m, 1, 'Turbidimeter display')),
       panel: panelPart([['START', 0], ['STOP', 1], ['DS_READY', 7]]) },
-    clearwell: { analyser: sensor('Chlorine analyser', [['replace', 'Replace the reagent']], s => s.flt.reagent && `The reagent bottle is empty. A hand test kit reads ${s.cl.toFixed(2)} mg/L.`, s => `Reagent half full. A hand test kit reads ${s.cl.toFixed(2)} mg/L.`, s => [['CL2 (I:1.1)', s.analog()[1] + ' mg/L']]),
+    clearwell: { analyser: sensor('Chlorine analyser', [['replace', 'Replace the reagent'], ['rerange', 'Set its 4-20 mA range']], s => s.flt.reagent && `The reagent bottle is empty. A hand test kit reads ${s.cl.toFixed(2)} mg/L. ${P.lx.rangeLook(s, 1)}`, s => `Reagent half full. A hand test kit reads ${s.cl.toFixed(2)} mg/L. ${P.lx.rangeLook(s, 1)}`, (s, m) => P.lx.txRows(s, m, 1, 'Analyser display')),
       panel: panelPart([['START', 0], ['STOP', 1], ['DS_READY', 7]]) },
     highlift: { vfd: sensor('High-lift VFD', [['reset', 'Check the coupling and reset']], s => s.flt.vfd && 'The drive display shows F12 OVERCURRENT. The pump coupling was binding; it turns freely now.', () => 'The drive shows RUN.', s => [['VFD_OK', V(!s.flt.vfd)]]),
-      ps: sensor('Pressure transmitter', [['clear', 'Clear the impulse line']], s => s.flt.ps && `The header gauge reads ${s.p.toFixed(1)} bar; the transmitter says ${s.analog()[0]} bar. The impulse line is blocked.`, s => `Gauge and transmitter agree: ${s.p.toFixed(1)} bar.`, s => [['PRESSURE (I:1.0)', s.analog()[0] + ' bar']]),
+      ps: sensor('Pressure transmitter', [['clear', 'Clear the impulse line']], s => s.flt.ps && `The header gauge reads ${s.p.toFixed(1)} bar; the transmitter says ${s.analog()[0]} bar. The impulse line is blocked.`, s => `Gauge and transmitter agree: ${s.p.toFixed(1)} bar.`, (s, m) => P.lx.txRows(s, m, 0)),
       panel: panelPart([['START', 0], ['STOP', 1], ['VFD_OK', 2]]) }
   };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['w' + (i + 1)] = PB[t]; });

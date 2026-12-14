@@ -254,7 +254,7 @@
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/4')]));
     }
     if (type === 'palletizer') return PK.program('palletizer', o);
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type)); // analog machines start with their CPT scaling rungs
   }
 
   // ---------- Test benches ----------
@@ -307,7 +307,7 @@
       test: { kind: 'run', seconds: 90, script: startOnly.concat([{ t: 50, prop: { flt: { fan: true } } }]),
         checks: s => { const out = outL(s), hot = out.filter(b => b.temp > D.COOL + 0.5); return [[out.length >= 5, `${out.length} loaves cooled`, 'Too few loaves came through.'], [hot.length === 0, 'Every loaf left at 35 °C or below', `${hot.length} loaves left hot, up to ${Math.round(Math.max(...hot.map(b => b.temp)))} °C.`]]; } } }],
     slicer: [{ id: 'd5s', num: 'WO-9501', setup: 'gsr', title: 'Commission the slicer guard safety relay', from: 'Safety committee',
-      brief: 'The slicer guard now has a proper safety circuit. The guard switch GS1 and the E-stop go to a Guardmaster GSR DI safety relay, SR1, which drives two safety contactors, KS1 and KS2. They take the power off the blade motor and the belt the moment the guard opens. The PLC only reads SAFETY_OK on I:0/15, drops RUN and waits for START. The electrician left the setup sheet half done: check every wire and setting, then run the validation tests.',
+      brief: 'The slicer guard now has a proper safety circuit. The guard switch GS1 and the E-stop go to a Guardmaster GSR DI safety relay, SR1, which drives two safety contactors, KS1 and KS2. They take the power off the blade motor and the belt the moment the guard opens. The PLC only reads SAFETY_OK (I:0/15), drops RUN and waits for START. The electrician left the setup sheet half done: check every wire and setting, then run the validation tests.',
       req: ['E-stop on input 1 (S12, S22), GS1 on input 2 (S32, S42), both needed (AND).', 'Monitored manual reset: a short press of RESET, acting as the button is let go.', 'KS1 and KS2 coils on the safety outputs, their mirror contacts in the reset loop.', 'SAFETY_OK (I:0/15) from Y32.', 'Every validation test passes.'],
       learn: ['A safety relay checks itself: two channels per input, test pulses from S11 and S21 to catch a short between the channels, and two contactors so one welded contact cannot keep the blades powered.',
         'Monitored manual reset checks the reset button too: it has to go on and off again within 3 seconds. A reset button that is stuck or taped down never resets the relay, so the blades cannot start as soon as the guard closes.',
@@ -357,8 +357,12 @@
       'With an empty bowl, WEIGHT (I:1.0) reads 3 kg. The flour step stops 3 kg early, so there is too much water for the flour. Zero (calibrate) the load cells.', 'loadcell', 'calibrate', 'cell', { print: 'I:1.0', noLockout: true }),
     fl('d3-tc', 'd3', 3, 'Oven thermocouple reading low', 'Loaves are coming out burnt, but the oven temperature on the HMI looks normal.',
       'TEMP (I:1.0) reads 40 °C below the real oven temperature, so the burner keeps firing. The thermocouple has slipped out of its pocket. Lock out, refit the thermocouple.', 'tc', 'replace', 'tc', { print: 'I:1.0' }),
+    P.lx.scaleFault({ id: 'd3-scale', cell: 'd3', level: 3, title: 'Oven scaling rung edited wrong',
+      call: 'Loaves are coming out of the oven burnt, but the HMI says the oven is at its normal temperature. A contractor was in the oven program yesterday.',
+      hint: 'A hand-held probe in the oven reads about 270 °C, but TEMP (I:1.0) shows about 215 °C. TEMP_RAW is right for the real heat (14.8 mA is 270 °C on the 0 to 400 °C transmitter), so the scaling rung is wrong: the CPT divides by 20.0 where it should divide by (20.0 - 4.0), the 16 mA span. Fix the CPT and download.',
+      wrong: (ch, lo, hi) => `(IR:${ch} - 4.0) * (${P.lx.f1(hi)} - ${P.lx.f1(lo)}) / 20.0 + ${P.lx.f1(lo)}` }),
     fl('d1-dswire', 'd1', 3, 'Broken handshake wire', 'The mixer will not divide. The proofer is running and ready, but the mixer sits there with its amber light on.',
-      'The proofer turns READY (its O:0/4) on, but at the mixer DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', { print: 'I:0/7' })
+      'The proofer turns its READY output (Local:2:O.Pt04.Data) on, but at the mixer DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', { print: 'I:0/7' })
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
@@ -366,8 +370,8 @@
   const PB = {
     mixer: { silo: { name: 'Flour silo outlet', actions: [['clear', 'Break the bridge (air pad)']],
         look: s => s.flt.bridge ? 'The flour has packed into an arch over the outlet. Nothing falls when the valve opens.' : 'Flour flows freely when the valve opens.', meter: s => [['FLOUR valve coil', V(s.out[1])]] },
-      loadcell: { name: 'Bowl load cells', actions: [['calibrate', 'Zero and calibrate'], ['replace', 'Replace a load cell']],
-        look: s => s.flt.cell ? 'With the bowl empty, the scale reads 3.0 kg.' : 'With the bowl empty, the scale reads 0.0 kg.', meter: s => [['WEIGHT now (I:1.0)', s.analog()[0] + ' kg']] },
+      loadcell: { name: 'Bowl load cells', actions: [['calibrate', 'Zero and calibrate'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace a load cell']],
+        look: s => (s.flt.cell ? 'With the bowl empty, the scale reads 3.0 kg.' : 'With the bowl empty, the scale reads 0.0 kg.') + ' ' + P.lx.rangeLook(s, 0), meter: (s, m) => P.lx.txRows(s, m, 0, 'Scale display') },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_OUT', 2], ['DS_READY', 7]]) },
     proofer: { heater: { name: 'Proofer heater elements', actions: [['replace', 'Replace the element']],
         look: s => s.flt.heater ? 'One element is cold to the touch while the contactor is pulled in.' : 'All elements warm up when the heater is on.', meter: s => [['Contactor K2', s.out[1] ? 'Pulled in' : 'Open'], ['Element resistance', s.flt.heater ? 'Open circuit' : '26 Ω']] },
@@ -379,8 +383,9 @@
       fsg: { name: 'Flame safeguard FSG1', actions: [],
         look: s => `FSG1 shows: ${s.fsg ? s.fsg.text : 'Standby'}.${s.lockouts ? ` It has locked out ${s.lockouts} time${s.lockouts === 1 ? '' : 's'}.` : ''} The blue RESET on the pushbutton station resets it after a lockout.`,
         meter: s => [['Flame signal (needs 1.25 V)', (s.fsg ? s.fsg.flameV : 0).toFixed(2) + ' V DC'], ['Call for heat (from O:0/2)', V(s.out[2])], ['Gas valves', s.gasOn ? 'Open' : 'Closed'], ['Igniter', s.ignOn ? 'Sparking' : 'Off']] },
-      tc: { name: 'Oven thermocouple', actions: [['replace', 'Refit the thermocouple']],
-        look: s => s.flt.tc ? 'The thermocouple has slid half out of its pocket and is reading the cooler air near the wall.' : 'The thermocouple is fully seated in its pocket.', meter: s => [['TEMP reading (I:1.0)', s.analog()[0] + ' °C'], ['Hand-held probe in the oven', Math.round(s.temp) + ' °C']] },
+      tc: { name: 'Oven thermocouple and transmitter', actions: [['replace', 'Refit the thermocouple'], ['rerange', 'Set its 4-20 mA range']],
+        look: s => (s.flt.tc ? 'The thermocouple has slid half out of its pocket and is reading the cooler air near the wall.' : 'The thermocouple is fully seated in its pocket.') + ' ' + P.lx.rangeLook(s, 0),
+        meter: (s, m) => P.lx.txRows(s, m, 0).concat([['Hand-held probe in the oven', Math.round(s.temp) + ' °C']]) },
       panel: panelPart([['START', 0], ['STOP', 1], ['BURNER_ON', 2], ['FSG_ALARM', 3], ['DS_READY', 7]]) },
     cooler: { fan: { name: 'Cooling fans', actions: [['reset', 'Reset the overload'], ['replace', 'Replace the fan motor']],
         look: s => s.flt.fan ? 'The fans are still. The overload in the panel has tripped; the fan guards are thick with flour dust.' : 'The fans are turning.', meter: s => [['Fan contactor', s.out[1] ? 'Pulled in' : 'Open'], ['Overload', s.flt.fan ? 'TRIPPED' : 'OK']] },

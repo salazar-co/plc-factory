@@ -6,6 +6,7 @@ const J = path.join(__dirname, '..', 'plc-factory', 'js');
 const r = f => require(path.join(J, f));
 
 const P = r('plc.js');
+Object.assign(P, r('logix.js')); // P.lx: tags, Logix addresses, transmitters and CPT scaling (also seen by modules that require plc.js)
 Object.assign(P, r('sim.js'), r('workorders.js'));
 global.PLCF = P; // the plant modules merge their parts lists into faults.PARTS through this, like in the browser
 P.wiring = r('wiring.js'); // the 24 V control wiring behind every machine (loads before faults.js, like in the browser)

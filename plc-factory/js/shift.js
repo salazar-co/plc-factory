@@ -3,6 +3,8 @@
 (function (root) {
   'use strict';
   const P = root.PLCF, G = P.game, F = P.faults, PR = P.profiles, WR = P.wiring;
+  // Fault texts use the internal ids: calls and hints are shown in program terms (tags), what you see and measure as card points
+  const XL = (t, m) => (P.lx ? P.lx.text(t, m && m.io) : t), XH = (t, m) => (P.lx ? P.lx.text(t, m && m.io, { hw: true }) : t);
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const $ = s => document.querySelector(s);
   const toast = G.toast;
@@ -67,8 +69,8 @@
     const part = F.PARTS[m.id][view.part], s = m.sim;
     const sh = SH.active;
     return { info: `<div class="ih2"><b>${esc(part.name)}</b> <small>${esc(m.short)}</small><button class="x" data-x aria-label="Close">✕</button></div>
-      <h4>You look closely</h4><p>${esc(part.look(s, m))}</p>
-      <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>
+      <h4>You look closely</h4><p>${esc(XH(part.look(s, m), m))}</p>
+      <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(XH(k, m))}</td><td><b>${esc(XH(v, m))}</b></td></tr>`).join('')}</table>
       ${sh ? `<h4>Work on it</h4><p class="small">${lotoLine(m)}</p>` : ''}`,
       acts: (part.ops ? `<div class="acts2">${part.ops.map(([id, label]) => `<button data-op="${id}">${esc(label)}</button>`).join('')}</div>` : '') + (sh && part.actions.length ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
         : sh ? '' : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>') };
@@ -168,7 +170,7 @@
     if (call) {
       call.f.repair(m);
       repaired(call, m);
-      toast(`${m.short}: done. ${call.f.repairNote || ''} Now remove your lock, restore power and air, ${restartWords(m)}.`, 'ok');
+      toast(`${m.short}: done. ${XH(call.f.repairNote || '', m)} Now remove your lock, restore power and air, ${restartWords(m)}.`, 'ok');
     } else wasted(m);
   }
   // A repair at a point of the circuit (from the meter): lockout first; mending something that was fine costs you.
@@ -193,13 +195,13 @@
     call.f.inject(m);
     if (call.f.fix.program) {
       m.save.draft = P.clone(m.plc.program); m.save.plcProg = P.clone(m.plc.program);
-      if (G.active() === m) G.editor.load(m.save.draft);
+      if (G.active() === m) { P.configure(m.io, m.save.draft.tags); G.editor.load(m.save.draft); }
     }
     call.state = 'injected'; call.injT = SH.t;
   }
   function announce(call) {
     call.state = 'open'; call.openT = SH.t;
-    toast(`Radio, call ${call.n}: ${call.f.call}`, 'warn'); P.sound && P.sound.play('radio');
+    toast(`Radio, call ${call.n}: ${XL(call.f.call, G.byId(call.f.cell))}`, 'warn'); P.sound && P.sound.play('radio');
     renderHud(true);
   }
   function closeCall(call, m) {
@@ -266,8 +268,8 @@
     const done = SH.calls.filter(c => c.state === 'closed').length;
     const html = `<div class="sh-top" data-tog><b>Shift ${fmt(SH.len - SH.t)}</b><span>Score ${SH.score}</span><span>Calls ${done}/${SH.calls.length}</span>${open.length ? `<span class="sh-alert">${open.length} down</span>` : '<span class="sh-ok">All running</span>'}</div>
       ${hudOpen ? open.map(c => `<div class="sh-call ${c.state}"><b>Call ${c.n} · ${G.byId(c.f.cell).short}</b> <span class="dt">${fmt(c.down + (c.extra || 0))} down</span>
-        <p>${esc(c.f.call)}</p>${c.state === 'repaired' ? '<p class="small ok">Repaired. Restore power and restart; the call closes once it runs well.</p>' : ''}
-        ${LEVEL === 1 || c.hint ? `<p class="small hint">${esc(c.f.hint)}</p>` : LEVEL === 2 ? `<button data-hint="${c.n}">Hint (−50)</button>` : ''}</div>`).join('') : ''}`;
+        <p>${esc(XL(c.f.call, G.byId(c.f.cell)))}</p>${c.state === 'repaired' ? '<p class="small ok">Repaired. Restore power and restart; the call closes once it runs well.</p>' : ''}
+        ${LEVEL === 1 || c.hint ? `<p class="small hint">${esc(XH(c.f.hint, G.byId(c.f.cell)))}</p>` : LEVEL === 2 ? `<button data-hint="${c.n}">Hint (−50)</button>` : ''}</div>`).join('') : ''}`;
     if (force || html !== lastHud) { hud.innerHTML = html; lastHud = html; }
   }
   hud.addEventListener('click', e => {
@@ -304,7 +306,7 @@
       <tr><td>Score</td><td><b>${SH.score}</b></td></tr>
       <tr><td>Rank (${PR.DIFFS[DIFF].name})</td><td><b>${car.rank}</b>, ${car.good} good shift${car.good === 1 ? '' : 's'}</td></tr></table>
       ${SH.incidents.concat(SH.penalties).length ? `<h3>Notes from your supervisor</h3><ul>${SH.incidents.concat(SH.penalties).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>Clean shift. No safety problems.</p>'}
-      ${missed.length ? `<p>Still broken when you left: ${missed.map(c => esc(G.byId(c.f.cell).short + ', ' + c.f.title.toLowerCase())).join('; ')}.</p>` : ''}
+      ${missed.length ? `<p>Still broken when you left: ${missed.map(c => esc(G.byId(c.f.cell).short + ', ' + XL(c.f.title, G.byId(c.f.cell)).toLowerCase())).join('; ')}.</p>` : ''}
       <div class="mrow"><button class="primary big" id="se-again">Another shift</button><button class="big" id="se-menu">Main menu</button></div></div>`;
     document.body.appendChild(box);
     box.querySelector('#se-again').onclick = () => { try { sessionStorage.setItem('plcfactory.boot', 'play'); } catch (e) { /* ignore */ } location.reload(); };

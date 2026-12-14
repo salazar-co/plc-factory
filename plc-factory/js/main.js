@@ -3,6 +3,8 @@
   const P = window.PLCF;
   const $ = s => document.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  // Texts are written with internal ids (I:0/3, T4:0, B3:0/1); the player sees them in Studio 5000 terms (tags, Logix I/O addresses)
+  const X = (s, m) => P.lx.text(s, (m || active).io);
   const KEY = P.profiles ? P.profiles.saveKey() : 'plcfactory.v1';
   const SCAN_MS = 10;
 
@@ -41,6 +43,9 @@
     // Step 5 part 3: a plant program saved before SAFETY_OK existed, but otherwise the known-good program, becomes the new
     // good program (the oven and press ones changed completely: the flame safeguard and the safety task took over)
     if (m.good && !s.sfMig) { for (const k of ['draft', 'plcProg']) if (oldGood(m, s[k])) s[k] = P.clone(m.good); s.sfMig = 1; }
+    // Step 5 part 4 (Studio 5000): the analog cards now send raw mA, so a program saved before that gets the CPT rungs
+    // that scale each raw signal into its tag (TEMP_RAW into TEMP...), once. Everything else in a saved program carries over.
+    if (!s.lxMig) { for (const k of ['draft', 'plcProg']) P.lx.convertSave(s[k], P.lx.keyOfM(m), m.io); s.lxMig = 1; }
     m.save = s;
     // A safety setup job that passed puts its settings into service on the machine
     if (P.safety && !SHIFT) for (const w of m.wos) if (w.setup && s.done[w.id] && s.setup && s.setup[w.id]) applySetup(m, w, s.setup[w.id]);
@@ -61,7 +66,7 @@
     if (m.st === 'slicer') { const run = prog.rungs.find(r => r.out && r.out.addr === 'B3:0/0'); if (run && JSON.stringify(run).includes('"I:0/3"')) return true; }
     // (branch links are left out: some "or when stopped" branches were not linked before, a bug fixed at the same time)
     const strip = p => JSON.stringify(p.rungs.map(r => Object.assign({}, r, { links: null, rows: r.rows.map(row => row.filter(x => !(x && x.addr === 'I:0/15'))) })));
-    const g = P.clone(m.good);
+    const g = P.lx.withoutScaling(P.clone(m.good)); prog = P.lx.withoutScaling(prog);
     // the red light rung changed too (it now also shows the safety circuit), so compare without the O:0/7 rung
     const noRed = p => ({ rungs: p.rungs.filter(r => !(r.out && r.out.addr === 'O:0/7')) });
     return strip(noRed(prog)) === strip(noRed(g));
@@ -108,10 +113,10 @@
 
   // ---------- Programming terminal ----------
   let active = MACHINES[0];
-  P.configure(active.io);
+  P.configure(active.io, active.save.draft.tags);
   const editor = new P.LadderEditor($('#ladder'), {
     program: active.save.draft,
-    onChange: p => { active.save.draft = p; persist(); status(); },
+    onChange: p => { active.save.draft = p; P.configure(active.io, p.tags); persist(); status(); buildIO(); },
     download: p => download(active, p),
     step: what => stepAction(what),
     toast
@@ -123,7 +128,7 @@
     if (active && active !== m) leaveForces(active);
     active = m;
     $('#conn').value = m.id;
-    P.configure(m.io);
+    P.configure(m.io, m.save.draft.tags);
     editor.load(m.save.draft);
     lastResult = null;
     renderWO(); buildIO(); status();
@@ -171,7 +176,7 @@
     stepping = m;
     let res;
     do {
-      m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+      m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.lx.ai(m.sim));
       res = m.plc.stepRung(SCAN_MS);
       if (res.done) { drive(m); m.sim.step(SCAN_MS / 1000); }
     } while (what === 'scan' && !res.done);
@@ -380,21 +385,21 @@
     const shown = s.hints[w.id] || 0;
     const ans = m.kind === 'custom' ? w.answerFor(m.layout) : w.answer, ansWhy = typeof ans === 'string' ? ans : '';
     $('#wo-list').innerHTML = W.map(x => `<button class="woc ${x.id === w.id ? 'cur' : ''} ${s.done[x.id] ? 'done' : ''}" data-wo="${x.id}">
-      <span class="won">${x.num}</span><span class="wot">${esc(x.title)}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
+      <span class="won">${x.num}</span><span class="wot">${esc(X(x.title))}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
     $('#wo-body').innerHTML = `
       <div class="wohead"><span class="won">${w.num}</span><span>${esc(m.name)}</span><span>From: ${esc(w.from)}</span></div>
-      <h2>${esc(w.title)}</h2>
-      <p class="brief">${esc(w.brief)}</p>
-      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      <h2>${esc(X(w.title))}</h2>
+      <p class="brief">${esc(X(w.brief))}</p>
+      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(X(r))}</li>`).join('')}</ul>
       <div class="woacts"><button class="primary" id="wo-test">Download and test</button>
         ${w.starter && m.kind !== 'custom' ? '<button id="wo-starter">Load starting program</button>' : ''}${m.kind === 'custom' ? '<button id="wo-planner">Open the build planner</button>' : ''}</div>
       <div id="wo-result">${lastResult && lastResult.id === w.id ? resultHTML(lastResult.r) : ''}</div>
-      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(l)}</p>`).join('')}
+      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(X(l))}</p>`).join('')}
       <h3>Hints</h3>
-      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(h)}</p>`).join('')}
+      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(X(h))}</p>`).join('')}
       <div class="woacts">${shown < w.hints.length ? `<button id="wo-hint">Show hint ${shown + 1} of ${w.hints.length}</button>` : ''}
         <button id="wo-ans" class="ghost">${s.hints[w.id + ':ans'] ? 'Load answer into editor' : 'Show answer'}</button></div>
-      ${s.hints[w.id + ':ans'] ? (ansWhy ? `<p class="note">${esc(ansWhy)}</p>` : `<div class="answer">${ans.rungs.map((r, i) => `<p><b>Rung ${i}:</b> ${esc(describe(r))}</p>`).join('')}</div>`) : ''}`;
+      ${s.hints[w.id + ':ans'] ? (ansWhy ? `<p class="note">${esc(X(ansWhy))}</p>` : `<div class="answer">${ans.rungs.map((r, i) => `<p><b>Rung ${i}:</b> ${esc(describe(r))}</p>`).join('')}</div>`) : ''}`;
     document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { if (m.kind === 'custom') { bayJob(m, b.dataset.wo); return; } s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
     $('#wo-test').onclick = () => {
       download(m, s.draft);
@@ -409,37 +414,38 @@
     const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
     $('#wo-ans').onclick = () => {
       if (!s.hints[w.id + ':ans']) { s.hints[w.id + ':ans'] = true; persist(); renderWO(); return; }
-      if (ansWhy) { toast(ansWhy, 'warn'); return; }
+      if (ansWhy) { toast(X(ansWhy), 'warn'); return; }
       editor.setProgram(ans); showTab('ladder'); toast('Answer loaded in the editor. Press Download to PLC to run it.');
     };
   }
   // ---------- Setup jobs: a safety device's setup sheet and its validation tests (no ladder) ----------
   const woList = (W, w, s) => W.map(x => `<button class="woc ${x.id === w.id ? 'cur' : ''} ${s.done[x.id] ? 'done' : ''}" data-wo="${x.id}">
-      <span class="won">${x.num}</span><span class="wot">${esc(x.title)}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
+      <span class="won">${x.num}</span><span class="wot">${esc(X(x.title))}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
   function renderSetup(m, s, w, W) {
     const SF = P.safety, sheet = SF.SHEETS[w.setup], good = SF.GOOD[w.setup];
     s.setup = s.setup || {};
     const cfg = s.setup[w.id] = s.setup[w.id] || P.clone(SF.AS_FOUND[w.setup]);
     const shown = s.hints[w.id] || 0, ansOn = !!s.hints[w.id + ':ans'];
     const txt = (opts, v) => (opts.find(o => String(o[0]) === String(v)) || [null, String(v)])[1];
+    const HW = t => P.lx.text(t, m.io, { hw: true });
     $('#wo-list').innerHTML = woList(W, w, s);
     $('#wo-body').innerHTML = `
       <div class="wohead"><span class="won">${w.num}</span><span>${esc(m.name)}</span><span>From: ${esc(w.from)}</span></div>
-      <h2>${esc(w.title)}</h2>
-      <p class="brief">${esc(w.brief)}</p>
-      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      <h2>${esc(X(w.title))}</h2>
+      <p class="brief">${esc(X(w.brief))}</p>
+      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(X(r))}</li>`).join('')}</ul>
       <h3>Setup sheet</h3>
       <p class="help">Wiring and settings of the safety device, as the job found them. Change any line, then run the validation tests. The machine keeps its current settings until the sheet passes.</p>
-      <table class="setup">${sheet.map(([k, label, opts]) => `<tr class="${String(cfg[k]) !== String(SF.AS_FOUND[w.setup][k]) ? 'chg' : ''}"><td>${esc(label)}</td><td><select data-sk="${k}" aria-label="${esc(label)}">${opts.map(([v, t]) => `<option value="${esc(String(v))}" ${String(cfg[k]) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></td></tr>`).join('')}</table>
+      <table class="setup">${sheet.map(([k, label, opts]) => `<tr class="${String(cfg[k]) !== String(SF.AS_FOUND[w.setup][k]) ? 'chg' : ''}"><td>${esc(HW(label))}</td><td><select data-sk="${k}" aria-label="${esc(HW(label))}">${opts.map(([v, t]) => `<option value="${esc(String(v))}" ${String(cfg[k]) === String(v) ? 'selected' : ''}>${esc(HW(t))}</option>`).join('')}</select></td></tr>`).join('')}</table>
       <div class="woacts"><button class="primary" id="wo-test">Run the validation tests</button><button id="wo-asfound" class="ghost">Back to the sheet as found</button></div>
       <div id="wo-result">${lastResult && lastResult.id === w.id ? `<div class="result ${lastResult.r.pass ? 'pass' : 'fail'}"><b>${lastResult.r.pass ? 'Validation passed: the device is set up and in service on the machine' : 'Validation failed: fix the sheet and run the tests again'}</b>
-        <ul>${lastResult.r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('')}</ul></div>` : ''}</div>
-      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(l)}</p>`).join('')}
+        <ul>${lastResult.r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(HW(l.text))}</li>`).join('')}</ul></div>` : ''}</div>
+      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(X(l))}</p>`).join('')}
       <h3>Hints</h3>
-      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(h)}</p>`).join('')}
+      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(X(h))}</p>`).join('')}
       <div class="woacts">${shown < w.hints.length ? `<button id="wo-hint">Show hint ${shown + 1} of ${w.hints.length}</button>` : ''}
         <button id="wo-ans" class="ghost">${ansOn ? 'Load the answer into the sheet' : 'Show answer'}</button></div>
-      ${ansOn ? `<div class="answer">${sheet.map(([k, label, opts]) => `<p><b>${esc(label)}:</b> ${esc(txt(opts, good[k]))}</p>`).join('')}</div>` : ''}`;
+      ${ansOn ? `<div class="answer">${sheet.map(([k, label, opts]) => `<p><b>${esc(HW(label))}:</b> ${esc(HW(txt(opts, good[k])))}</p>`).join('')}</div>` : ''}`;
     document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
     document.querySelectorAll('[data-sk]').forEach(sel => sel.onchange = () => {
       const row = sheet.find(r => r[0] === sel.dataset.sk), o = row[2].find(x => String(x[0]) === sel.value);
@@ -460,32 +466,49 @@
   }
   function resultHTML(r) {
     return `<div class="result ${r.pass ? 'pass' : 'fail'}"><b>${r.pass ? 'Commissioning test passed' : 'Commissioning test failed'}</b>
-      <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}</div>`;
+      <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(X(l.text))}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}</div>`;
   }
   // Friendly failure: point at the rung(s) that drive the output the test was watching.
   function lookAt(l) {
     if (!l || !l.addr) return `<p class="look">Tip: put the terminal side by side, open the Ladder tab and watch power flow while the machine runs. Step 1 rung shows the scan one rung at a time.</p>`;
-    const tag = esc(P.tagOf(l.addr) || l.addr), rs = active.save.draft.rungs;
+    const tag = esc(P.tagOf(l.addr) || l.addr), al = P.logixAddr(l.addr), at = al ? ` (${esc(al)})` : '', rs = active.save.draft.rungs;
     const w = rs.map((r, i) => r.out.addr === l.addr ? i : -1).filter(i => i >= 0);
-    if (!w.length) return `<p class="look">The test was watching ${tag} (${l.addr}), but no rung drives it yet. Add a rung that ends in “Turn on” ${tag}.</p>`;
-    return `<p class="look">The test expected ${tag} (${l.addr}) to be <b>${l.want ? 'ON' : 'OFF'}</b>. Look at ${w.map(i => `<button class="link" data-goto="${i}">rung ${i}</button>`).join(' and ')}, which ${w.length > 1 ? 'drive' : 'drives'} it.</p>`;
+    if (!w.length) return `<p class="look">The test was watching ${tag}${at}, but no rung drives it yet. Add a rung that ends in “Turn on” ${tag}.</p>`;
+    return `<p class="look">The test expected ${tag}${at} to be <b>${l.want ? 'ON' : 'OFF'}</b>. Look at ${w.map(i => `<button class="link" data-goto="${i}">rung ${i}</button>`).join(' and ')}, which ${w.length > 1 ? 'drive' : 'drives'} it.</p>`;
   }
   function describe(r) {
-    const cellTxt = x => x && x.op !== 'WIRE' ? (P.CMP_OPS[x.op] ? `${x.op} ${P.tagOf(x.addr) || x.addr} ${P.CMP_OPS[x.op]} ${x.k}` : `${x.op} ${x.addr}${P.tagOf(x.addr) ? ' (' + P.tagOf(x.addr) + ')' : ''}`) : null;
+    const T = a => P.tagOf(a) || a, V = x => P.isLit(x) ? String(x) : T(x);
+    const cellTxt = x => x && x.op !== 'WIRE' ? (P.CMP_OPS[x.op] ? `${x.op} ${T(x.addr)} ${P.CMP_OPS[x.op]} ${V(x.k)}` : `${x.op} ${T(x.addr)}`) : null;
     const main = r.rows[0].map(cellTxt).filter(Boolean).join(', ');
     const br = r.rows.slice(1).map(row => row.map(cellTxt).filter(Boolean).join(', ')).filter(Boolean);
-    const o = r.out;
-    return `${main}${br.length ? '; branch with ' + br.join('; ') : ''} → ${o.op} ${o.addr}${o.pre ? ' preset ' + o.pre : ''}${P.tagOf(o.addr) ? ' (' + P.tagOf(o.addr) + ')' : ''}`;
+    const o = r.out, d = P.OUT_OPS[o.op] || {};
+    const out = d.math ? `${o.op} ${V(o.src)} ${d.math} ${V(o.srcB)} → ${T(o.addr)}` : o.op === 'CPT' ? `CPT ${T(o.addr)} = ${P.exprText(o.expr)}`
+      : o.op === 'MOV' ? `MOV ${o.src !== undefined && o.src !== '' ? V(o.src) : o.pre} → ${T(o.addr)}` : o.op === 'PID' ? `PID ${T(o.addr)}, PV ${T(o.src)}, SP ${o.pre}, Kp ${o.kp || 0}, Ki ${o.ki || 0}`
+        : o.op === 'BSL' ? `BSL ${T(o.addr)}, source ${T(o.src)}, length ${o.pre}` : `${o.op} ${T(o.addr)}${o.pre && d.unit ? ' preset ' + o.pre + (d.unit === 'ms' ? ' ms' : '') : ''}`;
+    return `${main || 'always'}${br.length ? '; branch with ' + br.join('; ') : ''} → ${out}`;
   }
 
   // ---------- I/O monitor ----------
+  // The controller's tags, as Studio 5000 shows them in Monitor Tags: I/O alias tags first, then the program's own tags
+  let ioTC = [];
   function buildIO() {
-    const io = active.io;
-    $('#io-title').textContent = active.name + ' I/O list';
-    $('#io-table tbody').innerHTML = Object.keys(io).filter(a => /^[IO]:0/.test(a)).map(a => `<tr data-frow="${a}"><td><b>${a}</b> <span class="fbadge" hidden>F</span></td><td>${esc(io[a].tag)}</td><td>${esc(io[a].desc)}</td><td><i class="led" data-io="${a}"></i></td>
-      <td class="fcell"><button class="fbtn-on" data-force="${a}" data-v="1">Force on</button><button data-force="${a}" data-v="0">Force off</button><button data-force="${a}" data-v="">Clear</button></td></tr>`).join('');
+    const io = active.io, T = P.TAGS, used = P.usedIds(active.save.draft);
+    if (active.save.plcProg) P.usedIds(active.save.plcProg).forEach(a => used.add(a));
+    const shown = id => T[id] && (!T[id].spare || used.has(id));
+    $('#io-title').textContent = active.name + ': I/O (alias tags)';
+    // by card and point, the way the I/O tree lists them: slot 1 inputs, slot 2 outputs, then the analog channels
+    const pt = a => (a[0] === 'O' ? 100 : 0) + +a.split('/')[1];
+    const dig = Object.keys(io).filter(a => /^[IO]:0\//.test(a)).sort((a, b) => pt(a) - pt(b)), ana = [];
+    Object.keys(io).forEach(a => { const m = /^I:1\.(\d+)$/.exec(a); if (m) ana.push('IR:' + m[1], a); else if (/^O:1\./.test(a)) ana.push(a); });
+    $('#io-table tbody').innerHTML = dig.map(a => `<tr data-frow="${a}"><td><b>${esc(T[a] ? T[a].tag : a)}</b> <span class="fbadge" hidden>F</span></td><td class="alias">${esc(P.logixAddr(a))}</td><td>${esc(X(io[a].desc))}</td><td><i class="led" data-io="${a}"></i></td>
+      <td class="fcell"><button class="fbtn-on" data-force="${a}" data-v="1">Force on</button><button data-force="${a}" data-v="0">Force off</button><button data-force="${a}" data-v="">Clear</button></td></tr>`).join('') +
+      ana.map(a => `<tr><td><b>${esc(P.tagOf(a))}</b></td><td class="alias">${esc(P.logixAddr(a) || 'REAL, from the CPT')}</td><td>${esc(X(T[a] ? T[a].desc : ''))}</td><td class="num" data-w="${a}"></td><td></td></tr>`).join('');
     renderForces();
-    $('#bits').innerHTML = Array.from({ length: 8 }, (_, i) => `<span><i class="led" data-b="${i}"></i>B3:0/${i} ${esc(P.tagOf('B3:0/' + i))}</span>`).join('');
+    const bools = Object.keys(T).filter(id => /^B3:0\//.test(id) && shown(id));
+    $('#bits').innerHTML = bools.length ? bools.map(id => `<span title="${esc(T[id].desc || '')}"><i class="led" data-bool="${id}"></i>${esc(T[id].tag)}</span>`).join('') : '<span class="help">No BOOL tags in this program.</span>';
+    ioTC = Object.keys(T).filter(id => /^(T4|C5):\d+$/.test(id) && shown(id));
+    const words = Object.keys(T).filter(id => /^(N7|F8):\d+$|^B3:1$/.test(id) && shown(id));
+    $('#words').innerHTML = words.length ? words.map(id => `<span title="${esc(T[id].desc || '')}"><b>${esc(T[id].tag)}</b> <small>${esc(T[id].type)}</small> <em data-w="${id}"></em></span>`).join('') : '<span class="help">No DINT or REAL tags in this program.</span>';
   }
   // ---------- I/O forcing ----------
   const diffNow = () => (P.profiles && P.profiles.current() ? P.profiles.current().diff : 'technician');
@@ -503,7 +526,8 @@
     }
     m.plc.force(a, v);
     document.querySelectorAll('#io-table [data-armed]').forEach(x => { delete x.dataset.armed; x.classList.remove('armed'); x.textContent = x.dataset.v === '1' ? 'Force on' : 'Force off'; });
-    toast(v === null ? `${m.short}: force on ${tag} (${a}) cleared.` : `${m.short}: ${tag} (${a}) forced ${v ? 'ON' : 'OFF'}. ${isOut ? 'The output terminal ignores the program now.' : 'The PLC ignores the real sensor now.'}`, v === null ? '' : 'warn');
+    const al = P.logixAddr(a);
+    toast(v === null ? `${m.short}: force on ${tag} (${al}) cleared.` : `${m.short}: ${tag} (${al}) forced ${v ? 'ON' : 'OFF'}. ${isOut ? 'The output terminal ignores the program now.' : 'The PLC ignores the real sensor now.'}`, v === null ? '' : 'warn');
     renderForces();
   });
   $('#force-clear').onclick = () => { if (active.plc.hasForces()) { active.plc.clearForces(); toast(active.short + ': all forces cleared.'); renderForces(); } };
@@ -534,9 +558,13 @@
   function updateIO() {
     const plc = active.plc;
     document.querySelectorAll('[data-io]').forEach(l => { const m = /^O:0\/(\d+)$/.exec(l.dataset.io); l.classList.toggle('on', !!(m ? plc.out()[+m[1]] : plc.read(l.dataset.io))); });
-    document.querySelectorAll('[data-b]').forEach(l => l.classList.toggle('on', plc.B[+l.dataset.b]));
-    $('#timers').innerHTML = plc.T.map((t, i) => `<tr><td>T4:${i}</td><td>${Math.round(t.acc)}</td><td>${t.pre}</td><td><i class="led ${t.en ? 'on' : ''}"></i></td><td><i class="led ${t.tt ? 'on' : ''}"></i></td><td><i class="led ${t.dn ? 'on' : ''}"></i></td></tr>`).join('') +
-      plc.C.map((c, i) => `<tr><td>C5:${i}</td><td>${c.acc}</td><td>${c.pre}</td><td><i class="led ${c.cu ? 'on' : ''}"></i></td><td></td><td><i class="led ${c.dn ? 'on' : ''}"></i></td></tr>`).join('');
+    document.querySelectorAll('[data-bool]').forEach(l => l.classList.toggle('on', !!plc.read(l.dataset.bool)));
+    const key = P.lx.keyOfM(active), unit = a => { const r = P.lx.rangeOf(key, +a.slice(4)); return r ? ' ' + r[2] : ''; };
+    document.querySelectorAll('[data-w]').forEach(el => { const a = el.dataset.w, v = P.lx.fmt(plc.word(a), a); el.textContent = /^IR:/.test(a) ? v + ' mA' : /^O:1\./.test(a) ? v + ' %' : /^I:1\./.test(a) ? v + unit(a) : v; });
+    const led = on => `<i class="led ${on ? 'on' : ''}"></i>`;
+    $('#timers').innerHTML = ioTC.length ? ioTC.map(id => { const t = plc.timer(id), c = plc.counter(id), x = t || c;
+      return `<tr><td><b>${esc(P.tagOf(id))}</b> <small>${t ? 'TIMER' : 'COUNTER'}</small></td><td>${t ? Math.round(t.acc) + ' ms' : c.acc}</td><td>${t ? t.pre + ' ms' : c.pre}</td><td>${led(t ? t.en : c.cu)}</td><td>${led(t ? t.tt : c.cd)}</td><td>${led(x.dn)}</td></tr>`; }).join('')
+      : '<tr><td colspan="6" class="help">No TIMER or COUNTER tags in this program.</td></tr>';
     $('#scans').textContent = plc.scans.toLocaleString();
   }
 
@@ -551,7 +579,7 @@
     }
     if (m.kind === 'mixer') {
       const B = m.plc.B, step = B[1] ? 'Filling' : B[2] ? 'Mixing' : B[3] ? 'Draining' : 'Idle';
-      return [['Level', Math.round(s.level) + ' L'], ['Temperature', s.temp.toFixed(1) + ' °C', s.temp > 68 ? 'bad' : ''], ['Step (B3 bits)', step],
+      return [['Level', Math.round(s.level) + ' L'], ['Temperature', s.temp.toFixed(1) + ' °C', s.temp > 68 ? 'bad' : ''], ['Step (step tags)', step],
         ['Agitator / heater', (s.out[2] ? 'On' : 'Off') + ' / ' + (s.out[3] ? 'On' : 'Off')], ['Good batches', s.batches], ['Spilled', Math.round(s.spilled) + ' L', s.spilled ? 'bad' : '']];
     }
     if (m.kind === 'station') {
@@ -611,7 +639,7 @@
     while (acc >= SCAN_MS) {
       for (const m of MACHINES) {
         if (m === stepping) continue;
-        m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+        m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.lx.ai(m.sim));
         m.plc.scan(SCAN_MS);
         drive(m);
         m.sim.step(SCAN_MS / 1000);
@@ -620,7 +648,7 @@
     }
     if (MOD && MOD.trendTick) MOD.trendTick(MACHINES);
     for (const m of MACHINES) while (m.sim.events.length) {
-      const text = m.sim.events.shift(); toast(m.short + ': ' + text, 'warn');
+      const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
     const full = termFull();

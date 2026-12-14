@@ -224,7 +224,7 @@
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/4')]));
     }
     if (type === 'palletizer') return PK.program('palletizer', o);
-    return { version: 1, rungs: R };
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type)); // analog machines start with their CPT scaling rungs
   }
 
   // ---------- Test benches ----------
@@ -342,13 +342,16 @@
       call: 'Bottles are coming out of the filler a little low, and the labeler camera is rejecting some of them for fill level.',
       hint: 'With nothing on the scale, WEIGHT (I:1.0) reads 40 g instead of 0, so the filler stops 40 g early. Zero (calibrate) the load cell.',
       fix: { part: 'loadcell', action: 'calibrate' }, noLockout: true, inject(m) { m.sim.flt.drift = true; }, repair(m) { m.sim.flt.drift = false; } },
+    P.lx.rangeFault({ id: 'b3-range', cell: 'b3', level: 2, title: 'Weight transmitter set to the wrong range', part: 'loadcell', range: [0, 1000, 'g'],
+      call: 'The labeler camera is rejecting most bottles for low fill. The filler\'s weight transmitter was swapped for a new one this morning.',
+      hint: 'The scale display reads the right weight, but WEIGHT (I:1.0) in the PLC says twice as much, so FILL stops at half the target. The drawing says 4-20 mA is 0 to 2000 g, but the new transmitter sends 20 mA at 1000 g. Set its 4-20 mA range to 0 to 2000 g, like the drawing.' }),
     { id: 'b3-drip', print: 'O:0/1', cell: 'b3', level: 3, title: 'Fill valve dripping after it closes',
       call: 'Bottles are overfilled and sticky on the outside. The camera is rejecting them for fill level.',
       hint: 'WEIGHT stops at the target when FILL turns off, then keeps rising by about 60 g. The valve seal is worn so it keeps dripping. Lock out, dump the air, replace the valve seal.',
       fix: { part: 'valve', action: 'replace' }, inject(m) { m.sim.flt.drip = true; }, repair(m) { m.sim.flt.drip = false; } },
     { id: 'b1-dswire', print: 'I:0/7', cell: 'b1', level: 3, title: 'Broken handshake wire',
       call: 'The unscrambler will not run. The rinser is running and ready, but the unscrambler sits there with its amber light on.',
-      hint: 'The rinser turns READY (its O:0/4) on, but at the unscrambler DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.',
+      hint: 'The rinser turns its READY output (Local:2:O.Pt04.Data) on, but at the unscrambler DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.',
       fix: { part: 'panel', action: 'rewire' }, inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; }, fixed(m) { return !m.sim.flt.dsWire; } }
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
@@ -363,9 +366,10 @@
         look: s => s.flt.nozzle ? 'The air slot is caked with label glue and dust. When the valve opens you hear it click, but only a weak puff comes out.' : 'The slot is clean; you feel a strong blast when a bottle passes.',
         meter: s => [['Valve coil', V(s.out[1])], ['Air at the knife', s.out[1] && !s.flt.nozzle ? '4.5 bar' : s.out[1] ? '0.3 bar' : '0 bar']] },
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_RINSE', 2], ['AIR_OK', 3], ['DS_READY', 7]]) },
-    filler: { loadcell: { name: 'Fill station load cell', actions: [['calibrate', 'Zero and calibrate'], ['replace', 'Replace the load cell']],
-        look: s => s.flt.drift ? 'With no bottle on it, the scale display reads 40 g.' : 'With no bottle on it, the scale display reads 0 g.',
-        meter: s => [['WEIGHT now (I:1.0)', s.analog()[0] + ' g'], ['Test weight 500 g reads', s.flt.drift ? '540 g' : '500 g']] },
+    filler: { loadcell: { name: 'Fill station load cell and weight transmitter', actions: [['calibrate', 'Zero and calibrate'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace the load cell']],
+        look: s => (s.flt.drift ? 'With no bottle on it, the scale display reads 40 g.' : 'With no bottle on it, the scale display reads 0 g.') + ' ' + P.lx.rangeLook(s, 0),
+        meter: (s, m) => { const r = P.lx.fieldRange(s, 0), w = 500 + (s.flt.drift ? 40 : 0);
+          return P.lx.txRows(s, m, 0, 'Scale display').concat([['Scale display with a 500 g test weight', w + ' g'], ['Loop current with the 500 g test weight', P.lx.toMA(w, r[0], r[1]).toFixed(2) + ' mA']]); } },
       valve: { name: 'Fill valve', actions: [['replace', 'Replace the valve seal'], ['clean', 'Clean the valve']],
         look: s => s.flt.drip ? 'Drink keeps dripping from the valve tip for a second after it closes. The seal is worn.' : 'The valve snaps shut with no drips.',
         meter: s => [['Valve coil', V(s.out[1])]] },

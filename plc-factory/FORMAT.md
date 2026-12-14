@@ -4,7 +4,8 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 
 | File | What it does | Depends on |
 |---|---|---|
-| `js/plc.js` | PLC engine: memory, scan cycle, ladder solver, verify | nothing |
+| `js/plc.js` | PLC engine (Studio 5000 style): tags, memory, scan cycle, ladder solver, CPT expressions, verify | nothing |
+| `js/logix.js` | Transmitter ranges and 4-20 mA loop current, CPT scaling rungs, old-save conversion, text conversion to tags and Logix addresses, the "wrong scaling" breakdowns | plc.js |
 | `js/sim.js` | Machine physics and field devices: `ConveyorCell` (belt, photo-eye, overload, packer) and `SorterCell` (belt, two photo-eyes, spring-return air cylinder with reed switches, air supply) | nothing |
 | `js/workorders.js` | Work orders, sorter I/O map, and headless commissioning tests | plc.js |
 | `js/scene.js` | Three.js 3D floor, first-person walking, overview camera; reads state only | three.js, plc, sim |
@@ -17,29 +18,40 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 
 `plc.js`, `sim.js` and `workorders.js` run in Node too (`node -e "require('./js/workorders.js')"`), so they can be tested without a browser.
 
-Each machine has its own PLC instance and its own program. `PLCF.configure(ioMap)` switches the tag names and address lists the editor shows.
+Each machine has its own PLC instance and its own program. `PLCF.configure(ioMap, program.tags)` switches the tag names and address lists the editor shows.
 
 ## Game loop
 
 Each 10 ms tick, in this order:
 
-1. `plc.setInputs(cell.inputs())`: copy field wiring into the PLC's input terminals.
+1. `plc.setInputs(cell.inputs())`: copy field wiring into the PLC's input terminals. Analog machines also call `plc.setAnalog(PLCF.lx.ai(cell))`: the transmitters' 4-20 mA loop currents.
 2. `plc.scan(10)`: read inputs into the input image, solve every rung top to bottom, outputs written to the output image.
 3. `cell.applyOutputs(plc.O)`: output terminals drive the field devices (K1 contactor, stack lights).
 4. `cell.step(0.01)`: physics.
 
 Slow motion (editor Step buttons): that machine's tick is skipped and `plc.stepRung(10)` is called instead. It reads inputs when `stepIdx` is 0, solves one rung, and returns `{solved, done}`. When `done`, the game runs steps 3 and 4 once. Resuming finishes the partial scan first.
 
-## Memory and addresses (SLC 500 style)
+## Tags, internal ids and Logix addresses (step 5, part 4)
 
-| Address | Meaning |
-|---|---|
-| `I:0/0`..`I:0/15` | Input image bits |
-| `I:1.0`..`I:1.7` | Analog input words, in engineering units (for example °C) |
-| `O:0/0`..`O:0/15` | Output image bits |
-| `B3:0/0`..`B3:0/7` | Internal bits |
-| `T4:n` (n 0..3) | Timer. Bits `T4:n/EN`, `T4:n/TT`, `T4:n/DN`. Words `pre`, `acc` in ms |
-| `C5:n` (n 0..3) | Counter. Bits `C5:n/CU`, `C5:n/DN`. Words `pre`, `acc` |
+Every machine has a CompactLogix 5380 (5069-L320ER) with local 5069 I/O: slot 1 a 5069-IB16 (24 V DC sinking inputs), slot 2 a 5069-OB16 (24 V DC sourcing outputs), slot 3 a 5069-IF8 (4-20 mA analog in) and slot 4 a 5069-OF4 (analog out, configured 0-100 %). The player only sees tags and Logix addresses. The program JSON keeps short internal ids (the first version's SLC-like ids, so old saves stay valid):
+
+| Internal id | Tag type | What the player sees |
+|---|---|---|
+| `I:0/n` | BOOL alias | its tag (START_PB), alias for `Local:1:I.Ptnn.Data` |
+| `O:0/n` | BOOL alias | its tag (M1_RUN), alias for `Local:2:O.Ptnn.Data` |
+| `IR:n` | REAL alias | `<tag>_RAW`, alias for `Local:3:I.Chnn.Data`: the transmitter's loop current in mA |
+| `I:1.n` | REAL | the scaled value (°C, kg, %...) that the program works out from `IR:n` with a CPT |
+| `O:1.n` | REAL alias | its tag (FIRE_RATE), alias for `Local:4:O.Chnn.Data`, 0-100 % |
+| `B3:0/n` (n 0..15) | BOOL | its tag, or the spare `Bn` |
+| `B3:1`, `B3:1/n` | DINT | TRACK (the shift register) and its bits TRACK.n |
+| `T4:n` (n 0..7) | TIMER | TMRn or its tag. Members `.PRE` `.ACC` (ms), `.EN` `.TT` `.DN` (`T4:n/DN`, `T4:n.ACC`) |
+| `C5:n` (n 0..7) | COUNTER | CTRn or its tag. Members `.PRE` `.ACC`, `.CU` `.CD` `.DN` |
+| `N7:n` (n 0..7) | DINT | Nn or its tag |
+| `F8:n` (n 0..7) | REAL | Fn or its tag |
+
+`buildTags(io, user)` makes the tag database: the machine's I/O map (its drawings), a `_RAW` tag for every analog input, the spares, and the player's own tags. `tagOf(id)`, `idOf(name)` (a tag, a member like `TMR0.DN`, `TRACK.3`, or a Logix address), `logixAddr(id)`, `typeOf(id)` (BOOL, DINT, REAL, TIMER, COUNTER) go between them. A tag name starts with a letter, uses letters, digits and `_` (no `__`, no `_` at the end, up to 40), and cannot take a spare's name (`nameProblem(name)`).
+
+`PLCF.lx.text(s, io)` turns any text written with internal ids (work orders, hints, calls, device descriptions) into tags and Logix addresses: "TEMP (I:1.0)" becomes "TEMP", "M1_RUN (O:0/0)" becomes "M1_RUN (Local:2:O.Pt00.Data)". With `{hw: true}` (3D labels, panel cards, prints, meter points) I/O becomes the card point (`Local:1:I.Pt03`, a second point on the same card just `Pt04`) and `I:1.n` its raw channel (`Local:3:I.Ch00`).
 
 Cell 1 I/O map:
 
@@ -69,7 +81,7 @@ Cell 2 (pneumatic sorter) I/O map:
 
 Sorter tests start with inputs `[0, 1, 0, 0, 1, 0, 1]`.
 
-Cell 3 (palletizer) and Cell 4 (batch mixer) I/O maps are in `js/workorders.js` (`PAL_IO`, `MIX_IO`). The mixer feeds temperature in as analog input `I:1.0` each scan via `plc.setAnalog([...])`.
+Cell 3 (palletizer) and Cell 4 (batch mixer) I/O maps are in `js/workorders.js` (`PAL_IO`, `MIX_IO`). The mixer's temperature transmitter reaches the PLC as loop current (`plc.setAnalog(PLCF.lx.ai(cell))`, read as TEMP_RAW) and the program's first rung scales it into TEMP (`I:1.0`).
 
 ## Program JSON
 
@@ -95,6 +107,9 @@ Cell 3 (palletizer) and Cell 4 (batch mixer) I/O maps are in `js/workorders.js` 
 - `null` in row 0 is a straight wire. `null` in a branch row is an open circuit (nothing there).
 - `links[k][b]` is a vertical line joining row `k` and row `k+1` at boundary `b`. Boundaries run 0..6: boundary 0 is the left edge of column 0, boundary 6 is the right edge of the last column. So `links` has `rows.length - 1` arrays, each 7 long.
 - `out`: one output instruction per rung, fed from row 0 at boundary 6.
+- `{"op":"ONS","addr":"B3:0/4"}` is a one-shot contact: true for one scan when the power reaching it goes from false to true. `addr` is its storage BOOL, which nothing else may use (`verify` warns).
+- A compare's `k` may be a number or a numeric tag id (`"k":"N7:0"`).
+- `tags` (optional): the player's own tags, `{ "<spare id>": {"tag": "BATCH_DONE", "desc": "..."} }`. Only spare ids (B3:0/n, T4:n, C5:n, N7:n, F8:n not in the I/O map) can be renamed.
 
 ## Solving a rung
 
@@ -119,10 +134,14 @@ execute(out, rungTrue)
 | OTU | if rungTrue: bit = 0 |
 | TON | true: EN=1, acc += dt until acc >= pre, then DN=1; TT = EN and not DN. false: all bits 0, acc = 0 |
 | TOF | true: EN=1, DN=1, acc=0. false: EN=0; while DN, acc += dt and TT=1; at pre, DN=0, TT=0 |
+| RTO | Retentive timer: times like a TON while true, but keeps `acc` (and DN) when the rung goes false. Only a RES clears it |
 | CTU | acc += 1 on a false-to-true change of the rung. DN = acc >= pre. Keeps its value until RES |
+| CTD | acc -= 1 on a false-to-true change of the rung (sets CD). DN = acc >= pre. A CTU and a CTD may share one counter |
 | RES | if rungTrue: reset the timer or counter named by `addr` (acc = 0, DN = 0) |
 | BSL | Bit shift left on `B3:1` (16 bits, `B3:1/0`..`B3:1/15`). On a false-to-true change of the rung, every bit moves up one place (bit n goes to n+1, the top bit drops off) and bit 0 takes the value of `src` (a contact address). `pre` is the length shown in the editor. Only offered when the machine's I/O map has a `B3:1` key (Level 2 bottle labeler, Level 5 vision inspection) |
-| MOV | Writes the number `pre` into the analog output `addr` (`O:1.0`..`O:1.7`, 0-100 %) while the rung is true. The output keeps its last value when the rung goes false (like a real MOV). Only offered when the I/O map has an `O:1.n` key (Level 3 oven firing rate) |
+| MOV | While true, copies `src` (a numeric tag id) or, without `src`, the number `pre` into `addr` (any DINT or REAL tag: `O:1.n`, `I:1.n`, `N7:n`, `F8:n`). Keeps its value when the rung goes false |
+| ADD SUB MUL DIV | While true, `addr` = `src` op `srcB`; each source is a numeric tag id or a number typed as text (`"4.0"` is a REAL, `"4"` a DINT). DIV by 0 makes a minor fault and leaves `addr` alone. With every operand a whole number (DINT tags or numbers without a point) and a DINT destination, DIV drops the fraction, as Logix does; a REAL result going into a DINT rounds (.5 to even) |
+| CPT | While true, `addr` = the expression `expr`: numbers, numeric tag ids, `+ - * /` and brackets, stored with internal ids (`(IR:0 - 4.0) * (150.0 - 0.0) / (20.0 - 4.0) + 0.0`). `exprFromText(text)` turns what the player types (tag names) into this form; `exprText(expr)` turns it back. A result that is not a number makes a minor fault |
 | PID | Control loop on the analog output `addr` (`O:1.n`). `src` is the process value (an analog input `I:1.n`), `pre` the setpoint, `kp` and `ki` the gains. Each scan: error = setpoint - PV; output = kp x error + integral, where integral += ki x error x dt (seconds), both clamped to 0-100 % (anti-windup). Rung false: output 0 and the integral resets. Only offered with an `O:1.n` key (Level 4 water plant) |
 
 ## Work order tests
@@ -235,3 +254,13 @@ Each scan (faults.js): `elecIn = wiring.inputs(power.inputs(safety.inputs(raw)))
 **Setup jobs** replace three work orders: WO-9501 (d5 slicer, `setup: 'gsr'`), WO-11201 (a2 press, `'glx'`) and WO-9301 (d3 oven, `'fsg'`); their test is `{kind: 'setup'}`. The player fills a settings sheet (`SHEETS[kind]`: rows `[key, label, [[value, text], ...]]`), starting from `AS_FOUND[kind]`; `validate(kind, cfg)` runs the validation tests on a bench copy and returns `{pass, lines: [{pass, text}]}`; `GOOD[kind]` is the answer. A passed setup is saved per player (`s.setup[woId]`) and applied to the machine (`m.sfCfg`, or `m.sim.fsgCfg` for the oven).
 
 **Flame safeguard** (`fsgStep(s, dt, inp)`, oven d3, settings `FSG_DEF`): standby (the airflow switch must be seen open before the fan starts), pre-purge once airflow is proven (`purge` s, 4 air changes), trial for ignition (`tfi` s, pilot and igniter; the flame signal must reach 1.25 V DC, a clean scanner gives about 4 V), main flame, run; flame failure response `ffrt` s; lockout on a flame failure, a false flame, a loss of airflow or a jumpered air switch, reset with RESET. The PLC only calls for heat (O:0/2 CALL_HEAT) and sets the firing rate (O:1.0 FIRE_RATE); FSG1 reports BURNER_ON (I:0/2) and FSG_ALARM (I:0/3).
+
+## Analog, scaling and the wrong-scaling breakdowns (step 5, part 4)
+
+`js/logix.js` (`PLCF.lx`) knows every analog machine's transmitters. `RANGES[key][ch] = [low, high, unit]` is the drawing: what 4 mA and 20 mA stand for (`key` is the training cell id or the plant station type, `keyOf(sim)`, `keyOfM(m)`). The machine model gives what each transmitter measures (`sim.analog()`, engineering units); `ai(sim)` turns that into loop current through the range the transmitter in the field really has (`fieldRange(sim, ch)`: the drawing's, unless `sim.flt.xrange[ch]` says otherwise), 4 + 16 x (v - low) / (high - low), clamped to 0-21 mA. A dead transmitter or an open loop reads 0 mA.
+
+Every analog machine's program starts with one scaling rung per channel, an unconditional CPT into the scaled tag: `scaleRung(key, ch, io)`, expression `scaleExpr(ch, low, high)` = `(IR:ch - 4.0) * (high - low) / (20.0 - 4.0) + low`. Program builders wrap their programs with `withScaling(prog, key, io)`. Saved programs from before Studio 5000 had no scaling rungs (the analog word was already in °C); `convertSave` adds them once when a save loads, and `withoutScaling` takes them out again (the tests use it). Analog outputs (`O:1.n`) stay in percent.
+
+**Breakdowns**: `rangeFault(o)` makes a transmitter whose 4-20 mA output is set to another range than the drawing (`inject` sets `sim.flt.xrange`), fixed at the part with the `rerange` action; `scaleFault(o)` edits the CPT that scales a channel (`o.wrong(ch, low, high)` is the bad expression), fixed in the program: `fixed(m)` runs a copy of the downloaded program at 4, 12 and 20 mA (`scalesRight(prog, key, ch)`), so any correct scaling counts, even the player's own. There are five: c6-range (0-400 °C instead of 0-250, the film burns), c4-scale (the "- 4.0" gone, batches drain lukewarm), b3-range (0-1000 g instead of 0-2000, bottles half full), d3-scale (divided by 20 instead of 16, loaves burn) and w5-range (0-20 mg/L instead of 0-5, too much chlorine). Transmitter parts show `rangeLook(sim, ch)` (the range in the setup menu against the drawing) and `txRows(sim, m, ch)`: the transmitter's own display, the loop current into the card and the scaled tag in the PLC.
+
+The batch mixer (c4) counts a batch that drains below 50 °C as bad on a shift (`faults.counters`), and fresh product now mixes in at room temperature as the tank fills.

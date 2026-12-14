@@ -310,7 +310,7 @@
    * overflow switch, an agitator and an immersion heater. Temperature comes in as an analog value. */
   const S4 = { CAP: 1000, LOW: 100, HIGH: 800, OVERFLOW: 950, FILL: 80, DRAIN: 110, AMBIENT: 20, HEAT: 1.5 };
   class MixerCell {
-    constructor() { this.reset(); }
+    constructor() { this.xkey = 'c4'; this.reset(); } // xkey: which transmitter ranges it has (logix.RANGES)
     reset() {
       this.level = 0; this.temp = S4.AMBIENT; this.out = new Array(8).fill(false);
       this.startHeld = false; this.stopHeld = false; this.lights = [false, false, false];
@@ -331,7 +331,8 @@
     addBox() { return false; }
     step(dt) {
       const O = this.out, before = this.level;
-      if (O[0]) this.level += S4.FILL * dt;
+      // fresh product comes in at room temperature and mixes with what is already in the tank
+      if (O[0]) { const add = S4.FILL * dt; this.temp = (this.temp * this.level + S4.AMBIENT * add) / (this.level + add); this.level += add; }
       if (O[1]) this.level = Math.max(0, this.level - S4.DRAIN * dt);
       if (this.bypass) { this.level = Math.max(0, this.level - S4.DRAIN * dt); if (this.level < S4.HIGH - 100) { this.bypass = false; this.events.push('Manual drain bypass closed: the level is back below the high mark.'); } }
       if (this.faults.leak) this.level = Math.max(0, this.level - 60 * dt);
@@ -479,7 +480,7 @@
     SEAL_MIN: 0.8, SEAL_MAX: 1.6, HOT_MIN: 150, HOT_MAX: 175, AMB: 20, HEAT: 9, LOSS: 0.02
   };
   class WrapperCell {
-    constructor() { this.reset(); }
+    constructor() { this.xkey = 'c6'; this.reset(); }
     reset() {
       this.boxes = []; this.nextId = 1; this.inPos = 0; this.tunPos = 0; this.fedAt = -99; this.v = 0;
       this.out = new Array(8).fill(false); this.lights = [false, false];

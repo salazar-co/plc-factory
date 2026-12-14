@@ -3,12 +3,13 @@
 One command checks the whole game before anything is published:
 
     node run-all.js            # everything except the browser, about 30 minutes
-    node run-all.js --quick    # work orders and build bay jobs only, a few seconds
+    node run-all.js --quick    # work orders, build bay jobs and the Studio 5000 checks, under a minute
     node run-all.js --browser  # everything, plus the real game in a headless browser
     node run-all.js --only=faults --all-circuits   # every circuit breakdown end to end (slow, over an hour)
 
-Pick groups with `--only=wo,build,wiring,power,faults,lines,safety,browser` and one plant with
-`--plant=training|packaging|bottling|bakery|water|carparts`. The exit code is 0 only when every check passed.
+Pick groups with `--only=wo,build,logix,wiring,power,faults,lines,safety,browser`, one plant with
+`--plant=training|packaging|bottling|bakery|water|carparts`, and named breakdowns with `--fault=id1,id2`.
+The exit code is 0 only when every check passed.
 
 ## What it checks
 
@@ -16,6 +17,7 @@ Pick groups with `--only=wo,build,wiring,power,faults,lines,safety,browser` and 
 | --- | --- |
 | training WO, plant WO | Every work order's answer passes its test, and its starting program (the starter, or the previous answer on that cell) fails. Setup jobs (WO-9301, WO-9501, WO-11201): the right settings pass the validation tests, the sheet as found fails, and every single wrong setting fails too (except a few that are also safe, listed in `OK_ALT`). |
 | build job | Each build bay job passes with its answer and a sample layout, and fails with an empty program. |
+| logix | The Studio 5000 engine: ONS, RTO, CTU/CTD, MOV and the math instructions (with a DIV by 0 minor fault), compares against a tag, CPT typed with tag names, verify warnings, REAL to DINT rounding. Every machine's tags and members map back to their ids and Logix addresses; every analog channel has a transmitter range and the good program's CPT brings back what the transmitter measures; every work order, I/O description and breakdown text reads in tags with no SLC address left; every part's look and meter text reads cleanly; every breakdown fixed at a part has its repair button; each wrong-scaling breakdown makes the PLC read wrong and its fix makes it read right; old saves without scaling rungs convert and pass their work order. |
 | wiring | Every machine's 24 V circuit: healthy inputs follow their devices and outputs reach their loads; every circuit breakdown takes the signal away, the meter shows where, one of the repairs at its points fixes it; following the meter's "Where next?" hints from scratch ends at the right part; every loop that can break on a shift switches on in a normal run. |
 | power | Every machine's 480 V side: healthy loads run with 480 V down every branch, 277 V to ground and 120 V from the control transformer; every power breakdown shows (the load stops, its overload trips, it heats less, or the machine goes dead), the meter's hints from scratch name the right part, the right repair is offered, a wrong one changes nothing, and the load runs for 2 minutes after the repair and an overload reset. Also checks the list of motors that only run now and then (power.js) against a normal run. |
 | training fault | Each Training center breakdown shows a symptom within 90 s, and the cell runs again after the fix. |
@@ -30,7 +32,7 @@ Pick groups with `--only=wo,build,wiring,power,faults,lines,safety,browser` and 
 
 - `load.js` loads the game's DOM-free modules (the same files the browser runs) into Node.
 - `run-all.js` runs the checks above.
-- `wiring-checks.js` holds the wiring group, `power-checks.js` the power group, `safety-checks.js` the safety group (all called by `run-all.js`).
+- `logix-checks.js` holds the logix group, `wiring-checks.js` the wiring group, `power-checks.js` the power group, `safety-checks.js` the safety group (all called by `run-all.js`).
 - `browser.js` drives the game in headless Chromium; screenshots go to `$PLCF_SHOTS` (default: `plcf-shots` in the temp folder).
 - `bash backup.sh "what changed"` copies the game, the Android wrapper and these tests into the git clone, commits and pushes.
 
