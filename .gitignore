@@ -1,0 +1,15 @@
+# The app signing key and its passwords never go into git (they stay in the project files)
+*.keystore
+*.jks
+signing.properties
+local.properties
+
+# Build output
+plc-factory-android/dist/
+plc-factory-android/app/build/
+plc-factory-android/build/
+.gradle/
+build/
+node_modules/
+plc-factory-tests/out/
+.DS_Store

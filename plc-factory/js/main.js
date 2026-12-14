@@ -1,0 +1,553 @@
+/* PLC Factory - glue: machines, game loop, HUD, walking, programming terminal, work orders, save. */
+{
+  const P = window.PLCF;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const KEY = P.profiles ? P.profiles.saveKey() : 'plcfactory.v1';
+  const SCAN_MS = 10;
+
+  // ---------- Machines on the floor ----------
+  const MACHINES = [
+    { id: 'c1', kind: 'conveyor', name: 'Cell 1: Box conveyor', short: 'Cell 1', origin: [0, 0], io: P.CELL1_IO, wos: P.WORK_ORDERS, init: [false, true, false, true], sim: new P.ConveyorCell() },
+    { id: 'c2', kind: 'sorter', name: 'Cell 2: Pneumatic sorter', short: 'Cell 2', origin: [7, 0], io: P.SORTER_IO, wos: P.SORTER_WO, init: P.SORTER_INIT, sim: new P.SorterCell() },
+    { id: 'c3', kind: 'palletizer', name: 'Cell 3: Palletizer', short: 'Cell 3', origin: [16, 0], io: P.PAL_IO, wos: P.PAL_WO, init: P.PAL_INIT, sim: new P.PalletizerCell(), Sim: P.PalletizerCell },
+    { id: 'c4', kind: 'mixer', name: 'Cell 4: Batch mixer', short: 'Cell 4', origin: [27, 0], io: P.MIX_IO, wos: P.MIX_WO, init: P.MIX_INIT, sim: new P.MixerCell(), Sim: P.MixerCell },
+    { id: 'c5', kind: 'labeler', name: 'Cell 5: Labeler', short: 'Cell 5', origin: [37, 0], io: P.LAB_IO, wos: P.LAB_WO, init: P.LAB_INIT, sim: new P.LabelerCell(), Sim: P.LabelerCell },
+    { id: 'c6', kind: 'wrapper', name: 'Cell 6: Shrink-wrapper', short: 'Cell 6', origin: [47, 0], io: P.WRAP_IO, wos: P.WRAP_WO, init: P.WRAP_INIT, sim: new P.WrapperCell(), Sim: P.WrapperCell }
+  ];
+  // Plant levels: the Training center is the list above; other plants bring their own machines
+  const PLANT = P.plant ? P.plant.current().id : 'training';
+  const MOD = ({ packaging: P.PACK, bottling: P.BOTTLE, bakery: P.BAKERY, water: P.WATER, carparts: P.CARPARTS })[PLANT] || null; // the plant's own module: machines, faults, readouts
+  if (MOD) MACHINES.splice(0, MACHINES.length, ...MOD.machines());
+  const LINE = MACHINES[0].line || null;
+  const byId = id => MACHINES.find(m => m.id === id);
+  const SHIFT = !!(P.profiles && P.profiles.mode === 'shift' && P.faults) && (PLANT === 'training' || !!MOD);
+  const ZERO = new Array(16).fill(false);
+  // Cell 7: the build bay, where you design your own machine (not on shifts)
+  if (!SHIFT && P.BuildCell && PLANT === 'training') MACHINES.push({ id: 'c7', kind: 'custom', name: 'Cell 7: Build bay', short: 'Build bay', origin: [57, 0], io: {}, wos: P.BUILD_JOBS, init: [], layoutRev: 0, layout: P.buildCore.emptyLayout(), sim: new P.BuildCell() });
+
+  // ---------- Save (with migration from the single-machine version) ----------
+  let save = {};
+  try { save = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { save = {}; }
+  save.m = save.m || {};
+  if (save.draft && !save.m.c1) save.m.c1 = { draft: save.draft, plcProg: save.plcProg, done: save.done, wo: save.wo, hints: save.hints };
+  ['draft', 'plcProg', 'done', 'wo', 'hints'].forEach(k => delete save[k]);
+  for (const m of MACHINES) {
+    const s = save.m[m.id] = save.m[m.id] || {};
+    const starter = m.wos[0].starter, first = m.good || starter;
+    // Plant machines come with a working program loaded; the work order starter is one button away
+    s.draft = s.draft || P.clone(first); s.plcProg = s.plcProg || P.clone(first);
+    s.done = s.done || {}; s.wo = s.wo || m.wos[0].id; s.hints = s.hints || {};
+    m.save = s;
+    // Shift: every cell runs its known-good program. Your Free play programs are not touched.
+    if (SHIFT) { const good = m.good ? P.clone(m.good) : P.faults.goodProgram(m.id, P); m.save = { draft: P.clone(good), plcProg: P.clone(good), done: {}, wo: m.wos[0].id, hints: {} }; }
+    m.plc = new P.PLC(); m.plc.load(m.save.plcProg);
+    m.loto = { power: true, lock: false, dumped: false, tried: false, who: '' };
+  }
+  // Build bay: each job card keeps its own layout, wiring and programs
+  const BC = P.buildCore;
+  const jobOf = m => m.wos.find(w => w.id === m.save.wo) || m.wos[0];
+  function bayLoad(m) {
+    const s = m.save, j = jobOf(m);
+    s.jobs = s.jobs || {};
+    const st = s.jobs[j.id] = s.jobs[j.id] || { layout: BC.emptyLayout() };
+    m.layout = st.layout; m.io = BC.ioFrom(m.layout);
+    m.loads = [{ k: 'K1', ol: 'OL1', load: 'M1', what: 'BELT MOTOR', rating: '0.37 kW  FLA 1.0 A', out: m.layout.wires['motor.k1'] || 'O:0/0' }];
+    const feed = m.sim ? m.sim.feed : true;
+    m.sim = new P.BuildCell(m.layout, j); m.sim.feed = feed;
+    m.layoutRev = (m.layoutRev || 0) + 1;
+  }
+  if (byId('c7')) bayLoad(byId('c7'));
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* storage blocked: play on without saving */ } };
+
+  // Output terminals to the machine. With the main disconnect off, nothing gets power.
+  function drive(m) {
+    if (m.sim.dumped !== undefined) m.sim.dumped = m.loto.dumped;
+    m.sim.applyOutputs(m.loto.power ? (P.faults ? P.faults.elecOut(m, m.plc.out()) : m.plc.out()) : ZERO);
+    if (m.sim.setAO) m.sim.setAO(m.loto.power && m.plc.AO ? m.plc.AO : ZERO.map(() => 0));
+  }
+
+  // ---------- Toasts ----------
+  const toastEl = $('#toasts');
+  function toast(msg, kind) {
+    const d = document.createElement('div'); d.className = 'toast ' + (kind || ''); d.textContent = msg;
+    toastEl.appendChild(d);
+    setTimeout(() => d.classList.add('out'), 4200); setTimeout(() => d.remove(), 4800);
+    while (toastEl.children.length > 3) toastEl.firstChild.remove();
+  }
+
+  // ---------- Programming terminal ----------
+  let active = MACHINES[0];
+  P.configure(active.io);
+  const editor = new P.LadderEditor($('#ladder'), {
+    program: active.save.draft,
+    onChange: p => { active.save.draft = p; persist(); status(); },
+    download: p => download(active, p),
+    step: what => stepAction(what),
+    toast
+  });
+  $('#conn').innerHTML = MACHINES.map(m => `<option value="${m.id}">${esc(m.name)} PLC</option>`).join('');
+
+  function connect(m) {
+    endStep();
+    if (active && active !== m) leaveForces(active);
+    active = m;
+    $('#conn').value = m.id;
+    P.configure(m.io);
+    editor.load(m.save.draft);
+    lastResult = null;
+    renderWO(); buildIO(); status();
+  }
+  $('#conn').onchange = e => connect(byId(e.target.value));
+  // Build bay: layout or wiring changed
+  function bayApply(m) { bayLoad(m); persist(); if (active === m) connect(m); }
+  // Build bay: switch job card (park this job's programs, bring the other one's back)
+  function bayJob(m, id) {
+    const s = m.save, old = jobOf(m);
+    if (old.id === id) return;
+    Object.assign(s.jobs[old.id], { draft: s.draft, plcProg: s.plcProg });
+    s.wo = id;
+    const st = s.jobs[id] = s.jobs[id] || { layout: BC.emptyLayout() };
+    s.draft = P.clone(st.draft || { version: 1, rungs: [] }); s.plcProg = P.clone(st.plcProg || { version: 1, rungs: [] });
+    m.plc.load(s.plcProg); m.plc.clearMemory && m.plc.clearMemory();
+    lastResult = null;
+    bayApply(m);
+  }
+
+  function openTerm(m) {
+    if (m && m !== active) connect(m);
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.body.classList.add('term');
+    clearKeys();
+    $('#term-close').focus();
+  }
+  function closeTerm() { endStep(); leaveForces(active); document.body.classList.remove('term'); }
+
+  // ---------- Slow-motion scan (step one rung at a time) ----------
+  let stepping = null;
+  function endStep() {
+    if (!stepping) return;
+    const p = stepping.plc;
+    while (p.stepIdx && p.mode === 'RUN') p.stepRung(SCAN_MS);
+    p.stepIdx = 0; stepping = null;
+    if (editor) editor.stepView(null);
+  }
+  function stepAction(what) {
+    const m = active;
+    if (what === 'resume') { endStep(); return { active: false, toast: m.short + ' PLC is scanning normally again.' }; }
+    if (m.plc.mode !== 'RUN' || !online(m)) return { active: false, toast: 'Download your program first. Slow motion steps through the program that is in the PLC.' };
+    const R = m.plc.program.rungs;
+    if (!R.length) return { active: false, toast: 'There are no rungs to step through.' };
+    stepping = m;
+    let res;
+    do {
+      m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+      res = m.plc.stepRung(SCAN_MS);
+      if (res.done) { drive(m); m.sim.step(SCAN_MS / 1000); }
+    } while (what === 'scan' && !res.done);
+    editor.live(m.plc, true); updateIO();
+    const o = R[res.solved].out, st = m.plc.state[res.solved], tag = P.tagOf(o.addr) || o.addr;
+    const did = `Rung ${res.solved} is <b class="${st.out ? 'on' : 'off'}">${st.out ? 'TRUE' : 'FALSE'}</b>, so ${o.op} ${esc(tag)} ${st.out ? 'gets power' : 'gets no power'}.`;
+    const msg = `<b>Slow motion:</b> the PLC and the machine are paused between steps. ` + (res.done
+      ? `${what === 'scan' ? 'Whole scan solved. ' : did + ' '}That was the last rung, so the outputs were written to the machine. The next step starts a new scan by reading the inputs. Timers move only 10 ms per scan.`
+      : `${res.solved === 0 ? 'Inputs were read. ' : ''}${did} Next: rung ${m.plc.stepIdx}.`);
+    return { active: true, solved: res.solved, next: m.plc.stepIdx, msg };
+  }
+  $('#term-close').onclick = closeTerm;
+  $('#term-dock').onclick = () => {
+    const d = document.body.classList.toggle('dock');
+    $('#term-dock').textContent = d ? 'Full screen' : 'Side by side';
+  };
+  $('#open-term').onclick = () => openTerm(scene ? scene.nearest() : active);
+
+  function download(m, p) {
+    if (stepping === m) endStep();
+    const warn = P.verify(p);
+    m.plc.mode = 'PROG';
+    m.plc.load(p);
+    m.save.plcProg = P.clone(p); persist();
+    setTimeout(() => { m.plc.mode = 'RUN'; status(); }, 600);
+    toast(m.short + ': downloaded ' + p.rungs.length + ' rungs. PLC went to PROG and back to RUN.', 'ok');
+    warn.forEach(w => toast('Verify: ' + w, 'warn'));
+    status();
+  }
+
+  function online(m) { return m.plc.mode === 'RUN' && JSON.stringify(m.save.draft) === JSON.stringify(m.save.plcProg); }
+
+  function status() {
+    const m = active, on = online(m);
+    $('#mode').textContent = m.plc.mode;
+    $('#mode').className = 'mode ' + m.plc.mode.toLowerCase();
+    const st = $('#progstate');
+    if (m.plc.mode !== 'RUN') st.textContent = 'PLC in program mode, outputs off';
+    else st.textContent = on ? 'Online: editor matches PLC' : 'Edits not downloaded yet';
+    st.className = on ? 'ok' : 'warn';
+  }
+  $('#mode').onclick = () => { endStep(); const p = active.plc; p.mode = p.mode === 'RUN' ? 'PROG' : 'RUN'; toast(active.short + ' PLC switched to ' + p.mode + (p.mode === 'PROG' ? '. All outputs off.' : '.')); status(); };
+
+  // ---------- Field interactions ----------
+  const NAMES = {};
+  function press(machineId, action, down) {
+    const m = byId(machineId), s = m.sim;
+    if (action === 'start' && down && !m.loto.power) {
+      if (m.loto.lock && !m.loto.tried) { m.loto.tried = true; toast(m.short + ' try-out: you pressed START and nothing moved. Zero energy proven. Safe to work.', 'ok'); }
+      else if (!m.loto.lock) toast(m.short + ': the main disconnect is off, so nothing can start.');
+    }
+    if (action === 'disc' && down && P.shiftUI) { P.shiftUI.loto(m); return; }
+    if (action === 'dump' && down) {
+      m.loto.dumped = !m.loto.dumped; P.sound && P.sound.play(m.loto.dumped ? 'dump' : 'valve', m);
+      toast(m.short + (m.loto.dumped ? ': air dump valve open. The air is vented, pressure 0 bar.' : ': air dump valve closed. Air pressure is back.'), m.loto.dumped ? 'ok' : '');
+      return;
+    }
+    if (action === 'cabinet' && down && P.cabinet) { P.cabinet.open(m); return; }
+    if (action === 'build' && down && P.build) { P.build.open(m); return; }
+    if (action === 'hmi' && down && P.hmi) { P.hmi.open(m); return; }
+    if (action === 'hmicentral' && down && P.hmi) { P.hmi.open(null); return; }
+    if (action.startsWith('inspect:') && down && P.shiftUI) { P.shiftUI.inspect(m, action.slice(8)); return; }
+    if (down && (action === 'start' || action === 'stop' || action === 'reset' || action === 'olreset')) P.sound && P.sound.play('click', m);
+    if (action === 'start') s.startHeld = down;
+    if (action === 'stop') s.stopHeld = down;
+    if (action === 'reset') s.resetHeld = down;
+    if (action === 'olreset' && down) {
+      if (!s.ol.tripped) toast('OL1 is not tripped.');
+      else if (s.resetOverload()) toast('OL1 reset. Press START to run again.', 'ok');
+    }
+    if (action === 'air' && down) s.toggleAir();
+    if (action === 'clearjam' && down && s.clearJam) { if (s.jam && SHIFT && P.shiftUI && !P.shiftUI.work(m)) return; if (s.clearJam()) { toast(m.short + ': jam cleared. Press START to run again.'); P.sound && P.sound.play('clunk', m); } else toast(m.short + ': nothing jammed here.'); return; }
+    if (action === 'refill' && down && m.kind === 'station') {
+      const d = P.PACK.DEFS[m.st], k = (d && d.refill) || { erector: ['blanks', 120, 'Magazine refilled with 120 case blanks.'], sealer: ['tape', 100, 'New tape roll fitted.'], labeler: ['labels', 300, 'New label roll loaded.'] }[m.st];
+      if (k) { s[k[0]] = k[1]; toast(m.short + ': ' + k[2]); P.sound && P.sound.play('clunk', m); }
+      return;
+    }
+    if (action === 'guard' && down && s.toggleGuard) { s.toggleGuard(); P.sound && P.sound.play('clunk', m); }
+    if (action === 'curtain' && down && s.toggleCurtain) { s.toggleCurtain(); }
+    if (action === 'roll' && down && s.newRoll) { s.newRoll(); P.sound && P.sound.play('clunk', m); }
+    if (action === 'computer' && down) openTerm(m);
+  }
+  let scene = null;
+  try { scene = new P.Scene3D($('#stage3d'), MACHINES, { press }); }
+  catch (e) { $('#stage3d').innerHTML = '<p class="nogl">3D view could not start on this device (WebGL unavailable). Use Open terminal to program the PLCs.</p>'; console.error(e); }
+
+  // Mode buttons
+  function setMode(mode) {
+    if (!scene) return;
+    scene.setMode(mode);
+    document.body.classList.toggle('orbit', mode === 'orbit');
+    $('#m-walk').setAttribute('aria-pressed', mode === 'walk'); $('#m-orbit').setAttribute('aria-pressed', mode === 'orbit');
+  }
+  $('#m-walk').onclick = () => setMode('walk');
+  // First / third person
+  function viewBtn() { const b = $('#m-view'); if (b && scene) { b.textContent = scene.third ? '3rd person' : '1st person'; b.setAttribute('aria-pressed', scene.third); } }
+  function toggleView() { if (!scene) return; scene.setThird(!scene.third); viewBtn(); toast(scene.third ? 'Third person: the camera follows your tech.' : 'First person: you see through your tech\'s eyes.'); }
+  if ($('#m-view')) { $('#m-view').onclick = toggleView; viewBtn(); }
+  $('#m-orbit').onclick = () => setMode('orbit');
+  $('#c-prev').onclick = () => scene && scene.stepCell(-1);
+  $('#c-next').onclick = () => scene && scene.stepCell(1);
+  // Labels: near (names + what you aim at) -> all -> off, remembered on this device
+  const LABEL_TXT = { near: 'Labels: near', all: 'Labels: all', off: 'Labels: off' };
+  function labelBtn() { const b = $('#labels'), md = scene ? scene.labelMode : 'near'; b.textContent = LABEL_TXT[md]; b.setAttribute('aria-pressed', md !== 'off'); b.dataset.mode = md; }
+  $('#labels').onclick = () => {
+    if (!scene) return;
+    const next = { near: 'all', all: 'off', off: 'near' }[scene.labelMode] || 'near';
+    scene.setLabels(next); labelBtn();
+    toast({ near: 'Labels: machine names, plus the tags for what you aim at.', all: 'Labels: every tag on every machine.', off: 'Labels off.' }[next]);
+  };
+  labelBtn();
+
+  // Machine helpers on the HUD act on the nearest machine
+  const near = () => (scene ? scene.nearest() : active);
+  $('#feed').onclick = () => { const s = near().sim; if (s.feed === undefined) return; s.feed = !s.feed; toast(near().short + ' infeed ' + (s.feed ? 'on' : 'off') + '.'); };
+  $('#addbox').onclick = () => { if (!near().sim.addBox()) toast('Infeed is blocked by a box.'); };
+  $('#clear').onclick = () => { const s = near().sim; s.boxes = s.boxes.filter(b => b.state !== 'belt'); if (s.packer) s.packer = { box: null, t: 0, phase: 'idle' }; };
+
+  // ---------- Keyboard: walk, use, close ----------
+  const typing = () => /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || '');
+  const KEYMAP = { KeyW: 'f', ArrowUp: 'f', KeyS: 'b', ArrowDown: 'b', KeyA: 'l', ArrowLeft: 'l', KeyD: 'r', ArrowRight: 'r', ShiftLeft: 'run', ShiftRight: 'run' };
+  let using = null;
+  function clearKeys() { if (scene) for (const k in scene.keys) scene.keys[k] = 0; releaseUse(); }
+  function releaseUse() { if (using) { press(using.machine, using.action, false); using = null; } }
+  function use() {
+    if (!scene || !scene.focus || using) return;
+    using = scene.focus.userData; press(using.machine, using.action, true);
+  }
+  const termFull = () => document.body.classList.contains('term') && !document.body.classList.contains('dock');
+  addEventListener('keydown', e => {
+    if (P.menuOpen) return;
+    if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
+    if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
+    if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
+    if (e.key === 'Escape' && P.cabinet && P.cabinet.isOpen()) { P.cabinet.close(); return; }
+    if (e.key === 'Escape' && P.shiftUI && P.shiftUI.isOpen()) { P.shiftUI.close(); return; }
+    if (e.key === 'Escape' && document.body.classList.contains('term')) { closeTerm(); return; }
+    if (e.key === 'Escape' && P.menu && !typing()) { clearKeys(); P.menu.pause(); return; }
+    if (typing() || termFull() || !scene) return;
+    if (KEYMAP[e.code] && scene.mode === 'walk') { scene.keys[KEYMAP[e.code]] = 1; if (e.code.startsWith('Arrow')) e.preventDefault(); }
+    if (e.code === 'KeyE' && !e.repeat) use();
+    if (e.code === 'KeyV' && !e.repeat) toggleView();
+  });
+  addEventListener('keyup', e => {
+    if (scene && KEYMAP[e.code]) scene.keys[KEYMAP[e.code]] = 0;
+    if (e.code === 'KeyE') releaseUse();
+  });
+  addEventListener('blur', clearKeys);
+
+  // Touch: joystick and Use button
+  const stick = $('#stick'), knob = $('#knob');
+  stick.addEventListener('pointerdown', e => { stick.setPointerCapture(e.pointerId); stick.dataset.on = 1; moveStick(e); });
+  stick.addEventListener('pointermove', e => { if (stick.dataset.on) moveStick(e); });
+  ['pointerup', 'pointercancel'].forEach(ev => stick.addEventListener(ev, () => { delete stick.dataset.on; knob.style.transform = ''; if (scene) scene.joy = { x: 0, y: 0 }; }));
+  function moveStick(e) {
+    const r = stick.getBoundingClientRect(), R = r.width / 2;
+    let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
+    knob.style.transform = `translate(${x * R * 0.6}px, ${y * R * 0.6}px)`;
+    if (scene) scene.joy = { x, y };
+  }
+  const useBtn = $('#use');
+  useBtn.addEventListener('pointerdown', e => { e.preventDefault(); use(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => useBtn.addEventListener(ev, releaseUse));
+
+  // ---------- Tabs ----------
+  function showTab(id) {
+    document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === id));
+    document.querySelectorAll('.pane').forEach(p => p.hidden = p.id !== 'pane-' + id);
+  }
+  document.querySelectorAll('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
+
+  // ---------- Work orders ----------
+  let lastResult = null;
+  function renderWO() {
+    if (SHIFT) { $('#wo-list').innerHTML = ''; $('#wo-body').innerHTML = '<h2>On shift</h2><p class="brief">Work orders are in Free play. On a shift, every cell already runs a working program. Your job is to keep them running: answer the breakdown calls at the top of the screen.</p><p class="note">You can still go online, watch the ladder, force I/O and fix the program if someone broke it. Changes here do not touch your Free play programs.</p>'; return; }
+    const m = active, s = m.save, W = m.wos;
+    const w = W.find(x => x.id === s.wo) || W[0];
+    const shown = s.hints[w.id] || 0;
+    const ans = m.kind === 'custom' ? w.answerFor(m.layout) : w.answer, ansWhy = typeof ans === 'string' ? ans : '';
+    $('#wo-list').innerHTML = W.map(x => `<button class="woc ${x.id === w.id ? 'cur' : ''} ${s.done[x.id] ? 'done' : ''}" data-wo="${x.id}">
+      <span class="won">${x.num}</span><span class="wot">${esc(x.title)}</span><span class="wos">${s.done[x.id] ? 'Closed' : 'Open'}</span></button>`).join('');
+    $('#wo-body').innerHTML = `
+      <div class="wohead"><span class="won">${w.num}</span><span>${esc(m.name)}</span><span>From: ${esc(w.from)}</span></div>
+      <h2>${esc(w.title)}</h2>
+      <p class="brief">${esc(w.brief)}</p>
+      <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(r)}</li>`).join('')}</ul>
+      <div class="woacts"><button class="primary" id="wo-test">Download and test</button>
+        ${w.starter && m.kind !== 'custom' ? '<button id="wo-starter">Load starting program</button>' : ''}${m.kind === 'custom' ? '<button id="wo-planner">Open the build planner</button>' : ''}</div>
+      <div id="wo-result">${lastResult && lastResult.id === w.id ? resultHTML(lastResult.r) : ''}</div>
+      <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(l)}</p>`).join('')}
+      <h3>Hints</h3>
+      ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(h)}</p>`).join('')}
+      <div class="woacts">${shown < w.hints.length ? `<button id="wo-hint">Show hint ${shown + 1} of ${w.hints.length}</button>` : ''}
+        <button id="wo-ans" class="ghost">${s.hints[w.id + ':ans'] ? 'Load answer into editor' : 'Show answer'}</button></div>
+      ${s.hints[w.id + ':ans'] ? (ansWhy ? `<p class="note">${esc(ansWhy)}</p>` : `<div class="answer">${ans.rungs.map((r, i) => `<p><b>Rung ${i}:</b> ${esc(describe(r))}</p>`).join('')}</div>`) : ''}`;
+    document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { if (m.kind === 'custom') { bayJob(m, b.dataset.wo); return; } s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
+    $('#wo-test').onclick = () => {
+      download(m, s.draft);
+      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout) : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim) : P.runTest(s.draft, w.test, m.init);
+      lastResult = { id: w.id, r };
+      if (r.pass) { s.done[w.id] = true; persist(); toast(w.num + ' closed. Nice work.', 'ok'); }
+      renderWO();
+    };
+    document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { showTab('ladder'); editor.flash(+b.dataset.goto); });
+    const pl = $('#wo-planner'); if (pl && P.build) pl.onclick = () => { closeTerm(); P.build.open(m); };
+    const st = $('#wo-starter'); if (st) st.onclick = () => { editor.setProgram(w.starter); toast('Starting program loaded in the editor. Download it to run it.'); };
+    const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
+    $('#wo-ans').onclick = () => {
+      if (!s.hints[w.id + ':ans']) { s.hints[w.id + ':ans'] = true; persist(); renderWO(); return; }
+      if (ansWhy) { toast(ansWhy, 'warn'); return; }
+      editor.setProgram(ans); showTab('ladder'); toast('Answer loaded in the editor. Press Download to PLC to run it.');
+    };
+  }
+  function resultHTML(r) {
+    return `<div class="result ${r.pass ? 'pass' : 'fail'}"><b>${r.pass ? 'Commissioning test passed' : 'Commissioning test failed'}</b>
+      <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}</div>`;
+  }
+  // Friendly failure: point at the rung(s) that drive the output the test was watching.
+  function lookAt(l) {
+    if (!l || !l.addr) return `<p class="look">Tip: put the terminal side by side, open the Ladder tab and watch power flow while the machine runs. Step 1 rung shows the scan one rung at a time.</p>`;
+    const tag = esc(P.tagOf(l.addr) || l.addr), rs = active.save.draft.rungs;
+    const w = rs.map((r, i) => r.out.addr === l.addr ? i : -1).filter(i => i >= 0);
+    if (!w.length) return `<p class="look">The test was watching ${tag} (${l.addr}), but no rung drives it yet. Add a rung that ends in “Turn on” ${tag}.</p>`;
+    return `<p class="look">The test expected ${tag} (${l.addr}) to be <b>${l.want ? 'ON' : 'OFF'}</b>. Look at ${w.map(i => `<button class="link" data-goto="${i}">rung ${i}</button>`).join(' and ')}, which ${w.length > 1 ? 'drive' : 'drives'} it.</p>`;
+  }
+  function describe(r) {
+    const cellTxt = x => x && x.op !== 'WIRE' ? (P.CMP_OPS[x.op] ? `${x.op} ${P.tagOf(x.addr) || x.addr} ${P.CMP_OPS[x.op]} ${x.k}` : `${x.op} ${x.addr}${P.tagOf(x.addr) ? ' (' + P.tagOf(x.addr) + ')' : ''}`) : null;
+    const main = r.rows[0].map(cellTxt).filter(Boolean).join(', ');
+    const br = r.rows.slice(1).map(row => row.map(cellTxt).filter(Boolean).join(', ')).filter(Boolean);
+    const o = r.out;
+    return `${main}${br.length ? '; branch with ' + br.join('; ') : ''} → ${o.op} ${o.addr}${o.pre ? ' preset ' + o.pre : ''}${P.tagOf(o.addr) ? ' (' + P.tagOf(o.addr) + ')' : ''}`;
+  }
+
+  // ---------- I/O monitor ----------
+  function buildIO() {
+    const io = active.io;
+    $('#io-title').textContent = active.name + ' I/O list';
+    $('#io-table tbody').innerHTML = Object.keys(io).filter(a => /^[IO]:0/.test(a)).map(a => `<tr data-frow="${a}"><td><b>${a}</b> <span class="fbadge" hidden>F</span></td><td>${esc(io[a].tag)}</td><td>${esc(io[a].desc)}</td><td><i class="led" data-io="${a}"></i></td>
+      <td class="fcell"><button class="fbtn-on" data-force="${a}" data-v="1">Force on</button><button data-force="${a}" data-v="0">Force off</button><button data-force="${a}" data-v="">Clear</button></td></tr>`).join('');
+    renderForces();
+    $('#bits').innerHTML = Array.from({ length: 8 }, (_, i) => `<span><i class="led" data-b="${i}"></i>B3:0/${i} ${esc(P.tagOf('B3:0/' + i))}</span>`).join('');
+  }
+  // ---------- I/O forcing ----------
+  const diffNow = () => (P.profiles && P.profiles.current() ? P.profiles.current().diff : 'technician');
+  $('#io-table').addEventListener('click', e => {
+    const b = e.target.closest('[data-force]'); if (!b) return;
+    const m = active, a = b.dataset.force, isOut = a.startsWith('O:'), v = b.dataset.v === '' ? null : b.dataset.v === '1';
+    const tag = P.tagOf(a) || a;
+    if (v !== null && isOut && m.sim.person) { toast('Refused: someone is inside the light curtain. The safety relay blocks outputs, forced or not.', 'warn'); return; }
+    const d = diffNow(), ask = v !== null && (d === 'apprentice' || (d === 'technician' && isOut));
+    if (ask && !b.dataset.armed) {
+      const label = b.textContent; b.dataset.armed = 1; b.classList.add('armed');
+      b.textContent = isOut ? 'Sure? The machine will move' : 'Tap again to force';
+      setTimeout(() => { delete b.dataset.armed; b.classList.remove('armed'); b.textContent = label; }, 3500);
+      return;
+    }
+    m.plc.force(a, v);
+    document.querySelectorAll('#io-table [data-armed]').forEach(x => { delete x.dataset.armed; x.classList.remove('armed'); x.textContent = x.dataset.v === '1' ? 'Force on' : 'Force off'; });
+    toast(v === null ? `${m.short}: force on ${tag} (${a}) cleared.` : `${m.short}: ${tag} (${a}) forced ${v ? 'ON' : 'OFF'}. ${isOut ? 'The output terminal ignores the program now.' : 'The PLC ignores the real sensor now.'}`, v === null ? '' : 'warn');
+    renderForces();
+  });
+  $('#force-clear').onclick = () => { if (active.plc.hasForces()) { active.plc.clearForces(); toast(active.short + ': all forces cleared.'); renderForces(); } };
+  function renderForces() {
+    const f = active.plc.forces;
+    document.querySelectorAll('[data-frow]').forEach(r => {
+      const a = r.dataset.frow, has = a in f;
+      r.classList.toggle('forced', has);
+      r.querySelector('.fbadge').hidden = !has;
+      r.querySelector('.fbadge').textContent = has ? 'F ' + (f[a] ? 'ON' : 'OFF') : 'F';
+    });
+    const any = active.plc.hasForces();
+    $('#forcelamp').hidden = !any;
+    $('#force-clear').hidden = !any;
+    editor.setForces(Object.assign({}, f));
+  }
+  // Apprentice: forces clear on their own when you leave the terminal.
+  function leaveForces(m) {
+    if (diffNow() === 'apprentice' && m.plc.hasForces()) { m.plc.clearForces(); toast(m.short + ': forces cleared when you left the terminal (Apprentice rule). On a real machine you must clear them yourself.'); }
+  }
+
+  $('#reset-save').onclick = e => {
+    const b = e.target;
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Click again to wipe all progress'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Reset progress'; }, 3000); return; }
+    try { localStorage.removeItem(KEY); } catch (er) { /* ignore */ }
+    location.reload();
+  };
+  function updateIO() {
+    const plc = active.plc;
+    document.querySelectorAll('[data-io]').forEach(l => { const m = /^O:0\/(\d+)$/.exec(l.dataset.io); l.classList.toggle('on', !!(m ? plc.out()[+m[1]] : plc.read(l.dataset.io))); });
+    document.querySelectorAll('[data-b]').forEach(l => l.classList.toggle('on', plc.B[+l.dataset.b]));
+    $('#timers').innerHTML = plc.T.map((t, i) => `<tr><td>T4:${i}</td><td>${Math.round(t.acc)}</td><td>${t.pre}</td><td><i class="led ${t.en ? 'on' : ''}"></i></td><td><i class="led ${t.tt ? 'on' : ''}"></i></td><td><i class="led ${t.dn ? 'on' : ''}"></i></td></tr>`).join('') +
+      plc.C.map((c, i) => `<tr><td>C5:${i}</td><td>${c.acc}</td><td>${c.pre}</td><td><i class="led ${c.cu ? 'on' : ''}"></i></td><td></td><td><i class="led ${c.dn ? 'on' : ''}"></i></td></tr>`).join('');
+    $('#scans').textContent = plc.scans.toLocaleString();
+  }
+
+  // ---------- HUD readout for the nearest machine ----------
+  function readout(m) {
+    const s = m.sim;
+    if (m.kind === 'conveyor') {
+      const amps = s.current;
+      return [['Motor current', amps.toFixed(1) + ' A', amps > 4 ? 'bad' : ''], ['Belt speed', s.v.toFixed(2) + ' m/s'], ['Contactor K1', s.contactor ? 'Pulled in' : 'Open'],
+        ['Overload OL1', s.ol.tripped ? 'Tripped' : s.ol.heat > 0.5 ? 'Warm ' + Math.round(s.ol.heat / 5 * 100) + '%' : 'OK', s.ol.tripped ? 'bad' : s.ol.heat > 0.5 ? 'warm' : ''], ['Boxes shipped', s.shipped]];
+    }
+    if (m.kind === 'mixer') {
+      const B = m.plc.B, step = B[1] ? 'Filling' : B[2] ? 'Mixing' : B[3] ? 'Draining' : 'Idle';
+      return [['Level', Math.round(s.level) + ' L'], ['Temperature', s.temp.toFixed(1) + ' °C', s.temp > 68 ? 'bad' : ''], ['Step (B3 bits)', step],
+        ['Agitator / heater', (s.out[2] ? 'On' : 'Off') + ' / ' + (s.out[3] ? 'On' : 'Off')], ['Good batches', s.batches], ['Spilled', Math.round(s.spilled) + ' L', s.spilled ? 'bad' : '']];
+    }
+    if (m.kind === 'station') {
+      const st = s.lineState(), L = m.line, o = L.oee();
+      const heating = m.st === 'wrapper' && m.plc.B && s.out[2] && !s.v && s.temp < 150;
+      const rows = [['Machine', s.jam ? 'JAMMED' : heating ? 'Heating up: belt waits for 150 °C' : st === 'blocked' ? 'Blocked (next machine not ready)' : st === 'starved' ? 'Starved (nothing coming)' : s.v > 0 ? 'Running' : 'Stopped', s.jam ? 'bad' : st ? 'warm' : ''],
+        ['Downstream ready', m.st === 'palletizer' ? 'n/a' : s.dsReady() ? 'Yes' : 'No']];
+      if (m.st === 'erector') rows.push(['Case blanks', s.blanks, s.blanks < 15 ? 'warm' : '']);
+      if (m.st === 'loader') rows.push(['Product supply', s.supply ? 'OK' : 'EMPTY', s.supply ? '' : 'bad']);
+      if (m.st === 'weigher') { const w = s.analog()[0]; rows.push(['Scale', w ? (w / 1000).toFixed(2) + ' kg' : 'empty'], ['Rejected', L.stats.rejected]); }
+      if (m.st === 'sealer') rows.push(['Tape left', s.tape + ' cases', s.tape < 10 ? 'warm' : '']);
+      if (m.st === 'labeler') rows.push(['Labels left', s.labels, s.labels < 30 ? 'warm' : '']);
+      if (m.st === 'wrapper') rows.push(['Tunnel temperature', s.temp.toFixed(1) + ' °C', s.temp > 175 ? 'bad' : s.temp < 150 ? 'warm' : ''], ['Heater', s.out[2] ? 'On' : 'Off']);
+      if (m.st === 'palletizer') rows.push(['On pallet', s.pallet.cases + ' / 8'], ['Full pallets', L.stats.pallets]);
+      if (MOD && MOD.readout) rows.push(...MOD.readout(m));
+      rows.push(['Line OEE', Math.round(o.oee * 100) + '%']);
+      return rows;
+    }
+    if (m.kind === 'custom') {
+      const j = jobOf(m), rows = [['Job card', j.num + ': ' + j.title], ['Belt M1', s.running() ? 'Running' : 'Stopped'], ['Parts placed', m.layout.parts.length - 1]];
+      if (j.product === 'tote') rows.push(['Full totes', s.totes.filter(k => k === 10).length + ' of ' + s.totes.length], ['Parts spilled', s.spilled, s.spilled ? 'bad' : '']);
+      else rows.push(['To the end', s.passed], ['Diverted', s.diverted], ['Knocked sideways', s.jams, s.jams ? 'bad' : '']);
+      return rows;
+    }
+    if (m.kind === 'wrapper') {
+      return [['Tunnel temperature', s.temp.toFixed(1) + ' °C', s.temp > 175 ? 'bad' : s.temp < 150 ? 'warm' : ''], ['Heater', s.out[3] ? 'On' : 'Off'], ['Seal bar', s.bar < 0.03 ? 'Up' : s.bar > 0.97 ? 'Down (sealing)' : 'Moving'],
+        ['Guard door', s.guardOpen ? 'OPEN' : s.guardOK() ? 'Closed' : 'Closed, switch not made', s.guardOK() ? '' : 'bad'], ['Wrapped OK', s.good], ['Bad wraps', s.loose + s.torn + s.burnt + s.crushed, s.loose + s.torn + s.burnt + s.crushed ? 'bad' : '']];
+    }
+    if (m.kind === 'labeler') {
+      const d = s.vfd;
+      return [['Drive VFD1', d.fault ? s.faultText() : d.run ? (s.atSpeed() ? 'At speed' : 'Ramping') : 'Ready', d.fault ? 'bad' : ''], ['Output', d.hz.toFixed(1) + ' Hz  ' + d.amps.toFixed(1) + ' A', d.amps > 10 ? 'bad' : ''],
+        ['Belt speed', s.v.toFixed(2) + ' m/s'], ['Labels left', s.roll, s.roll < 60 ? 'warm' : ''], ['Labeled OK', s.good], ['Crooked / missed', s.crooked + ' / ' + s.missed, s.crooked + s.missed ? 'bad' : '']];
+    }
+    if (m.kind === 'palletizer') {
+      const pal = s.palletAt(), h = s.head;
+      return [['On pallet', (pal ? pal.boxes.length : 0) + ' / 12'], ['Pallets shipped', s.shipped], ['Head', h.z >= 1.895 ? 'Up' : 'Down / moving'],
+        ['Vacuum', h.box ? 'Holding box' : s.out[4] ? 'On, empty' : 'Off'], ['Light curtain', s.person ? 'Broken' : 'Clear', s.person ? 'bad' : ''], ['Boxes dropped', s.dropped, s.dropped ? 'bad' : '']];
+    }
+    return [['Belt speed', s.v.toFixed(2) + ' m/s'], ['Air pressure', s.air ? '6.0 bar' : '0.0 bar', s.air ? '' : 'bad'],
+      ['Cylinder', s.cyl < 0.04 ? 'Home' : s.cyl > 0.96 ? 'Out' : 'Moving'], ['Rejected', s.rejected], ['To shipping', s.good], ['Tall boxes missed', s.escaped, s.escaped ? 'bad' : '']];
+  }
+
+  // ---------- Main loop ----------
+  const alarms = [];
+  let last = performance.now(), acc = 0, uiT = 0, scanPhase = 0;
+  function frame(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    acc += dt * 1000;
+    if (P.paused) acc = 0;
+    // Is the player inside a guarded area (light curtain)?
+    for (const m of MACHINES) if (m.kind === 'palletizer') {
+      const Z = P.PALLETIZER.ZONE, pl = scene && scene.mode === 'walk' ? scene.player : null;
+      const was = m.sim.person;
+      m.sim.person = !!pl && pl.x - m.origin[0] > Z[0] && pl.x - m.origin[0] < Z[1] && pl.z - m.origin[1] > Z[2] && pl.z - m.origin[1] < Z[3];
+      if (m.sim.person && !was) toast(m.short + ': light curtain broken.', 'warn');
+    }
+    while (acc >= SCAN_MS) {
+      for (const m of MACHINES) {
+        if (m === stepping) continue;
+        m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+        m.plc.scan(SCAN_MS);
+        drive(m);
+        m.sim.step(SCAN_MS / 1000);
+      }
+      acc -= SCAN_MS;
+    }
+    if (MOD && MOD.trendTick) MOD.trendTick(MACHINES);
+    for (const m of MACHINES) while (m.sim.events.length) {
+      const text = m.sim.events.shift(); toast(m.short + ': ' + text, 'warn');
+      alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
+    }
+    const full = termFull();
+    if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
+    uiT += dt;
+    if (uiT > 0.1) {
+      uiT = 0;
+      if (document.body.classList.contains('term')) { editor.live(active.plc, online(active)); updateIO(); }
+      const m = near();
+      $('#ro-name').textContent = m.name;
+      $('#ro').innerHTML = readout(m).map(([k, v, c]) => `<dt>${k}</dt><dd class="${c || ''}">${v}</dd>`).join('');
+      $('#feed').textContent = m.sim.feed ? 'Infeed on' : 'Infeed off'; $('#feed').classList.toggle('on', !!m.sim.feed);
+      document.querySelector('.misc').hidden = m.sim.feed === undefined;
+      $('#cells').hidden = !scene || scene.mode !== 'orbit';
+      // Crosshair prompt
+      const f = scene && scene.mode === 'walk' ? scene.focus : null;
+      $('#prompt').hidden = !f;
+      if (f) $('#prompt').innerHTML = `<kbd>E</kbd> ${esc(f.userData.name)}`;
+      $('#cross').classList.toggle('on', !!f);
+      useBtn.disabled = !f;
+      $('#lookhint').hidden = !scene || scene.mode !== 'walk' || scene.pointerLocked() || coarse;
+      scanPhase = (scanPhase + 1) % 3;
+      document.querySelectorAll('.scan li').forEach((li, i) => li.classList.toggle('on', active.plc.mode === 'RUN' && i === scanPhase));
+    }
+    requestAnimationFrame(frame);
+  }
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  document.body.classList.toggle('touch', coarse);
+  connect(active);
+  P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD };
+  requestAnimationFrame(frame);
+  function intro() { if (!save.seen2) { save.seen2 = true; persist(); setTimeout(() => toast((PLANT === 'training' ? 'Several cells need work. Walk to a programming PC (desk with a monitor) and ' : 'Several machines need work. Walk to a programming laptop (on a stand by each control panel) and ') + (coarse ? 'tap Use' : 'press E') + ' to read the work orders.'), 800); } }
+  if (!P.profiles) intro();
+}

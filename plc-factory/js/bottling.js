@@ -1,0 +1,425 @@
+/* PLC Factory - Level 2: the bottling plant. Seven machines on one linked line, each with its own PLC.
+ * Empty bottles go in at the unscrambler and come out as cases of 6 on pallets.
+ * New skills here: a recipe for two bottle sizes, filling by weight, and a shift register (BSL) that
+ * tracks every bottle from the inspection camera to the reject pusher.
+ * Uses the line engine from packaging.js (Line, Station, handshakes, S-shaped floor plan). DOM-free.
+ */
+(function (root) {
+  'use strict';
+  const P = root.PLCF && root.PLCF.PACK ? root.PLCF : Object.assign({}, require('./plc.js'), require('./packaging.js'));
+  const PK = P.PACK;
+  const { c, cmp, rung, ote, otu, ton, runRung, ready, lights } = PK;
+  const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
+  const B = { L: 0.09, GAP: 0.03, PITCH: 0.25, TARE: 25, FLOW: 1000, V: 0.8, TOL: 0.03, CASE: 6, IDEAL_S: 11, HOPPER: 600, CAPS: 600, LABELS: 800, CASES: 80 };
+  const TYPES = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer'];
+  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer' };
+
+  // ---------- I/O maps ----------
+  const IO = {
+    unscrambler: { 'I:0/2': { tag: 'PE_BACKUP', desc: 'Photo-eye at the outfeed, ON while a bottle blocks it' }, 'I:0/3': { tag: 'HOPPER_OK', desc: 'Bottle hopper level sensor, ON while there are bottles' }, 'O:0/1': { tag: 'FEED', desc: 'Unscrambler drive: stands bottles up and puts them on the belt' } },
+    rinser: { 'I:0/2': { tag: 'PE_RINSE', desc: 'Photo-eye at the air knife, ON while a bottle is in front of it' }, 'I:0/3': { tag: 'AIR_OK', desc: 'Air pressure switch, ON above 4 bar' }, 'O:0/1': { tag: 'RINSE', desc: 'Ionised air knife valve: blows dust out of the bottle' } },
+    filler: { 'I:0/2': { tag: 'PE_FILL', desc: 'Photo-eye under the fill valve, ON when a bottle is in place' }, 'I:0/3': { tag: 'SIZE_1L', desc: 'Recipe selector from the HMI: ON = 1 litre bottles, OFF = 500 ml' }, 'I:1.0': { tag: 'WEIGHT', desc: 'Load cell under the fill valve, grams (bottle plus drink)' }, 'O:0/1': { tag: 'FILL', desc: 'Fill valve solenoid' }, 'B3:0/1': { tag: 'FULL', desc: 'This bottle has reached its fill weight' } },
+    capper: { 'I:0/2': { tag: 'PE_CAP', desc: 'Photo-eye under the capping head, ON when a bottle is in place' }, 'I:0/3': { tag: 'CAP_OK', desc: 'Cap chute sensor, ON while there are caps' }, 'I:0/4': { tag: 'TORQUE_OK', desc: 'Chuck clutch switch, ON when the cap is screwed down tight' }, 'O:0/1': { tag: 'CHUCK', desc: 'Capping chuck: picks a cap and screws it on' }, 'B3:0/1': { tag: 'CAPPED', desc: 'This bottle is done' } },
+    blabeler: { 'I:0/2': { tag: 'PE_CAM', desc: 'Camera trigger: ON when a bottle is in front of the inspection camera' }, 'I:0/3': { tag: 'BAD', desc: 'Camera result: ON when the bottle in front of it is bad (fill level, cap or label)' }, 'I:0/4': { tag: 'SCREW_PULSE', desc: 'Prox on the timing screw: one pulse per bottle pocket (0.25 m of travel)' }, 'O:0/1': { tag: 'REJECT', desc: 'Reject pusher valve' }, 'B3:1/0': { tag: 'SR0', desc: 'Shift register bit 0: the bottle at the camera' } },
+    casepacker: { 'I:0/2': { tag: 'PE_COUNT', desc: 'Photo-eye after the bottle gate: ON while a bottle passes' }, 'I:0/3': { tag: 'PACKED', desc: 'Robot signal: ON for a moment when it has put 6 bottles in a case' }, 'I:0/4': { tag: 'CASES_OK', desc: 'Case magazine sensor, ON while there are cases' }, 'I:0/5': { tag: 'ZONE_FULL', desc: 'Photo-eye in the pick zone, ON when bottles are queued up to it' }, 'O:0/1': { tag: 'PACK', desc: 'Pick request to the packing robot' }, 'O:0/2': { tag: 'GATE', desc: 'Bottle stop gate: ON holds the next bottle back' } },
+    palletizer: PK.IO.palletizer
+  };
+  function ioFor(t) {
+    const io = Object.assign({}, PK.base, IO[t]);
+    if (t === 'unscrambler') delete io['O:0/4'];
+    if (t === 'palletizer') delete io['I:0/7']; else if (t !== 'casepacker') delete io['I:0/5'];
+    if (t === 'casepacker') delete io['I:0/5'], io['I:0/5'] = IO.casepacker['I:0/5'];
+    return io;
+  }
+
+  // ---------- Machine behaviour (plugs into packaging.js Station) ----------
+  const bottlesIn = s => s.line.items.filter(b => b.kind === 'bottle' && b.state === 'belt' && b.x >= s.x0 && b.x < s.x1);
+  const atX = (s, x, tol) => s.line.items.find(b => b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - s.lx(x)) <= tol);
+  const fillOK = b => b.size && Math.abs(b.fill - b.size) <= b.size * B.TOL;
+  const camBad = b => !fillOK(b) || !b.capped || !b.capTight || b.label !== 'good';
+  const goodBottle = b => !camBad(b) && b.rinsed;
+  const hiss = s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.05 : 0, hiss: s.out[1] ? 0.12 : 0 });
+  const DEFS = {
+    unscrambler: { first: true, air: true, refill: ['hopper', B.HOPPER, 'Hopper refilled with empty bottles.'],
+      init(s) { s.hopper = B.HOPPER; s.feedT = 0; s.spills = 0; s.fed = 0; s.gap = 0; },
+      inputs(s, I) { I[2] = s.pe(4.5); I[3] = s.hopper > 0 && !s.flt.hopperEye; },
+      step(s, dt, O, air, L) {
+        if (O[1] && air) s.feedT += dt;
+        const clear = !L.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(0.6)) < B.L + 0.02);
+        if (O[1] && air && s.hopper > 0 && s.feedT >= 0.75 && (clear || !s.v)) { // the star wheel waits for a gap on a moving belt
+          s.feedT = 0;
+          s.hopper--;
+          if (clear && s.v > 0) { L.newItem(s.lx(0.6), { kind: 'bottle', L: B.L, size: L.size || 1000, fill: 0, rinsed: false, capped: false, capTight: false, label: null }); s.fed++; }
+          else { s.spills++; s.once('spill', true, 'Bottles are spilling out of the unscrambler onto the floor: it kept feeding with nowhere for them to go.'); }
+        }
+        if (!O[1]) s._ev.spill = false;
+        s.once('hopper', s.hopper === 0, 'The bottle hopper is empty. Refill it.');
+      },
+      sound: hiss },
+    rinser: { air: true,
+      init(s) { s.airT = 0; s.runT = 0; },
+      inputs(s, I) { I[2] = s.pe(2.5); I[3] = !s.dumped; },
+      step(s, dt, O, air, L) {
+        if (O[0]) s.runT += dt;
+        const blow = O[1] && air && !s.flt.nozzle;
+        if (O[1] && air) s.airT += dt;
+        if (blow) for (const b of bottlesIn(s)) if (Math.abs(b.x - s.lx(2.5)) < 0.06) { b.rinseT = (b.rinseT || 0) + dt; if (b.rinseT > 0.08) b.rinsed = true; }
+      },
+      sound: hiss },
+    filler: { air: true,
+      init(s) { s.sizeSel = 1000; s.spilled = 0; s.gap = 0.12; },
+      inputs(s, I) { I[2] = s.pe(2.545); I[3] = s.sizeSel === 1000; },
+      analog(s) { const b = atX(s, 2.5, 0.03); return [b ? Math.round(B.TARE + b.fill + (s.flt.drift ? 40 : 0)) : (s.flt.drift ? 40 : 0)]; },
+      step(s, dt, O, air, L) {
+        const b = atX(s, 2.5, 0.03), open = O[1] && air;
+        if (open && b) { b.fill += B.FLOW * dt; b.filling = true; }
+        else if (open && !b) { s.spilled += B.FLOW * dt; s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
+        if (!open) s._ev.spill = false;
+        if (!open && b && b.filling) { b.filling = false; if (s.flt.drip) b.fill += 60; } // a sticky valve keeps dripping after it closes
+        for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(3.0)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
+      },
+      sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0 }) },
+    capper: { air: true, refill: ['caps', B.CAPS, 'Cap chute refilled.'],
+      init(s) { s.caps = B.CAPS; s.gap = 0.12; },
+      inputs(s, I) { const b = atX(s, 2.5, 0.03); I[2] = s.pe(2.545); I[3] = s.caps > 0 && !s.flt.chute; I[4] = !!b && b.capped && b.capTight; },
+      step(s, dt, O, air, L) {
+        const b = atX(s, 2.5, 0.03);
+        if (O[1] && air && b && !b.capped) {
+          if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
+          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !s.flt.clutch; } }
+        }
+        for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(3.0)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
+        s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
+      },
+      sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, whine: s.out[1] ? 0.05 : 0, wfreq: 520 }) },
+    blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
+      init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
+      inputs(s, I) {
+        const b = atX(s, 2.0, 0.03);
+        I[2] = !!b; I[3] = !!b && camBad(b);
+        I[4] = !s.flt.pulse && (s.beltPos % B.PITCH) < B.PITCH / 2;
+      },
+      step(s, dt, O, air, L) {
+        // the timing screw puts each bottle in a pocket, 0.25 m apart, lined up with the camera and the pusher
+        const ph = s.beltPos % B.PITCH;
+        for (const b of bottlesIn(s)) {
+          if (!b.pocket && b.x - s.x0 < 0.4) { const k = Math.round((b.x - s.x0 - ph) / B.PITCH); b.x = s.x0 + ph + k * B.PITCH; b.pocket = true; }
+          const lx = b.x - s.x0;
+          if (!b.label && lx >= 1.25) { if (s.labels > 0) { s.labels--; s.n++; b.label = s.flt.splice ? (s.n % 3 ? 'bad' : 'good') : (s.n % 23 === 0 ? 'bad' : 'good'); } else b.label = 'none'; }
+        }
+        const was = s.pusher; s.pusher = Math.max(0, Math.min(1, s.pusher + (O[1] && air ? 1 : -1) * dt / 0.08));
+        if (was < 0.5 && s.pusher >= 0.5) {
+          const b = atX(s, 3.0, 0.06);
+          if (b) { b.state = 'rej'; b.t = 0; L.stats.rejected++; if (camBad(b)) s.rejBad++; else { s.rejGood++; L.stats.falseRej++; } }
+        }
+        s.once('labels', s.labels === 0, 'The label roll has run out. Load a new one.');
+      },
+      sound: hiss },
+    casepacker: { air: true, refill: ['cases', B.CASES, 'Case magazine refilled.'],
+      init(s) { s.cases = B.CASES; s.gap = 0.08; s.packT = 0; s.placedT = 0; s.packedCases = []; s.robot = 0; },
+      hold(s, b) {
+        if (b.kind !== 'bottle') return false;
+        const lx = b.x - s.x0;
+        if (lx + b.L / 2 >= 3.4 - 0.005) return true;                     // end stop of the pick zone
+        if (s.out[2] && lx <= 1.5 && lx > 1.42) return true;               // stop gate closed
+        return false;
+      },
+      inputs(s, I) { I[2] = s.pe(1.7); I[3] = s.placedT > 0; I[4] = s.cases > 0; I[5] = s.pe(2.48); },
+      step(s, dt, O, air, L) {
+        s.placedT = Math.max(0, s.placedT - dt);
+        if (O[1] && !s.done) {
+          s.packT += dt; s.robot = Math.min(1, s.packT / 1.5);
+          if (s.packT >= 1.5) {
+            const zone = bottlesIn(s).filter(b => b.x - s.x0 >= 2.3);
+            const take = s.flt.vac ? zone.slice(0, 4) : zone;
+            if (s.flt.vac && zone.length > 4) { zone.slice(4).forEach(b => { b.state = 'drop'; b.t = 0; }); s.events.push('The robot dropped bottles on the way to the case. The vacuum on the gripper is weak.'); }
+            if (s.cases > 0 && take.length) {
+              s.cases--;
+              take.forEach(b => { b.state = 'packed'; });
+              const n = take.length, ok = take.every(goodBottle);
+              L.newItem(s.lx(4.25), { kind: 'case', L: 0.5, n, good: n === B.CASE && ok, size: take[0].size, bottles: take.map(b => ({ size: b.size, label: b.label })) });
+              L.stats.made--; // cases are not new products
+              if (n !== B.CASE) s.events.push(`A case was packed with ${n} bottles instead of ${B.CASE}.`);
+            }
+            L.items = L.items.filter(b => b.state !== 'packed');
+            s.done = true; s.placedT = 0.05;
+          }
+        }
+        if (!O[1]) { s.done = false; s.packT = 0; s.robot = Math.max(0, s.robot - dt / 0.6); }
+        s.once('cases', s.cases === 0, 'The case magazine is empty. Refill it.');
+      },
+      sound: hiss }
+  };
+  Object.assign(PK.DEFS, DEFS);
+
+  // ---------- Known-good programs ----------
+  function program(type, o) {
+    o = o || {}; const R = [];
+    if (type === 'unscrambler') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs while the rinser is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+      R.push(ton('Outfeed backed up for 1 s', [[c('XIC', 'I:0/2')]], 'T4:0', 1000));
+      R.push(ote(o.noStop ? 'Feed bottles' : 'Feed bottles only while the belt runs and is not backed up', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/3')].concat(o.noStop ? [] : [c('XIC', 'O:0/0'), c('XIO', 'T4:0/DN')])], 'O:0/1'));
+      R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'O:0/1')]));
+    }
+    if (type === 'rinser') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs while the filler is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+      R.push(ready());
+      R.push(ote(o.always ? 'Air knife on while running' : 'Air knife only while a bottle is in front of it', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/3')].concat(o.always ? [] : [c('XIC', 'I:0/2')])], 'O:0/1'));
+      R.push(...lights(false));
+    }
+    if (type === 'filler') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs unless a bottle is waiting to be filled', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'I:0/2')], [null, null, c('XIC', 'B3:0/1')]], 'O:0/0', [[0, 2], [0, 3]]));
+      R.push(ready());
+      if (o.timed) {
+        R.push(ton('Fill for 0.7 s', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2')]], 'T4:0', 700));
+        R.push(otl('Full', [[c('XIC', 'T4:0/DN')]], 'B3:0/1'));
+      } else {
+        R.push(otl('500 ml recipe: full at 525 g', [[c('XIC', 'I:0/2'), c('XIO', 'I:0/3'), cmp('GEQ', 'I:1.0', 525)], [null, c('XIC', 'I:0/3'), cmp('GEQ', 'I:1.0', 1025)]], 'B3:0/1', [[0, 1], [0, 3]]));
+      }
+      R.push(ote('Fill valve open until full', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2'), c('XIO', 'B3:0/1')]], 'O:0/1'));
+      R.push(otu('Bottle gone: ready for the next', [[c('XIO', 'I:0/2')]], 'B3:0/1'));
+      R.push(...lights(false));
+    }
+    if (type === 'capper') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs unless a bottle is waiting for its cap', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'I:0/2')], [null, null, c('XIC', 'B3:0/1')]], 'O:0/0', [[0, 2], [0, 3]]));
+      R.push(ready());
+      R.push(ote('Chuck runs on a bottle with no cap yet', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2'), c('XIO', 'B3:0/1')].concat(o.noCapCheck ? [] : [c('XIC', 'I:0/3')])], 'O:0/1'));
+      R.push(ton('Chuck time limit', [[c('XIC', 'O:0/1')]], 'T4:0', o.noCapCheck ? 800 : 2000));
+      if (o.noCapCheck) R.push(otl('Capped (after the time)', [[c('XIC', 'T4:0/DN')]], 'B3:0/1'));
+      else R.push(otl('Capped: tight, or gave up after 2 s', [[c('XIC', 'I:0/4')], [c('XIC', 'T4:0/DN')]], 'B3:0/1', [[0, 0], [0, 1]]));
+      R.push(otu('Bottle gone', [[c('XIO', 'I:0/2')]], 'B3:0/1'));
+      R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/3')]));
+    }
+    if (type === 'blabeler') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs while the case packer is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+      R.push(ready());
+      if (o.direct) R.push(ote('Reject when the camera says bad', [[c('XIC', 'I:0/3')]], 'O:0/1'));
+      else {
+        R.push(rung('Every pocket: shift the camera result in', [[c('XIC', 'I:0/4')]], { op: 'BSL', addr: 'B3:1', src: 'I:0/3', pre: 8 }));
+        R.push(ote('Bad bottle has reached the pusher (4 pockets on)', [[c('XIC', 'B3:1/4'), c('XIC', 'I:0/4')]], 'O:0/1'));
+      }
+      R.push(...lights(false));
+    }
+    if (type === 'casepacker') {
+      R.push(runRung(false));
+      R.push(ote('Belt runs while the palletizer is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+      R.push(ready());
+      if (o.timed) {
+        R.push(ton('Pack every 8 s', [[c('XIC', 'B3:0/0'), c('XIO', 'O:0/1')]], 'T4:0', 8000));
+        R.push(otl('Pick', [[c('XIC', 'T4:0/DN'), c('XIC', 'I:0/4')]], 'O:0/1'));
+        R.push(otu('Robot done', [[c('XIC', 'I:0/3')]], 'O:0/1'));
+      } else {
+        R.push(rung('Count bottles past the gate', [[c('XIC', 'I:0/2')]], { op: 'CTU', addr: 'C5:0', pre: 6 }));
+        R.push(ote('Six counted: close the gate', [[c('XIC', 'C5:0/DN')]], 'O:0/2'));
+        R.push(ton('Pick zone full and settled', [[c('XIC', 'C5:0/DN'), c('XIC', 'I:0/5')]], 'T4:0', 400));
+        R.push(otl('Pick the six', [[c('XIC', 'B3:0/0'), c('XIC', 'T4:0/DN'), c('XIC', 'I:0/4')]], 'O:0/1'));
+        R.push(otu('Robot done', [[c('XIC', 'I:0/3')]], 'O:0/1'));
+        R.push(rung('Start counting the next six', [[c('XIC', 'I:0/3')]], { op: 'RES', addr: 'C5:0', pre: 0 }));
+      }
+      R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/4')]));
+    }
+    if (type === 'palletizer') return PK.program('palletizer', o);
+    return { version: 1, rungs: R };
+  }
+
+  // ---------- Test benches ----------
+  const LINE = { v: B.V, gap: B.GAP, ideal: B.IDEAL_S, goodCase: b => b.kind === 'case' && b.good };
+  const bottle = (n, extra) => Object.assign({ kind: 'bottle', L: B.L, size: 1000, fill: 0, rinsed: true, capped: false, capTight: false, label: null }, extra || {});
+  Object.assign(PK.FEED_ITEM, {
+    rinser: () => bottle(0, { rinsed: false }),
+    filler: () => bottle(),
+    capper: () => bottle(0, { fill: 1000 }),
+    blabeler: n => bottle(0, { fill: n % 5 === 0 ? 700 : 1000, capped: true, capTight: true }),
+    casepacker: () => bottle(0, { fill: 1000, capped: true, capTight: true, label: 'good' })
+  });
+  const bench = (t, gap) => PK.bench(t, { line: LINE, gap: gap || 0.35 });
+
+  // ---------- Work orders ----------
+  const startOnly = [{ t: 0.5, set: { 0: true } }, { t: 0.8, set: { 0: false } }];
+  const outB = s => (s.outItems || []).filter(b => b.kind === 'bottle');
+  const WO = {
+    unscrambler: [{ id: 'b1a', num: 'WO-8101', title: 'Stop feeding when the line backs up', from: 'Line lead',
+      brief: 'When the rinser stops, the unscrambler keeps standing bottles up and pushing them out. They have nowhere to go and spill onto the floor. Only feed while the belt is running, and stop feeding if bottles have backed up to the outfeed eye for 1 second.',
+      req: ['FEED only while RUN, HOPPER_OK and the belt (CONV) is on.', 'TON T4:0 1000 ms on PE_BACKUP; no feeding while T4:0/DN.', 'No spilled bottles when the rinser stops for 20 s.'],
+      learn: ['On a fast line, product keeps coming for a moment after the next machine stops. A "backed up" eye with a short timer is how real lines tell the difference between a bottle going past and a queue.'],
+      hints: ['Add XIC CONV (O:0/0) to the FEED rung, so it stops when the belt stops.', 'Rung: PE_BACKUP to TON T4:0 1000. Add XIO T4:0/DN to the FEED rung.'],
+      starter: program('unscrambler', { noStop: true }), answer: program('unscrambler'),
+      test: { kind: 'run', seconds: 55, script: startOnly.concat([{ t: 15, prop: { dsHold: true } }, { t: 35, prop: { dsHold: false } }]),
+        checks: s => [[s.fed >= 25, `${s.fed} bottles fed`, `Only ${s.fed} bottles were fed in 55 s.`], [s.spills === 0, 'No bottles spilled', `${s.spills} bottles spilled onto the floor.`]] } }],
+    rinser: [{ id: 'b2a', num: 'WO-8201', title: 'Only blow when there is a bottle', from: 'Energy team',
+      brief: 'The ionised air knife blows all the time the rinser runs, even between bottles. Compressed air is one of the most expensive things in a plant. Open the valve only while a bottle is in front of the knife. Every bottle must still get rinsed.',
+      req: ['RINSE only while RUN, AIR_OK and PE_RINSE.', 'Every bottle rinsed.', 'Air knife on for less than half the running time.'],
+      learn: ['A plant air leak or a valve left open costs real money: making compressed air takes about 8 times the energy of the work it does. Switching air by a sensor is one of the cheapest energy savings there is.'],
+      hints: ['Add XIC PE_RINSE (I:0/2) to the RINSE rung.'],
+      starter: program('rinser', { always: true }), answer: program('rinser'),
+      test: { kind: 'run', seconds: 40, script: startOnly,
+        checks: s => { const out = outB(s), un = out.filter(b => !b.rinsed).length, frac = s.runT ? s.airT / s.runT : 1; return [[out.length >= 20, `${out.length} bottles through`, 'Too few bottles came through.'], [un === 0, 'Every bottle rinsed', `${un} bottles went on unrinsed.`], [frac < 0.5, `Air knife on ${Math.round(frac * 100)}% of the time`, `The air knife was on ${Math.round(frac * 100)}% of the time.`]]; } } }],
+    filler: [{ id: 'b3a', num: 'WO-8301', title: 'Fill by weight, for both bottle sizes', from: 'Quality',
+      brief: 'The filler opens the valve for a fixed time. That was fine for 500 ml, but the plant now also runs 1 litre bottles, and they leave half full. Fill by weight instead: the load cell under the valve reads the bottle plus the drink. Use the recipe selector SIZE_1L from the HMI to pick the target.',
+      req: ['FULL latches when WEIGHT ≥ 525 g with SIZE_1L off, or ≥ 1025 g with SIZE_1L on.', 'FILL while PE_FILL and not FULL.', 'Every bottle within 3% of its size, for both recipes.'],
+      learn: ['A recipe is a set of numbers for one product. Here it is just one selector bit choosing between two compares; in bigger PLCs a recipe is a block of numbers copied in with MOV.', 'The empty bottle weighs 25 g, so the targets are 500 + 25 and 1000 + 25. That is called the tare weight.'],
+      hints: ['Delete the timer rungs. Rung: PE_FILL, XIO SIZE_1L, GEQ WEIGHT 525, OTL FULL.', 'Add a branch around XIO SIZE_1L and the GEQ: XIC SIZE_1L, GEQ WEIGHT 1025.'],
+      starter: program('filler', { timed: true }), answer: program('filler'),
+      test: { kind: 'run', seconds: 90, script: startOnly.concat([{ t: 26, prop: { feedPause: true } }, { t: 46, prop: { sizeSel: 500, feedPause: false } }]),
+        before: s => { const L = s.line, f = L.feed.bind(L); L.opts.feed.item = () => bottle(0, { size: s.sizeSel }); L.feed = dt => { if (!s.feedPause) f(dt); }; },
+        checks: s => { const out = outB(s), bad = out.filter(b => !fillOK(b)); const b1 = out.filter(b => b.size === 1000).length, b5 = out.filter(b => b.size === 500).length;
+          return [[b1 >= 4 && b5 >= 4, `${b1} litre and ${b5} half-litre bottles filled`, `Only ${b1} litre and ${b5} half-litre bottles came through.`], [bad.length === 0, 'Every bottle filled within 3%', `${bad.length} bottles were wrong, for example ${bad.slice(0, 3).map(b => Math.round(b.fill) + ' g in a ' + (b.size === 1000 ? '1 L' : '500 ml')).join(', ')}.`], [s.spilled === 0, 'No drink spilled', 'The valve opened with no bottle under it.']]; } } }],
+    capper: [{ id: 'b4a', num: 'WO-8401', title: 'No cap, no capping', from: 'Quality',
+      brief: 'When the cap chute runs empty, the capper still runs its chuck on each bottle, waits, and sends the bottle on with no cap. Use CAP_OK: no chuck without a cap; the bottle waits and the amber light comes on. And only call a bottle capped when the chuck clutch says TORQUE_OK (or after a 2 s time limit, so a bad cap does not stop the line).',
+      req: ['CHUCK needs CAP_OK.', 'CAPPED latches on TORQUE_OK, or T4:0/DN after 2 s.', 'Amber while waiting for caps.', 'No bottle leaves without a cap.'],
+      learn: ['Never trust a timer to tell you a job is done when there is a sensor that can. The timer is only a back-stop so one bad bottle does not hold up the whole line.'],
+      hints: ['Add XIC CAP_OK to the CHUCK rung.', 'Change the CAPPED rung: XIC TORQUE_OK, with a branch XIC T4:0/DN. Set T4:0 to 2000 ms.'],
+      starter: program('capper', { noCapCheck: true }), answer: program('capper'),
+      test: { kind: 'run', seconds: 50, script: startOnly.concat([{ t: 12, prop: { caps: 0 } }, { t: 26, prop: { caps: 500 } }]),
+        checks: s => { const out = outB(s), un = out.filter(b => !b.capped).length; return [[out.length >= 8, `${out.length} bottles capped`, 'Too few bottles came through.'], [un === 0, 'No bottle left without a cap', `${un} bottles left with no cap.`]]; } } }],
+    blabeler: [{ id: 'b5a', num: 'WO-8501', title: 'Reject the right bottle', from: 'Quality',
+      brief: 'The camera checks fill level, cap and label. The reject pusher is 1 m further on, 4 timing-screw pockets later, so by the time a bad bottle reaches the pusher the camera is looking at a different bottle. Rejecting "when the camera says bad" pushes off good bottles and lets bad ones through. Track each bottle with a shift register.',
+      req: ['BSL B3:1, length 8, source BAD (I:0/3), clocked by SCREW_PULSE.', 'REJECT when B3:1/4 is on, during the pulse.', 'No bad bottle gets past, no good bottle rejected.'],
+      learn: ['A shift register is a row of bits that moves along with the product. Each clock pulse is one pocket of travel, so a bit put in at the camera reaches bit 4 exactly when its bottle reaches the pusher.', 'Clock it from the machine (the screw), not from the bottles: if there is a gap in the bottles, the pockets still move and the bits must too.'],
+      hints: ['Rung: XIC SCREW_PULSE to BSL B3:1, Bit in BAD, Length 8.', 'Change the REJECT rung to XIC B3:1/4, XIC SCREW_PULSE.'],
+      starter: program('blabeler', { direct: true }), answer: program('blabeler'),
+      test: { kind: 'run', seconds: 50, script: startOnly,
+        checks: s => { const out = outB(s), bad = out.filter(camBad).length; return [[out.length + s.rejBad + s.rejGood >= 30, `${out.length + s.rejBad + s.rejGood} bottles inspected`, 'Too few bottles came through.'], [bad === 0, 'No bad bottles got through', `${bad} bad bottles got past the pusher.`], [s.rejGood === 0, 'No good bottles rejected', `${s.rejGood} good bottles were pushed off.`]]; } } }],
+    casepacker: [{ id: 'b6a', num: 'WO-8601', title: 'Six bottles in every case', from: 'Warehouse',
+      brief: 'The packing robot is called on a timer, so cases get 4, 7 or 9 bottles depending on how fast bottles are coming. Count bottles through the gate, close the gate at 6, pick when the pick zone is full, and start counting again when the robot says PACKED.',
+      req: ['CTU C5:0 preset 6 on PE_COUNT.', 'GATE on while C5:0/DN.', 'PACK latches on C5:0/DN and ZONE_FULL for 0.4 s; unlatch and RES C5:0 on PACKED.', 'Every case has exactly 6 bottles.'],
+      learn: ['Counting fast product needs a clean signal: one bottle, one pulse. The gate makes the count and the batch the same thing, so the robot always finds the six it was promised.'],
+      hints: ['Rung: PE_COUNT to CTU C5:0 preset 6. Rung: C5:0/DN to OTE GATE.', 'Rung: C5:0/DN, ZONE_FULL to TON T4:0 400. Rung: RUN, T4:0/DN, CASES_OK to OTL PACK.', 'Rungs: PACKED to OTU PACK, and PACKED to RES C5:0.'],
+      starter: program('casepacker', { timed: true }), answer: program('casepacker'),
+      test: { kind: 'run', seconds: 60, script: startOnly,
+        checks: s => { const cs = (s.outItems || []).filter(b => b.kind === 'case'); const wrong = cs.filter(x => x.n !== B.CASE); return [[cs.length >= 4, `${cs.length} cases packed`, `Only ${cs.length} cases were packed.`], [wrong.length === 0, 'Every case has 6 bottles', `Cases had ${wrong.map(x => x.n).join(', ')} bottles.`]]; } } }],
+    palletizer: PK.WO.palletizer.map(w => Object.assign({}, w, { id: 'b7a', num: 'WO-8701', brief: w.brief.replace('The robot stacks', 'Cases of drinks arrive from the case packer. The robot stacks') }))
+  };
+  // Benches: bottles close together like a real infeed
+  WO.unscrambler[0].test.Sim = bench('unscrambler');
+  WO.rinser[0].test.Sim = bench('rinser', 0.25);
+  WO.filler[0].test.Sim = (() => { const S = bench('filler', 0.3), T = WO.filler[0].test; return class { constructor() { const s = new S(); T.before(s); return s; } }; })();
+  WO.capper[0].test.Sim = bench('capper', 0.3);
+  WO.blabeler[0].test.Sim = bench('blabeler', 0.18);
+  WO.casepacker[0].test.Sim = bench('casepacker', 0.2);
+
+  // ---------- Breakdowns ----------
+  const V = on => on ? '24 V DC' : '0 V DC';
+  const FAULTS = [
+    { id: 'b1-hopper', print: 'I:0/3', cell: 'b1', level: 1, title: 'Dirty hopper level sensor',
+      call: 'The unscrambler has stopped feeding bottles, but the operator says the hopper is full.',
+      hint: 'HOPPER_OK (I:0/3) is off with a full hopper. The level sensor is covered in sticky drink residue. Lock out, clean the sensor.',
+      fix: { part: 'hoppereye', action: 'clean' }, inject(m) { m.sim.flt.hopperEye = true; }, repair(m) { m.sim.flt.hopperEye = false; } },
+    { id: 'b4-chute', print: 'I:0/3', cell: 'b4', level: 1, title: 'Cap chute jammed',
+      call: 'The capper has stopped with its amber light on. Bottles are backing up to the filler.',
+      hint: 'CAP_OK (I:0/3) is off, so the program waits. The chute is full of caps, but one is stuck sideways and nothing comes down. Lock out, dump the air, clear the chute.',
+      fix: { part: 'capchute', action: 'clear' }, inject(m) { m.sim.flt.chute = true; }, repair(m) { m.sim.flt.chute = false; } },
+    { id: 'b7-paleye', print: 'I:0/4', cell: 'b7', level: 1, title: 'Pallet eye knocked out of line',
+      call: 'The palletizer stopped picking. Cases of drinks are backing up into the case packer.',
+      hint: 'There is an empty pallet in place, but PAL_PRESENT (I:0/4) is off. A forklift bumped the photo-eye bracket. Realign it.',
+      fix: { part: 'paleye', action: 'realign' }, inject(m) { m.sim.flt.palEye = true; }, repair(m) { m.sim.flt.palEye = false; } },
+    { id: 'b2-nozzle', print: 'O:0/1', cell: 'b2', level: 2, title: 'Blocked air knife',
+      call: 'The quality lab found dust inside bottles from the last pallet. The rinser looks like it is running fine.',
+      hint: 'RINSE (O:0/1) turns on for each bottle and the valve clicks, but hardly any air comes out of the knife. Its slot is blocked with label glue and dust. Lock out, dump the air, clean the nozzle.',
+      fix: { part: 'nozzle', action: 'clean' }, inject(m) { m.sim.flt.nozzle = true; }, repair(m) { m.sim.flt.nozzle = false; } },
+    { id: 'b5-pulse', print: 'I:0/4', cell: 'b5', level: 2, title: 'Timing screw prox out of position',
+      call: 'Shipping found bottles with no label and missing caps in cases. The labeler has not rejected anything for a while.',
+      hint: 'SCREW_PULSE (I:0/4) never comes on, so the shift register never moves and REJECT never fires. The prox has backed out of its bracket. Lock out, adjust it back to 2 mm from the screw.',
+      fix: { part: 'pulsesw', action: 'adjust' }, inject(m) { m.sim.flt.pulse = true; }, repair(m) { m.sim.flt.pulse = false; } },
+    { id: 'b5-splice', print: 'O:0/1', cell: 'b5', level: 2, title: 'Label roll badly spliced',
+      call: 'The labeler is rejecting about two bottles in three. The reject bin is overflowing.',
+      hint: 'The rejects are real: the labels go on crooked. The new label roll was joined to the old one with a bad splice and it is wandering on the rollers. Lock out and re-thread the label web.',
+      fix: { part: 'labelhead', action: 'rethread' }, inject(m) { m.sim.flt.splice = true; }, repair(m) { m.sim.flt.splice = false; } },
+    { id: 'b6-vac', print: 'O:0/1', cell: 'b6', level: 2, title: 'Gripper vacuum leak',
+      call: 'The case packer is dropping bottles on the floor and sending short cases.',
+      hint: 'The robot picks six bottles but only holds four. One of the vacuum cups on the gripper is split. Lock out, dump the air, replace the cup.',
+      fix: { part: 'gripper', action: 'replace' }, inject(m) { m.sim.flt.vac = true; }, repair(m) { m.sim.flt.vac = false; } },
+    { id: 'b4-clutch', print: 'I:0/4', cell: 'b4', level: 2, title: 'Worn capper clutch',
+      call: 'The labeler camera is rejecting lots of bottles for loose caps, and the capper seems slow.',
+      hint: 'TORQUE_OK (I:0/4) never comes on, so every bottle waits for the 2 s time limit and leaves with a loose cap. The chuck clutch is worn and slips before the cap is tight. Lock out, replace the clutch.',
+      fix: { part: 'chuck', action: 'replace' }, inject(m) { m.sim.flt.clutch = true; }, repair(m) { m.sim.flt.clutch = false; } },
+    { id: 'b3-drift', print: 'I:1.0', cell: 'b3', level: 3, title: 'Filler load cell out of calibration',
+      call: 'Bottles are coming out of the filler a little low, and the labeler camera is rejecting some of them for fill level.',
+      hint: 'With nothing on the scale, WEIGHT (I:1.0) reads 40 g instead of 0, so the filler stops 40 g early. Zero (calibrate) the load cell.',
+      fix: { part: 'loadcell', action: 'calibrate' }, noLockout: true, inject(m) { m.sim.flt.drift = true; }, repair(m) { m.sim.flt.drift = false; } },
+    { id: 'b3-drip', print: 'O:0/1', cell: 'b3', level: 3, title: 'Fill valve dripping after it closes',
+      call: 'Bottles are overfilled and sticky on the outside. The camera is rejecting them for fill level.',
+      hint: 'WEIGHT stops at the target when FILL turns off, then keeps rising by about 60 g. The valve seal is worn so it keeps dripping. Lock out, dump the air, replace the valve seal.',
+      fix: { part: 'valve', action: 'replace' }, inject(m) { m.sim.flt.drip = true; }, repair(m) { m.sim.flt.drip = false; } },
+    { id: 'b1-dswire', print: 'I:0/7', cell: 'b1', level: 3, title: 'Broken handshake wire',
+      call: 'The unscrambler will not run. The rinser is running and ready, but the unscrambler sits there with its amber light on.',
+      hint: 'The rinser turns READY (its O:0/4) on, but at the unscrambler DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.',
+      fix: { part: 'panel', action: 'rewire' }, inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; } }
+  ];
+  const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
+    look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
+    meter: s => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
+  const PARTS_BY_TYPE = {
+    unscrambler: { hoppereye: { name: 'Hopper level sensor', actions: [['clean', 'Clean the sensor'], ['replace', 'Replace the sensor']],
+        look: s => s.flt.hopperEye ? 'The sensor face is coated in dried, sticky drink. It cannot see the bottles behind it.' : `The sensor face is clean. About ${s.hopper} bottles in the hopper.`,
+        meter: s => [['Sensor output', V(s.hopper > 0 && !s.flt.hopperEye)]] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_BACKUP', 2], ['HOPPER_OK', 3], ['DS_READY', 7]]) },
+    rinser: { nozzle: { name: 'Air knife', actions: [['clean', 'Clean the nozzle slot'], ['replace', 'Replace the valve']],
+        look: s => s.flt.nozzle ? 'The air slot is caked with label glue and dust. When the valve opens you hear it click, but only a weak puff comes out.' : 'The slot is clean; you feel a strong blast when a bottle passes.',
+        meter: s => [['Valve coil', V(s.out[1])], ['Air at the knife', s.out[1] && !s.flt.nozzle ? '4.5 bar' : s.out[1] ? '0.3 bar' : '0 bar']] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_RINSE', 2], ['AIR_OK', 3], ['DS_READY', 7]]) },
+    filler: { loadcell: { name: 'Fill station load cell', actions: [['calibrate', 'Zero and calibrate'], ['replace', 'Replace the load cell']],
+        look: s => s.flt.drift ? 'With no bottle on it, the scale display reads 40 g.' : 'With no bottle on it, the scale display reads 0 g.',
+        meter: s => [['WEIGHT now (I:1.0)', s.analog()[0] + ' g'], ['Test weight 500 g reads', s.flt.drift ? '540 g' : '500 g']] },
+      valve: { name: 'Fill valve', actions: [['replace', 'Replace the valve seal'], ['clean', 'Clean the valve']],
+        look: s => s.flt.drip ? 'Drink keeps dripping from the valve tip for a second after it closes. The seal is worn.' : 'The valve snaps shut with no drips.',
+        meter: s => [['Valve coil', V(s.out[1])]] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_FILL', 2], ['SIZE_1L', 3], ['DS_READY', 7]]) },
+    capper: { capchute: { name: 'Cap chute', actions: [['clear', 'Clear the chute']],
+        look: s => s.flt.chute ? 'One cap is stuck sideways at the bottom of the chute. The rest are queued behind it.' : `Caps slide down freely. About ${s.caps} left.`,
+        meter: s => [['Chute sensor CAP_OK', V(s.caps > 0 && !s.flt.chute)]] },
+      chuck: { name: 'Capping chuck and clutch', actions: [['replace', 'Replace the clutch'], ['adjust', 'Adjust the torque']],
+        look: s => s.flt.clutch ? 'The clutch plates are glazed and worn. It slips before the cap is tight; you can turn caps by hand afterwards.' : 'The clutch grips and the caps are tight.',
+        meter: s => [['TORQUE_OK switch', V(s.inputs()[4])], ['Cap torque (test bottle)', s.flt.clutch ? '0.6 N·m (spec 1.8)' : '1.8 N·m']] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_CAP', 2], ['CAP_OK', 3], ['TORQUE_OK', 4], ['DS_READY', 7]]) },
+    blabeler: { pulsesw: { name: 'Timing screw prox', actions: [['adjust', 'Adjust the prox'], ['replace', 'Replace the prox']],
+        look: s => s.flt.pulse ? 'The prox has backed out of its bracket. It sits 12 mm from the screw flight, too far to see it.' : 'The prox is 2 mm from the screw and its LED blinks with every pocket.',
+        meter: s => [['SCREW_PULSE output', V(s.inputs()[4])], ['LED', s.flt.pulse ? 'Never lights' : 'Blinking']] },
+      labelhead: { name: 'Label head and web', actions: [['rethread', 'Re-thread the label web'], ['replace', 'Replace the label roll']],
+        look: s => s.flt.splice ? 'The label web is wandering side to side on the rollers. The splice tape on the new roll is crooked.' : `The web runs straight. About ${s.labels} labels left.`,
+        meter: s => [['Labels left', String(s.labels)]] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_CAM', 2], ['BAD', 3], ['SCREW_PULSE', 4], ['DS_READY', 7]]) },
+    casepacker: { gripper: { name: 'Robot gripper', actions: [['replace', 'Replace the vacuum cup'], ['clean', 'Clean the cups']],
+        look: s => s.flt.vac ? 'Two of the six vacuum cups are split. Air hisses through them.' : 'All six cups are soft and sealed.',
+        meter: s => [['Vacuum gauge', s.flt.vac ? '-0.2 bar (weak)' : '-0.7 bar']] },
+      panel: panelPart([['START', 0], ['STOP', 1], ['PE_COUNT', 2], ['PACKED', 3], ['CASES_OK', 4], ['ZONE_FULL', 5], ['DS_READY', 7]]) },
+    palletizer: PK.PARTS.k7
+  };
+  const PARTS = {}; TYPES.forEach((t, i) => { PARTS['b' + (i + 1)] = PARTS_BY_TYPE[t]; });
+  if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);
+
+  // ---------- The plant ----------
+  const LOADS = t => [{ k: 'K1', ol: 'OL1', load: 'M1', what: NAMES[t].toUpperCase() + ' CONVEYOR', rating: '0.25 kW  FLA 0.8 A', out: 'O:0/0' }]
+    .concat(t === 'palletizer' ? [{ k: 'K2', ol: 'OL2', load: 'M2', what: 'PALLET CONVEYOR', rating: '0.55 kW', out: 'O:0/2' }] : []);
+  const PLAN = PK.PLAN;
+  function machines() {
+    const line = new PK.Line(TYPES, Object.assign({ ext: PLAN.ext }, LINE));
+    line.size = 1000;
+    return TYPES.map((t, i) => ({ id: 'b' + (i + 1), kind: 'station', st: t, mod: 'bottling', name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [PLAN.place[i][0], PLAN.place[i][1]], rot: PLAN.place[i][2], turn: PLAN.turns[i] || null, link: PLAN.turns[i] ? 0 : (PLAN.ext[i] || 0),
+      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' }));
+  }
+  // Changeover: the line runs one bottle size at a time (set on the central HMI)
+  function changeover(line, size) { line.size = size; const f = line.stations.find(s => s.type === 'filler'); if (f) f.sizeSel = size; }
+  const counters = PK.counters, runningOK = PK.runningOK;
+  // HUD / HMI readout rows for each machine
+  function readout(m) {
+    const s = m.sim, L = m.line, rows = [];
+    if (m.st === 'unscrambler') rows.push(['Bottles in hopper', s.hopper, s.hopper < 60 ? 'warm' : ''], ['Bottle size', (L.size === 1000 ? '1 L' : '500 ml')], ['Spilled', s.spills, s.spills ? 'bad' : '']);
+    if (m.st === 'rinser') rows.push(['Air knife', s.out[1] ? 'Blowing' : 'Off'], ['Air used', s.runT ? Math.round(s.airT / s.runT * 100) + '% of run time' : '-']);
+    if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']); }
+    if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
+    if (m.st === 'blabeler') rows.push(['Labels left', s.labels, s.labels < 80 ? 'warm' : ''], ['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 8).map(b => b ? '1' : '0').join('') : '-']);
+    if (m.st === 'casepacker') rows.push(['Cases left', s.cases, s.cases < 10 ? 'warm' : ''], ['Bottles counted', m.plc ? m.plc.C[0].acc : 0]);
+    return rows;
+  }
+
+  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.PLCF = Object.assign(root.PLCF || {}, api);
+  if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }
+})(typeof window !== 'undefined' ? window : globalThis);

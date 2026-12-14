@@ -1,0 +1,244 @@
+#!/usr/bin/env node
+// Runs every check on PLC Factory and prints one line per check, then a summary.
+//
+//   node run-all.js                 everything except the browser (about 10 minutes)
+//   node run-all.js --quick         work orders and build bay jobs only (seconds)
+//   node run-all.js --browser       everything, plus the game in a headless browser
+//   node run-all.js --only=faults   one or more groups: wo, build, faults, lines, browser (comma-separated)
+//   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
+//
+// Exit code 0 = everything passed. Anything else = at least one check failed (or the browser test could not run).
+'use strict';
+const path = require('path');
+const P = require('./load.js');
+const F = P.faults;
+
+const args = process.argv.slice(2);
+const opt = k => { const a = args.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : null; };
+const ONLY = opt('only') ? opt('only').split(',') : null;
+const PLANT = opt('plant');
+const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines')) && (g !== 'browser' || args.includes('--browser')));
+const wantPlant = p => !PLANT || PLANT === p;
+
+const results = [];
+function check(group, name, pass, note) {
+  results.push({ group, name, pass: !!pass, note: note || '' });
+  console.log(`${pass ? 'ok  ' : 'FAIL'}  ${group.padEnd(15)} ${String(name).padEnd(30)} ${note || ''}`);
+}
+const pct = x => Math.round((x || 0) * 100) + '%';
+const firstFail = r => (r.lines.find(l => !l.pass) || {}).text || '';
+const time = (label, fn) => { const t0 = Date.now(); fn(); console.log(`      (${label}: ${((Date.now() - t0) / 1000).toFixed(0)} s)\n`); };
+
+// ---------- I/O signature: what a tech would see change on a machine's PLC (bits on/off, how often they switch, analog averages) ----------
+function sigNew() { return { n: 0, on: {}, rise: {}, prev: {}, sum: {} }; }
+function sigAdd(s, plc) {
+  s.n++;
+  for (const [k, arr] of [['I:0/', plc.I], ['O:0/', plc.O]]) for (let i = 0; i < 16; i++) {
+    const key = k + i, v = !!arr[i];
+    s.on[key] = (s.on[key] || 0) + (v ? 1 : 0);
+    if (v && !s.prev[key]) s.rise[key] = (s.rise[key] || 0) + 1;
+    s.prev[key] = v;
+  }
+  for (let i = 0; i < 8; i++) { s.sum['I:1.' + i] = (s.sum['I:1.' + i] || 0) + (plc.AI[i] || 0); s.sum['O:1.' + i] = (s.sum['O:1.' + i] || 0) + ((plc.AO && plc.AO[i]) || 0); }
+}
+// what is different on the broken machine's I/O compared with a normal run ('' = nothing a tech could see)
+function sigDiff(normal, broken) {
+  const out = [];
+  for (const key in normal.on) {
+    const fa = normal.on[key] / normal.n, fb = (broken.on[key] || 0) / broken.n;
+    if (Math.abs(fa - fb) > 0.1) out.push(`${key} on ${pct(fb)} of the time, normally ${pct(fa)}`);
+    const ra = normal.rise[key] || 0, rb = broken.rise[key] || 0;
+    if (Math.abs(ra - rb) >= Math.max(5, 0.3 * Math.max(ra, rb))) out.push(`${key} switched on ${rb} times, normally ${ra}`);
+  }
+  for (const key in normal.sum) {
+    const ma = normal.sum[key] / normal.n, mb = (broken.sum[key] || 0) / broken.n;
+    if (Math.abs(ma - mb) > Math.max(0.5, 0.05 * Math.abs(ma))) out.push(`${key} averaged ${mb.toFixed(1)}, normally ${ma.toFixed(1)}`);
+  }
+  return out.slice(0, 2).join('; ');
+}
+
+// ---------- Work orders: the answer must pass, the starting program must fail ----------
+function testWO(w, prog, m) {
+  return w.test.kind === 'run' ? P.runSimTest(prog, w.test, w.test.Sim || m.Sim) : P.runTest(prog, w.test, m.init);
+}
+function trainingWOs() {
+  for (const m of P.TRAINING_CELLS) {
+    P.configure(m.io);
+    m.wos.forEach((w, i) => {
+      const r = testWO(w, w.answer, m);
+      check('training WO', `${w.num} ${m.id}`, r.pass, r.pass ? w.title : 'answer fails: ' + firstFail(r));
+      // The starting point is the starter program, or (for later work orders on a cell) the previous answer.
+      const start = w.starter || (i > 0 ? m.wos[i - 1].answer : null);
+      if (start) { const r0 = testWO(w, start, m); check('training WO', `${w.num} start`, !r0.pass, r0.pass ? 'the starting program already passes' : 'fails as it should: ' + firstFail(r0)); }
+    });
+  }
+}
+function plantWOs() {
+  for (const [name, MOD] of Object.entries(P.PLANT_MODS)) {
+    if (!wantPlant(name)) continue;
+    for (const t of MOD.TYPES) {
+      P.configure(MOD.ioFor(t));
+      for (const w of MOD.WO[t]) {
+        const r = P.runSimTest(w.answer, w.test, w.test.Sim);
+        check('plant WO', `${w.num} ${name}/${t}`, r.pass, r.pass ? w.title : 'answer fails: ' + firstFail(r));
+        if (w.starter) { const r0 = P.runSimTest(w.starter, w.test, w.test.Sim); check('plant WO', `${w.num} start`, !r0.pass, r0.pass ? 'the starter already passes' : 'fails as it should: ' + firstFail(r0)); }
+      }
+    }
+  }
+}
+
+// ---------- Build bay jobs (Training center cell 7) ----------
+function buildJobs() {
+  const B = P.buildCore;
+  const lay = spec => {
+    const L = B.emptyLayout();
+    for (const [t, s] of spec) { const e = B.addPart(L, t, s); if (e) throw new Error('layout: ' + e); }
+    let i = 0, o = 0;
+    for (const pt of B.points(L)) B.wire(L, pt.key, pt.io === 'I' ? 'I:0/' + (i++) : 'O:0/' + (o++));
+    return L;
+  };
+  const cases = { b1: [['pbs'], ['stack'], ['gate', 7], ['pe', 7]], b2: [['pbs'], ['pusher', 8], ['pe', 8]], b3: [['pbs'], ['stack'], ['dropper', 6], ['pe', 7]] };
+  for (const j of P.BUILD_JOBS) {
+    if (!cases[j.id]) { check('build job', j.num, false, 'no test layout for this job: add one to cases in run-all.js'); continue; }
+    const L = lay(cases[j.id]); P.configure(B.ioFrom(L));
+    const prog = j.answerFor(L);
+    if (typeof prog === 'string') { check('build job', j.num, false, prog); continue; }
+    const r = B.runJob(prog, j, L), r0 = B.runJob({ version: 1, rungs: [] }, j, L);
+    check('build job', `${j.num} answer`, r.pass, r.pass ? j.title : firstFail(r));
+    check('build job', `${j.num} empty`, !r0.pass, r0.pass ? 'an empty program passes' : 'fails as it should');
+  }
+}
+
+// ---------- Training center breakdowns: a symptom while broken, runs again after the fix ----------
+// Each cell runs 70 s, breaks for 90 s, then gets the fix and up to 150 s to run again (the operator presses STOP,
+// RESET and START). A symptom is lost output or bad product, or something a tech would see change on the cell's I/O.
+function trainingFaults() {
+  const mk = id => { const plc = new P.PLC(); const prog = F.goodProgram(id, P); plc.load(prog); plc.mode = 'RUN'; return { id, sim: new (P.TRAINING_CELLS.find(c => c.id === id).Sim)(), plc, prog }; };
+  const run = (m, sec, ops, sig, each) => {
+    for (let i = 0; i < sec * 100; i++) {
+      const t = i / 100; if (ops) ops(m, t);
+      m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(m.sim.analog());
+      m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out())); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01);
+      if (sig) sigAdd(sig, m.plc);
+      if (each && i % 100 === 99 && each(m, t)) return true;
+    }
+    return false;
+  };
+  // the operator: press START (and RESET where there is one); the batch mixer is started again whenever it is idle
+  const startAt = ts => (m, t) => { m.sim.startHeld = ts.some(x => t >= x && t < x + 0.3); if (m.id === 'c3') m.sim.resetHeld = ts.some(x => t >= x - 0.6 && t < x - 0.3); };
+  const mixOp = (m, t) => { const idle = !m.plc.out().slice(0, 4).some(Boolean); m.sim.startHeld = idle && (t % 3) < 0.3; };
+  const afterFix = (m, t) => {
+    m.sim.stopHeld = t >= 0.5 && t < 0.8;
+    if (['c3', 'c5', 'c6'].includes(m.id)) m.sim.resetHeld = t >= 0.9 && t < 1.05;
+    if (m.id === 'c4') { if (t > 1.2) mixOp(m, t); } else m.sim.startHeld = t >= 1.1 && t < 1.4;
+  };
+  // what the player does for faults that are fixed by a setting or the program, not a part
+  const playerFix = {
+    'c2-air': m => { m.sim.air = true; },
+    'c5-accel': m => { m.sim.vfd.p.acc = 2; },
+    'c6-dwell': m => { m.plc.program.rungs.find(x => x.out.addr === 'T4:0').out.pre = 1500; },
+    'c3-short': m => { F.elec(m).f2 = false; },
+    'c2-fuse': m => { F.elec(m).f2 = false; },
+    'c4-prog': m => { m.plc.program.rungs.find(x => x.out.op === 'TON' && x.out.pre === 1000).out.pre = 10000; }
+  };
+  const normal = {};
+  for (const f of F.FAULTS) {
+    if (!P.TRAINING_CELLS.some(c => c.id === f.cell)) continue;
+    const op = f.cell === 'c4' ? mixOp : startAt([1]);
+    if (!normal[f.cell]) { P.seed(7); const n = mk(f.cell); run(n, 70, op); const c0 = F.counters(n); normal[f.cell] = sigNew(); run(n, 90, f.cell === 'c4' ? mixOp : null, normal[f.cell]); normal[f.cell].count = [c0, F.counters(n)]; }
+    P.seed(7);
+    const m = mk(f.cell);
+    run(m, 70, op);
+    const base0 = F.counters(m);
+    f.inject(m);
+    const sig = sigNew();
+    run(m, 90, f.cell === 'c4' ? mixOp : null, sig);
+    const lost = !F.runningOK(m, base0), io = sigDiff(normal[f.cell], sig);
+    f.repair(m); if (playerFix[f.id]) playerFix[f.id](m);
+    if (m.sim.ol && m.sim.ol.tripped) { run(m, 20, null); m.sim.ol.heat = 0; m.sim.resetOverload(); }
+    // after the fix: anything already damaged may still come out bad, so count from the last bad one
+    let base = F.counters(m), when = null;
+    run(m, 150, afterFix, null, (x, t) => { const c = F.counters(x); if (c.bad > base.bad) base = c; if (F.runningOK(x, base)) { when = Math.round(t); return true; } return false; });
+    const fixedFn = f.fixed ? f.fixed(m) : true;
+    check('training fault', f.id, (lost || io) && when !== null && fixedFn !== false,
+      `symptom ${lost ? 'lost output' : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${when !== null ? 'yes, ' + when + ' s' : 'NO'}`);
+  }
+}
+
+// ---------- Plant runs: a whole line with the good programs, with or without a breakdown ----------
+// Breakdown runs: start at 0.5 s, break at 120 s, fix at 300 s (plus clear jams, press RESET and START), stop at 600 s.
+function plantRun(MOD, f) {
+  P.seed(11);
+  const M = MOD.machines();
+  for (const m of M) { m.plc = new P.PLC(); m.plc.load(m.good); m.loto = { power: true }; }
+  const m = f ? M.find(x => x.id === f.cell) : M[M.length - 1];
+  const INJ = 120, REP = 300, END = 600, starts = [0.5], out = { id: f ? f.id : 'normal' };
+  let base = null;
+  out.sig = {}; for (const x of M) out.sig[x.id] = sigNew();
+  for (let i = 0; i < END * 100; i++) {
+    const t = i / 100;
+    for (const x of M) { x.sim.startHeld = starts.some(s => t > s && t < s + 0.3); x.sim.resetHeld = starts.some(s => t > s - 0.6 && t < s - 0.2); }
+    if (i === INJ * 100) { if (f) f.inject(m); out.before = MOD.counters(m); }
+    if (i === REP * 100) {
+      out.during = MOD.counters(m);
+      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; }
+      for (const x of M) x.sim.clearJam();
+      starts.push(REP + 1); base = MOD.counters(m);
+    }
+    for (const x of M) {
+      x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(x.sim.analog()); x.plc.scan(10);
+      x.sim.applyOutputs(F.elecOut(x, x.plc.out())); x.sim.setAO(x.plc.AO); x.sim.step(0.01);
+    }
+    for (const x of M) x.sim.events.length = 0;
+    if (i >= (INJ + 10) * 100 && i < REP * 100) for (const x of M) sigAdd(out.sig[x.id], x.plc);
+    if (base && MOD.counters(m).bad > base.bad) base = MOD.counters(m);
+    if (base && out.ok === undefined && MOD.runningOK(m, base)) out.ok = Math.round(t - REP);
+  }
+  out.end = MOD.counters(m);
+  out.oee = M[0].line.oee().oee;
+  out.incidents = M.reduce((a, x) => a + (x.sim.incidents || 0), 0);
+  return out;
+}
+function plants() {
+  for (const [name, MOD] of Object.entries(P.PLANT_MODS)) {
+    if (!wantPlant(name)) continue;
+    const t0 = Date.now();
+    const normal = plantRun(MOD, null);
+    if (want('lines')) check('line run', name, normal.oee >= 0.35 && normal.end.bad === 0 && normal.incidents === 0,
+      `OEE ${pct(normal.oee)}, good ${normal.end.a}, bad ${normal.end.bad}, safety incidents ${normal.incidents}`);
+    if (want('faults')) {
+      const nd = normal.during.a - normal.before.a;
+      for (const f of MOD.FAULTS) {
+        const r = plantRun(MOD, f), fd = r.during.a - r.before.a, bad = r.during.bad - r.before.bad;
+        // a symptom: less good product or bad product (while broken, or over the whole run as damaged product
+        // works its way down the line), or something a tech would see change on the broken machine's I/O
+        const lost = fd < 0.85 * nd || bad > 0 || r.end.a < 0.9 * normal.end.a || r.end.bad > normal.end.bad;
+        const io = lost ? '' : sigDiff(normal.sig[f.cell], r.sig[f.cell]);
+        check('plant fault', f.id, (lost || io) && r.ok !== undefined,
+          `symptom ${lost ? `lost output (good ${fd} vs ${nd} normally, bad +${bad})` : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${r.ok !== undefined ? 'yes, ' + r.ok + ' s' : 'NO'}`);
+      }
+    }
+    console.log(`      (${name}: ${((Date.now() - t0) / 1000).toFixed(0)} s)\n`);
+  }
+}
+
+// ---------- The game in a browser (separate script, needs playwright) ----------
+function browser() {
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'browser.js')], { stdio: 'inherit' });
+  check('browser', 'all plants', r.status === 0, r.status === 0 ? 'no page errors' : r.status === 2 ? 'could not run: playwright missing' : 'see the browser output above');
+}
+
+if (want('wo')) time('work orders', () => { if (wantPlant('training')) trainingWOs(); plantWOs(); });
+if (want('build') && wantPlant('training')) time('build bay', buildJobs);
+if (want('faults') && wantPlant('training')) time('training breakdowns', trainingFaults);
+if (want('lines') || want('faults')) plants();
+if (want('browser')) browser();
+
+const groups = {};
+for (const r of results) { const g = groups[r.group] || (groups[r.group] = { ok: 0, n: 0 }); g.n++; if (r.pass) g.ok++; }
+console.log('\nSummary');
+for (const [g, v] of Object.entries(groups)) console.log(`  ${g.padEnd(15)} ${v.ok} of ${v.n} passed`);
+const failed = results.filter(r => !r.pass);
+if (failed.length) { console.log(`\n${failed.length} FAILED:`); for (const r of failed) console.log(`  ${r.group}: ${r.name}  ${r.note}`); }
+else console.log('\nAll checks passed.');
+process.exit(failed.length ? 1 : 0);

@@ -1,0 +1,301 @@
+/* PLC Factory - shifts: breakdown calls, downtime clock, lockout/tagout, inspecting parts, score.
+ * Also the inspect and lockout panels, which work in Free play too (without faults or scoring). */
+(function (root) {
+  'use strict';
+  const P = root.PLCF, G = P.game, F = P.faults, PR = P.profiles;
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const $ = s => document.querySelector(s);
+  const toast = G.toast;
+  const prof = PR.current() || { name: 'You', diff: 'technician' };
+  const DIFF = prof.diff, LEVEL = { apprentice: 1, technician: 2, engineer: 3 }[DIFF] || 2;
+  const AIR_CELLS = { c2: true, c3: true, c5: true, c6: true };
+  const hasAirLoto = m => m.kind === 'station' ? (m.air !== undefined ? m.air : m.st !== 'palletizer') : !!AIR_CELLS[m.id];
+  // Plant levels bring their own breakdowns and their own idea of "running again"
+  const MOD = G.MOD || null, PACKED = !!MOD;
+  const FL = PACKED ? MOD.FAULTS : F.FAULTS;
+  const CNT = m => m.kind === 'station' ? MOD.counters(m) : F.counters(m);
+  const RUNOK = (m, b) => m.kind === 'station' ? MOD.runningOK(m, b) : F.runningOK(m, b);
+  const AGAIN = (m, b) => CNT(m).bad > b.bad;
+  const fmt = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+  // ---------- Panels (inspect a part, lockout at the disconnect) ----------
+  const panel = document.createElement('div'); panel.id = 'inspect'; panel.hidden = true; panel.setAttribute('role', 'dialog');
+  document.body.appendChild(panel);
+  let view = null; // { kind: 'part'|'loto', m, part }
+  function openPanel(v) {
+    view = v; panel.hidden = false; panel.innerHTML = '';
+    if (document.pointerLockElement) document.exitPointerLock();
+    G.clearKeys(); render();
+  }
+  function close() { view = null; panel.hidden = true; panel.innerHTML = ''; }
+
+  function lotoLine(m) {
+    const L = m.loto;
+    return L.lock ? `<span class="lk ok">Locked out by ${esc(L.who)}${hasAirLoto(m) ? (L.dumped ? ', air dumped' : ', <b>air NOT dumped</b>') : ''}${L.tried ? ', try-out done' : ''}</span>`
+      : L.power ? '<span class="lk bad">Live: not locked out</span>' : '<span class="lk warn">Power off, but no lock on it</span>';
+  }
+
+  let lastActs = '', lastInfo = '';
+  function render() {
+    if (!view) return;
+    const { info, acts } = build();
+    if (!panel.firstChild) { panel.innerHTML = '<div class="ip-info"></div><div class="ip-acts"></div>'; lastActs = lastInfo = ''; }
+    if (info !== lastInfo) { panel.querySelector('.ip-info').innerHTML = info; lastInfo = info; }
+    if (acts !== lastActs) { panel.querySelector('.ip-acts').innerHTML = acts; lastActs = acts; }
+  }
+  function build() {
+    const m = view.m;
+    if (view.kind === 'loto') {
+      const L = m.loto, air = hasAirLoto(m);
+      const step = (done, txt) => `<li class="${done ? 'y' : ''}">${done ? '✓' : '○'} ${txt}</li>`;
+      return { info: `<div class="ih2"><b>${esc(m.short)} main disconnect</b><button class="x" data-x aria-label="Close">✕</button></div>
+        <p>${lotoLine(m)}</p>
+        <ol class="loto">
+          ${step(!m.plc.out().slice(0, 9).some(Boolean) || !L.power, 'Stop the machine (STOP button).')}
+          ${step(!L.power, 'Turn the main disconnect OFF.')}
+          ${air ? step(L.dumped, 'Open the air dump valve next to it, to vent the air.') : ''}
+          ${step(L.lock, 'Put your own lock and tag on the handle.')}
+          ${step(L.tried, 'Try-out: press START and check nothing moves.')}
+        </ol>`, acts: `
+        <div class="acts2">
+          ${L.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
+            : L.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
+            : `<button class="primary" data-loto="lock">Put my lock and tag on</button><button data-loto="on">Turn back ON</button>`}
+        </div>
+        <p class="help">Only the person who put a lock on takes it off. When the work is done: remove your lock, close the air dump valve, turn the power on, then restart with START.</p>` };
+    }
+    const part = F.PARTS[m.id][view.part], s = m.sim;
+    const sh = SH.active;
+    return { info: `<div class="ih2"><b>${esc(part.name)}</b> <small>${esc(m.short)}</small><button class="x" data-x aria-label="Close">✕</button></div>
+      <h4>You look closely</h4><p>${esc(part.look(s, m))}</p>
+      <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>
+      ${sh ? `<h4>Work on it</h4><p class="small">${lotoLine(m)}</p>` : ''}`,
+      acts: sh ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
+        : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>' };
+  }
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !view) return;
+    if (b.dataset.x !== undefined) return close();
+    const m = view.m, L = m.loto;
+    if (b.dataset.loto && P.sound) P.sound.play(/lock/.test(b.dataset.loto) ? 'lock' : 'clunk', m);
+    if (b.dataset.loto === 'off') { L.power = false; toast(m.short + ': main disconnect OFF.'); }
+    if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. Press START to run.'); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
+    if (b.dataset.loto === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${m.short}: your lock and a tag saying "${prof.name}, do not operate" are on the disconnect.`, 'ok'); }
+    if (b.dataset.loto === 'unlock') { L.lock = false; L.tried = false; toast(m.short + ': your lock is off. The disconnect is still OFF.'); }
+    if (b.dataset.fix) doFix(m, view.part, b.dataset.fix);
+    render();
+  });
+
+  // ---------- Shift ----------
+  const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false };
+  P.shift = SH;
+  const COUNTS = { 1: 2, 2: 3 + (Math.random() < 0.5 ? 1 : 0), 3: 5 };
+  function plan() {
+    const pool = FL.filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5);
+    const n = Math.min(COUNTS[LEVEL], pool.length), chosen = [];
+    // Spread cells out: avoid the same cell twice in a row where possible
+    while (chosen.length < n && pool.length) {
+      const i = pool.findIndex(f => !chosen.length || f.cell !== chosen[chosen.length - 1].cell);
+      chosen.push(pool.splice(i < 0 ? 0 : i, 1)[0]);
+    }
+    const first = 40, last = SH.len - 200, gap = n > 1 ? (last - first) / (n - 1) : 0;
+    chosen.forEach((f, i) => {
+      let at = first + i * gap + (Math.random() - 0.5) * gap * 0.3;
+      if (LEVEL === 3 && i === 2) at = SH.calls[1].at + 15; // two at once
+      SH.calls.push({ n: i + 1, f, at: Math.max(25, at), state: 'pending', down: 0, wrong: 0, hint: false });
+    });
+    // The mixer program edit only makes sense once; keep the list in time order
+    SH.calls.sort((a, b) => a.at - b.at).forEach((c, i) => c.n = i + 1);
+  }
+
+  function penalty(pts, why, incident) {
+    SH.score -= pts;
+    if (incident) SH.incidents.push(why); else SH.penalties.push(why);
+    P.sound && P.sound.play('bad');
+    toast((incident ? 'INCIDENT: ' : '') + why + (pts ? ` (−${pts} points)` : ''), 'warn');
+  }
+  const noted = {};
+  function note(m, key, msg) { if (noted[m.id + key]) return; noted[m.id + key] = 1; toast(msg, 'warn'); }
+
+  // Lockout check before hands go in. Returns false when the work is blocked.
+  function work(m) {
+    const L = m.loto, safe = L.lock && (!hasAirLoto(m) || L.dumped);
+    if (!safe) {
+      const what = !L.lock ? 'Lock out the main disconnect first' : 'Dump the air first (air dump valve)';
+      if (LEVEL === 1) { toast(`${what}. Hands go into a machine only when it is locked out: OFF, air dumped, your lock on, then try START.`, 'warn'); return false; }
+      if (LEVEL === 2) { penalty(100, `${m.short}: you tried to work on a live machine. ${what}.`); return false; }
+      penalty(300, `${m.short}: hands in a machine that was not locked out.`, true); return false;
+    }
+    if (!L.tried) {
+      if (LEVEL === 1) toast('Tip: after locking out, press START once to prove nothing moves (the try-out). Real techs never skip it.', 'warn');
+      else if (LEVEL === 2) penalty(50, `${m.short}: you skipped the try-out.`);
+      else penalty(150, `${m.short}: no try-out before starting work.`, true);
+      L.tried = true; // only counted once per lockout
+    }
+    return true;
+  }
+  function wasted(m, what) {
+    const open = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id);
+    if (open) open.wrong++;
+    if (LEVEL === 1) toast(`Nothing changed. ${what ? what[0].toUpperCase() + what.slice(1) + ' was' : 'That part was'} fine. Look and measure before you replace things.`);
+    else { penalty(75, `${m.short}: ${what || 'that part'} was fine, and the replacement cost money and time.`); if (open && LEVEL === 3) open.extra = (open.extra || 0) + 60; }
+  }
+  function doFix(m, part, action) {
+    const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id && c.f.fix.part === part && c.f.fix.action === action);
+    const needLoto = !(call && call.f.noLockout);
+    if (needLoto && !work(m)) return;
+    if (call) {
+      call.f.repair(m);
+      repaired(call, m);
+      toast(`${m.short}: done. ${call.f.repairNote || ''} Now remove your lock, restore power and air, and restart the machine.`, 'ok');
+    } else wasted(m);
+  }
+  function repaired(call, m) {
+    call.state = 'repaired'; call.base = CNT(m);
+    if (call.f.fix.program) { m.save.plcProg = P.clone(m.plc.program); }
+  }
+
+  function inject(call) {
+    const m = G.byId(call.f.cell);
+    call.f.inject(m);
+    if (call.f.fix.program) {
+      m.save.draft = P.clone(m.plc.program); m.save.plcProg = P.clone(m.plc.program);
+      if (G.active() === m) G.editor.load(m.save.draft);
+    }
+    call.state = 'injected'; call.injT = SH.t;
+  }
+  function announce(call) {
+    call.state = 'open'; call.openT = SH.t;
+    toast(`Radio, call ${call.n}: ${call.f.call}`, 'warn'); P.sound && P.sound.play('radio');
+    renderHud(true);
+  }
+  function closeCall(call, m) {
+    call.state = 'closed'; call.closeT = SH.t; P.sound && P.sound.play('ok');
+    const down = call.down + (call.extra || 0);
+    let pts = Math.max(100, 500 - Math.round(down));
+    if (!call.wrong) pts += 100;
+    if (call.hint) pts -= 50;
+    SH.score += pts;
+    toast(`Call ${call.n} closed: ${m.short} is running again. Downtime ${fmt(down)}. +${pts} points.`, 'ok');
+    if (m.plc.hasForces()) {
+      if (LEVEL === 2) penalty(50, `${m.short}: you left a force on when you closed the call. Clear forces before you hand a machine back.`);
+      if (LEVEL === 3) penalty(200, `${m.short}: machine handed back with I/O still forced.`, true);
+    }
+    renderHud(true);
+  }
+
+  // Operator: starts every cell at the beginning of the shift, and the mixer for each batch.
+  function operator(dt) {
+    for (const m of G.MACHINES) {
+      const s = m.sim, busy = SH.calls.some(c => c.f.cell === m.id && c.state !== 'pending' && c.state !== 'closed');
+      if (SH.t < 4) {
+        if (m.id === 'c3') s.resetHeld = SH.t > 1 && SH.t < 1.3;
+        s.startHeld = SH.t > 2 && SH.t < 2.3;
+      } else if (SH.t < 4.1) { s.startHeld = false; if (m.id === 'c3') s.resetHeld = false; }
+      // Plant operators keep the consumables topped up
+      if (m.kind === 'station') { const d = P.PACK.DEFS[m.st], r = d && d.refill; if (r) { if (s[r[0]] < r[1] * 0.05) s[r[0]] = r[1]; } else { if (s.blanks < 10) s.blanks = 120; if (s.tape < 5) s.tape = 100; if (s.labels < 20) s.labels = 300; } }
+      if (m.id === 'c4' && SH.t > 6 && !busy && m.loto.power) {
+        const idle = !m.plc.out().slice(0, 4).some(Boolean);
+        m.opT = (m.opT || 0) + dt;
+        if (idle && m.opT > 4) { s.startHeld = true; m.opT = 0; m.opPress = 0.3; }
+        if (m.opPress !== undefined) { m.opPress -= dt; if (m.opPress <= 0) { s.startHeld = false; m.opPress = undefined; } }
+      }
+    }
+  }
+
+  function tick(dt) {
+    if (!SH.active || !SH.started || SH.over || P.paused) return;
+    SH.t += dt;
+    operator(dt);
+    for (const c of SH.calls) {
+      const m = G.byId(c.f.cell);
+      if (c.state === 'pending' && SH.t >= c.at) {
+        if (SH.calls.some(o => o !== c && o.f.cell === c.f.cell && (o.state === 'open' || o.state === 'injected' || o.state === 'repaired'))) c.at += 30;
+        else inject(c);
+      }
+      if (c.state === 'injected' && SH.t - c.injT > 10) announce(c);
+      if (c.state === 'open' || c.state === 'repaired') c.down += dt;
+      if (c.state === 'open' && c.f.fixed && c.f.fixed(m)) { repaired(c, m); toast(`${m.short}: that looks fixed. Restart the machine and check it runs.`, 'ok'); }
+      // Product already spoiled before the fix (a half-mixed batch, a box in flight) should not keep the call open forever
+      if (c.state === 'repaired' && AGAIN(m, c.base)) c.base = CNT(m);
+      if (c.state === 'repaired' && m.loto.power && !m.loto.lock && RUNOK(m, c.base)) closeCall(c, m);
+    }
+    if (SH.t >= SH.len) endShift();
+  }
+
+  // ---------- HUD ----------
+  const hud = document.createElement('div'); hud.className = 'hud shifthud'; hud.hidden = !SH.active;
+  document.querySelector('.stage').appendChild(hud);
+  let hudOpen = !matchMedia('(max-height: 520px)').matches, lastHud = '';
+  function renderHud(force) {
+    if (!SH.active) return;
+    const open = SH.calls.filter(c => c.state === 'open' || c.state === 'repaired');
+    const done = SH.calls.filter(c => c.state === 'closed').length;
+    const html = `<div class="sh-top" data-tog><b>Shift ${fmt(SH.len - SH.t)}</b><span>Score ${SH.score}</span><span>Calls ${done}/${SH.calls.length}</span>${open.length ? `<span class="sh-alert">${open.length} down</span>` : '<span class="sh-ok">All running</span>'}</div>
+      ${hudOpen ? open.map(c => `<div class="sh-call ${c.state}"><b>Call ${c.n} · ${G.byId(c.f.cell).short}</b> <span class="dt">${fmt(c.down + (c.extra || 0))} down</span>
+        <p>${esc(c.f.call)}</p>${c.state === 'repaired' ? '<p class="small ok">Repaired. Restore power and restart; the call closes once it runs well.</p>' : ''}
+        ${LEVEL === 1 || c.hint ? `<p class="small hint">${esc(c.f.hint)}</p>` : LEVEL === 2 ? `<button data-hint="${c.n}">Hint (−50)</button>` : ''}</div>`).join('') : ''}`;
+    if (force || html !== lastHud) { hud.innerHTML = html; lastHud = html; }
+  }
+  hud.addEventListener('click', e => {
+    if (e.target.closest('[data-tog]')) { hudOpen = !hudOpen; renderHud(true); return; }
+    const b = e.target.closest('[data-hint]'); if (!b) return;
+    const c = SH.calls.find(x => x.n === +b.dataset.hint); if (c) { c.hint = true; renderHud(true); }
+  });
+
+  // ---------- End of shift ----------
+  const RANKS = [[0, 'Apprentice'], [3, 'Technician'], [6, 'Senior technician'], [10, 'Controls tech']];
+  function endShift() {
+    SH.over = true;
+    const closed = SH.calls.filter(c => c.state === 'closed'), missed = SH.calls.filter(c => c.state !== 'closed' && c.state !== 'pending');
+    missed.forEach(() => { SH.score -= 200; });
+    for (const m of G.MACHINES) if (m.loto.lock) { SH.score -= 100; SH.penalties.push(m.short + ': your lock was still on at the end of the shift.'); }
+    const down = SH.calls.reduce((a, c) => a + c.down + (c.extra || 0), 0);
+    // Plant shifts: the line's OEE is worth up to 500 points
+    const LN = G.LINE, oee = LN ? LN.oee().oee : null, oeePts = LN ? Math.round(oee * 500) : 0;
+    SH.score += oeePts;
+    const max = SH.calls.length * 600 + (LN ? 400 : 0), ratio = max ? SH.score / max : 1;
+    const grade = SH.incidents.length ? 'D' : ratio >= 0.8 ? 'A' : ratio >= 0.6 ? 'B' : ratio >= 0.35 ? 'C' : 'D';
+    const save = G.save, car = save.career = save.career || { shifts: 0, good: 0, best: 0, total: 0 };
+    car.shifts++; car.total += Math.max(0, SH.score); car.best = Math.max(car.best, SH.score); if (grade === 'A' || grade === 'B') car.good++;
+    car.rank = RANKS.filter(([n]) => car.good >= n).pop()[1];
+    G.persist();
+    P.paused = true;
+    const box = document.createElement('div'); box.id = 'shiftend';
+    box.innerHTML = `<div class="mbox"><h1 class="logo">Shift <span>over</span></h1>
+      <div class="grade g${grade}">${grade}</div>
+      <table class="meter"><tr><td>Calls fixed</td><td><b>${closed.length} of ${SH.calls.length}</b></td></tr>
+      <tr><td>Total downtime</td><td><b>${fmt(down)}</b></td></tr>
+      ${LN ? `<tr><td>Line OEE</td><td><b>${Math.round(oee * 100)}%</b>, ${LN.stats.good} good cases, ${LN.stats.pallets} pallets (+${oeePts} points)</td></tr>` : ''}
+      <tr><td>Safety incidents</td><td><b>${SH.incidents.length}</b></td></tr>
+      <tr><td>Score</td><td><b>${SH.score}</b></td></tr>
+      <tr><td>Rank (${PR.DIFFS[DIFF].name})</td><td><b>${car.rank}</b>, ${car.good} good shift${car.good === 1 ? '' : 's'}</td></tr></table>
+      ${SH.incidents.concat(SH.penalties).length ? `<h3>Notes from your supervisor</h3><ul>${SH.incidents.concat(SH.penalties).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>Clean shift. No safety problems.</p>'}
+      ${missed.length ? `<p>Still broken when you left: ${missed.map(c => esc(G.byId(c.f.cell).short + ', ' + c.f.title.toLowerCase())).join('; ')}.</p>` : ''}
+      <div class="mrow"><button class="primary big" id="se-again">Another shift</button><button class="big" id="se-menu">Main menu</button></div></div>`;
+    document.body.appendChild(box);
+    box.querySelector('#se-again').onclick = () => { try { sessionStorage.setItem('plcfactory.boot', 'play'); } catch (e) { /* ignore */ } location.reload(); };
+    box.querySelector('#se-menu').onclick = () => { PR.setMode('free'); try { sessionStorage.setItem('plcfactory.boot', 'menu'); } catch (e) { /* ignore */ } location.reload(); };
+  }
+
+  // ---------- Loop ----------
+  let last = performance.now(), uiT = 0;
+  function loop(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    tick(dt);
+    uiT += dt;
+    if (uiT > 0.25) { uiT = 0; renderHud(); if (view) render(); }
+    requestAnimationFrame(loop);
+  }
+  if (SH.active) { plan(); document.body.classList.add('onshift'); }
+  requestAnimationFrame(loop);
+
+  P.shiftUI = {
+    inspect(m, part) { if (F.PARTS[m.id] && F.PARTS[m.id][part]) openPanel({ kind: 'part', m, part }); },
+    loto(m) { openPanel({ kind: 'loto', m }); },
+    isOpen: () => !!view, close,
+    doFix: (m, part, action) => doFix(m, part, action), lotoLine, level: LEVEL, work, wasted,
+    start() { if (!SH.active || SH.started) return; SH.started = true; toast(PACKED ? `Plant shift started, ${PR.DIFFS[DIFF].name}. The operators are starting the line. Keep it running for 15 minutes: you are scored on the calls and on the line's OEE.` : `Shift started, ${PR.DIFFS[DIFF].name}. The operators are starting every cell. Keep them running for 15 minutes.`, 'ok'); renderHud(true); },
+    endNow: endShift
+  };
+})(window);

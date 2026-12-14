@@ -1,0 +1,140 @@
+/* PLC Factory - HMI screens. One central HMI in the control room (plant overview and alarms),
+ * and one HMI on each machine (status, counters, I/O lamps, alarms, soft buttons).
+ */
+(function (root) {
+  'use strict';
+  const P = root.PLCF;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const G = () => P.game;
+  const el = document.createElement('div'); el.id = 'hmi'; el.hidden = true; document.body.appendChild(el);
+  let view = null, fromCentral = false, timer = null;
+
+  // Classify a machine for the HMI
+  const MOTOR = /motor|conveyor|contactor|vfd|drive|agitator|pump|tunnel/i;
+  function state(m) {
+    const s = m.sim, plc = m.plc;
+    if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
+    if (plc.mode !== 'RUN') return { k: 'prog', t: 'PLC in PROG' };
+    const call = P.shift && P.shift.calls && P.shift.calls.find(c => c.state === 'open' && c.f.cell === m.id);
+    const red = s.lights && s.lights.length > 1 && s.lights[s.lights.length - 1];
+    if (call || red) return { k: 'fault', t: call ? 'Breakdown' : 'Faulted' };
+    if (s.jam) return { k: 'fault', t: 'Jammed' };
+    if (m.st === 'wrapper' && s.out[2] && !s.v && s.temp < 150 && plc.B[0]) return { k: 'wait', t: 'Heating up' };
+    const out = plc.out(), io = m.io;
+    const ls = s.lineState ? s.lineState() : null;
+    if (ls && (out[0] || m.st === 'erector')) return { k: 'wait', t: ls === 'blocked' ? 'Blocked' : 'Starved' };
+    const run = Object.keys(io).some(a => /^O:0\//.test(a) && MOTOR.test(io[a].desc + ' ' + io[a].tag) && out[+a.split('/')[1]]);
+    return run ? { k: 'run', t: 'Running' } : { k: 'idle', t: 'Stopped' };
+  }
+  const alarms = () => (G().alarms || []);
+  const time = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+  function open(m) {
+    fromCentral = !m; view = m || null;
+    if (document.pointerLockElement) document.exitPointerLock();
+    G().clearKeys();
+    el.hidden = false; document.body.classList.add('hmiopen');
+    frame(); live();
+    clearInterval(timer); timer = setInterval(live, 400);
+  }
+  function close() { el.hidden = true; document.body.classList.remove('hmiopen'); clearInterval(timer); timer = null; }
+  const isOpen = () => !el.hidden;
+
+  function frame() {
+    const plant = P.plant ? P.plant.current() : { name: 'Plant' };
+    if (!view) {
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
+        <div class="hm-body"><div id="hm-live"></div></div>`;
+    } else {
+      const m = view;
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span>${fromCentral ? '<button id="hm-back">← Plant overview</button>' : ''}<button id="hm-close" class="primary">Close</button></div>
+        <div class="hm-body"><div id="hm-live"></div>
+        <div class="hm-soft"><button class="hm-start" data-soft="start">START</button><button class="hm-stop" data-soft="stop">STOP</button><button class="hm-reset" data-soft="reset">RESET</button>
+          <span class="sp"></span><button id="hm-ackm">Acknowledge</button><button id="hm-term">Terminal</button><button id="hm-panel">Control panel</button><button id="hm-prints">Prints</button>${fromCentral ? '<button id="hm-walk">Walk there</button>' : ''}</div>
+        <p class="hm-note">START, STOP and RESET here press the same inputs as the pushbuttons at the machine.</p></div>`;
+    }
+    bind();
+  }
+
+  function live() {
+    if (!isOpen()) return;
+    const box = $('#hm-live'); if (!box) return;
+    let html;
+    if (!view) {
+      const M = G().MACHINES, A = alarms();
+      html = `<div class="hm-line">${M.map((m, i) => { const st = state(m), rows = G().readout(m).slice(0, 3), n = A.filter(a => a.m === m.id && !a.ack).length;
+        return `${i ? '<span class="hm-arrow">→</span>' : ''}<button class="hm-tile ${st.k}" data-mach="${m.id}"><span class="hm-st">${st.t}</span><b>${esc(m.short)}</b><small>${esc(m.name.replace(/^[^:]*:\s*/, ''))}</small>
+          <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${n ? `<span class="hm-badge">${n} alarm${n > 1 ? 's' : ''}</span>` : ''}</button>`; }).join('')}</div>
+        ${oeePanel()}<h3>Alarms</h3>${alarmTable(A)}`;
+    } else {
+      const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out();
+      const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
+      const ins = Object.keys(io).filter(a => /^I:0\//.test(a)).sort(), outs = Object.keys(io).filter(a => /^O:0\//.test(a)).sort();
+      html = `<div class="hm-mach"><div class="hm-stbig ${st.k}">${st.t}</div>
+        <div class="hm-cols"><div><h3>Status</h3><dl class="hm-ro">${G().readout(m).map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl></div>
+        <div><h3>Inputs</h3>${ins.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div>
+        <div><h3>Outputs</h3>${outs.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div></div>
+        ${trend(m)}<h3>Alarms</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
+    }
+    if (html !== box._last) { box.innerHTML = html; box._last = html; }
+  }
+  el.addEventListener('click', e => { const b = e.target.closest('[data-mach]'); if (b) { view = G().byId(b.dataset.mach); frame(); live(); } });
+  // Recipe / changeover (bottling: one bottle size at a time)
+  function recipePanel(L) {
+    const MOD = G().MOD; if (!MOD || !MOD.changeover) return '';
+    const sz = L.size || 1000;
+    return `<h3>Recipe</h3><div class="hm-recipe">Bottle size: <button data-size="1000" class="${sz === 1000 ? 'primary' : ''}">1 litre</button><button data-size="500" class="${sz === 500 ? 'primary' : ''}">500 ml</button>
+      <small>Changeover: stop the unscrambler and let the line run empty first. The filler's SIZE_1L input follows this choice.</small></div>`;
+  }
+  el.addEventListener('click', e => { const b = e.target.closest('[data-size]'); const L = G().LINE; if (b && L && G().MOD && G().MOD.changeover) { G().MOD.changeover(L, +b.dataset.size); G().toast('Recipe changed to ' + (+b.dataset.size === 1000 ? '1 litre' : '500 ml') + ' bottles.', 'ok'); const bx = $('#hm-live'); if (bx) bx._last = null; live(); } });
+  // Trend of the unit's key value over the last 4 minutes (water plant)
+  function trend(m) {
+    const MOD = G().MOD, d = m.sim.trend; if (!MOD || !MOD.TREND_LABEL || !d || d.length < 2) return '';
+    const [name, unit, lo, hi] = MOD.TREND_LABEL[m.st], W = 600, H = 120, n = 240;
+    const pts = d.map((v, i) => `${(W - (d.length - 1 - i) * W / n).toFixed(1)},${(H - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * H).toFixed(1)}`).join(' ');
+    const grid = [0.25, 0.5, 0.75].map(f => `<line x1="0" x2="${W}" y1="${H * f}" y2="${H * f}" stroke="#33414d"/>`).join('');
+    return `<h3>Trend: ${esc(name)} (${esc(unit)}), last 4 minutes</h3><svg class="hm-trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}<polyline points="${pts}" fill="none" stroke="#ffd23f" stroke-width="2"/></svg>
+      <p class="hm-note">Top of the chart ${hi} ${esc(unit)}, bottom ${lo}. Now ${(+d[d.length - 1]).toFixed(2)} ${esc(unit)}.</p>`;
+  }
+  // Line performance (plants with a linked line)
+  function oeePanel() {
+    const L = G().LINE; if (!L) return '';
+    const LB = L.opts.labels || {}, o = L.oee(), st = L.stats, mins = Math.floor(o.run / 60), secs = Math.floor(o.run % 60);
+    return `<h3>Line performance</h3><div class="hm-oee"><div><small>OEE</small><b>${Math.round(o.oee * 100)}%</b></div><div><small>Run time</small><b>${mins}:${String(secs).padStart(2, '0')}</b></div>
+      ${LB.good ? `<div><small>${esc(LB.good)}</small><b>${o.good}</b></div><div><small>${esc(LB.ideal)}</small><b>${Math.floor(o.ideal)}</b></div></div><p class="hm-note">${esc(LB.note)}</p>` : `
+      <div><small>Good ${esc(LB.items || 'cases')}</small><b>${st.good}</b></div><div><small>Target pace</small><b>${Math.floor(o.ideal)}</b></div><div><small>Full ${esc(LB.units || 'pallets')}</small><b>${st.pallets}</b></div>
+      <div><small>Rejected / bad</small><b>${st.rejected} / ${st.bad}</b></div><div><small>Crushed / dropped</small><b>${st.crushed || 0} / ${st.dropped}</b></div></div>
+      ${recipePanel(L)}<p class="hm-note">OEE here is good ${esc(LB.items || 'cases')} against the ideal pace of one ${esc(LB.item || 'case')} every ${L.opts.ideal || (P.PACK ? P.PACK.K.IDEAL_S : 7)} s since the line first started. Starved and blocked machines, jams and rejects all pull it down.</p>`}`;
+  }
+  // Start the line from the end back to the start, so each machine sees the next one ready
+  function lineCmd(a) {
+    const M = G().MACHINES.slice().reverse();
+    M.forEach((m, i) => setTimeout(() => { G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 250); }, i * 120));
+  }
+  function alarmTable(A) {
+    if (!A.length) return '<p class="hm-none">No alarms.</p>';
+    return `<table class="hm-al"><tr><th>Time</th><th>Machine</th><th>Alarm</th></tr>${A.slice(-14).reverse().map(a => `<tr class="${a.ack ? 'ack' : 'new'}"><td>${time(a.t)}</td><td>${esc(a.short)}</td><td>${esc(a.text)}</td></tr>`).join('')}</table>`;
+  }
+
+  function bind() {
+    $('#hm-close').onclick = close;
+    const back = $('#hm-back'); if (back) back.onclick = () => { view = null; frame(); live(); };
+    const ls = $('#hm-lstart'); if (ls) ls.onclick = () => lineCmd('start');
+    const lp = $('#hm-lstop'); if (lp) lp.onclick = () => lineCmd('stop');
+    const ack = $('#hm-ack'); if (ack) ack.onclick = () => { alarms().forEach(a => a.ack = true); live(); };
+    if (!view) return;
+    const m = view;
+    el.querySelectorAll('[data-soft]').forEach(b => b.onclick = () => { const a = b.dataset.soft; G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 300); });
+    $('#hm-ackm').onclick = () => { alarms().filter(a => a.m === m.id).forEach(a => a.ack = true); live(); };
+    $('#hm-term').onclick = () => { close(); G().openTerm(m); };
+    $('#hm-panel').onclick = () => { close(); P.cabinet && P.cabinet.open(m); };
+    $('#hm-prints').onclick = () => P.prints && P.prints.open(m);
+    const w = $('#hm-walk'); if (w) w.onclick = () => {
+      close(); G().setMode('walk');
+      const sc = G().scene, back = Math.abs(m.rot || 0) > 3; if (sc) Object.assign(sc.player, back ? { x: m.origin[0] - 0.5, z: m.origin[1] - 3.6, yaw: Math.PI, pitch: -0.12 } : { x: m.origin[0] + 0.5, z: m.origin[1] + 3.6, yaw: 0, pitch: -0.12 });
+    };
+  }
+
+  P.hmi = { open, close, isOpen, state };
+})(typeof window !== 'undefined' ? window : globalThis);

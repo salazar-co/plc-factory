@@ -1,0 +1,25 @@
+plugins { id 'com.android.application' }
+// Signing passwords live in ../signing.properties, which is kept out of git with the keystore.
+def sp = new Properties(); def spf = rootProject.file('signing.properties'); if (spf.exists()) spf.withInputStream { sp.load(it) }
+android {
+  namespace 'com.plcfactory.game'
+  compileSdk 34
+  defaultConfig { applicationId 'com.plcfactory.game'; minSdk 29; targetSdk 34; versionCode 17; versionName '17.0' }
+  signingConfigs { release { storeFile file('../plcfactory.keystore'); storePassword sp.getProperty('storePassword', ''); keyAlias 'plcfactory'; keyPassword sp.getProperty('keyPassword', '') } }
+  buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+  sourceSets { main { assets.srcDirs = ["$buildDir/webassets"] } }
+}
+// Copy the PC game (../plc-factory) into the app, using a local copy of three.js so it works offline.
+tasks.register('copyWeb') {
+  def src = file('../../plc-factory'), out = file("$buildDir/webassets/www")
+  inputs.dir(src); inputs.file('../three.min.js'); outputs.dir(out)
+  doLast {
+    delete out
+    copy { from(src) { include 'index.html', 'js/**' }; into out }
+    copy { from '../three.min.js'; into "$out/js" }
+    def f = new File(out, 'index.html')
+    f.text = f.text.replaceAll('https://cdnjs[^"]*three[^"]*\\.js', 'js/three.min.js').replace('<body', '<body data-app="android"')
+  }
+}
+preBuild.dependsOn copyWeb
