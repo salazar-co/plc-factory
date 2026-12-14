@@ -4,9 +4,9 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, wiring, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, wiring, power, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
-//   node run-all.js --all-circuits  run every training circuit breakdown and 4 per plant machine end to end (slow)
+//   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
 //
 // Exit code 0 = everything passed. Anything else = at least one check failed (or the browser test could not run).
@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const opt = k => { const a = args.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : null; };
 const ONLY = opt('only') ? opt('only').split(',') : null;
 const PLANT = opt('plant');
-const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring')) && (g !== 'browser' || args.includes('--browser')));
+const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring' || g === 'power')) && (g !== 'browser' || args.includes('--browser')));
 const wantPlant = p => !PLANT || PLANT === p;
 const ALLC = args.includes('--all-circuits');
 const FAULT_IDS = opt('fault') ? opt('fault').split(',') : null;
@@ -59,6 +59,51 @@ function sigDiff(normal, broken) {
     if (Math.abs(ma - mb) > Math.max(0.5, 0.05 * Math.abs(ma))) out.push(`${key} averaged ${mb.toFixed(1)}, normally ${ma.toFixed(1)}`);
   }
   return out.slice(0, 2).join('; ');
+}
+
+// After a repair: a tripped overload is left to cool, then reset (the player presses its RESET in the panel)
+function resetOverloads(m) {
+  const PW = P.power; if (!PW) return;
+  for (const b of PW.net(m).B) if (PW.tripped(m, b)) { PW.brs(m, b.n).heat = 0; PW.resetOL(m, b.n); }
+}
+// A welded contactor: the load keeps running with its output off. The operator sees it when STOP does nothing.
+function runsWhenOff(m, f) {
+  if (!f.power || f.cause !== 'weld') return '';
+  const b = P.power.net(m).B.find(x => 'pw:' + x.n === f.print); if (!b || b.outK == null) return '';
+  const o = m.plc.out().slice(); o[b.outK] = false;
+  return P.power.outputs(m, o, 0)[b.outK] ? `${b.load} keeps running with ${b.out} off` : '';
+}
+// A heater that lost a phase or an element: on, it gives only part of its heat. The operator sees it take longer to warm up.
+function heatsLess(m, f) {
+  if (!f.power) return '';
+  const b = P.power.net(m).B.find(x => 'pw:' + x.n === f.print); if (!b || b.kind !== 'heater' || b.outK == null) return '';
+  const o = m.plc.out().slice(), keep = m.sim.heatFrac; o[b.outK] = true;
+  P.power.outputs(m, o, 0); const fr = m.sim.heatFrac; m.sim.heatFrac = keep;
+  return fr < 0.99 ? `${b.load} gives only ${Math.round(fr * 100)}% of its heat` : '';
+}
+// A motor standing still (tripped, or humming on two phases) while the PLC still has its output on: the operator sees
+// the paddles stop even where the process only drifts slowly (the settling tank's flocculator)
+function stoppedWhenOn(m, f) {
+  if (!f.power) return '';
+  const b = P.power.net(m).B.find(x => 'pw:' + x.n === f.print); if (!b || b.kind !== 'motor' || b.outK == null) return '';
+  return m.plc.out()[b.outK] && !P.power.brs(m, b.n).run ? `${b.load} stands still with ${b.out} on` : '';
+}
+// The list of loads that run only now and then (power.js) must match a normal run: an overload dial set too low or a
+// dragging bearing is only made on a load that runs at least 80% of the time, or it would never trip.
+function dutyCheck(label, duty, samples) {
+  const bad = [];
+  for (const [key, on] of Object.entries(duty)) {
+    const [id, load] = key.split(':'), d = on / samples, steady = P.power.steady({ id }, { load });
+    if (steady !== (d >= 0.8)) bad.push(`${key} runs ${Math.round(d * 100)}% of the time but is ${steady ? 'not ' : ''}in the now-and-then list`);
+  }
+  check('power', 'duty ' + label, !bad.length, bad.length ? bad.slice(0, 4).join('; ') : `${Object.keys(duty).length} motors with an overload match the list in power.js`);
+}
+// 480 V breakdowns for the end-to-end runs: one per machine (all of them with --all-circuits on the training cells,
+// three per plant machine), cycling through the causes so every kind gets run somewhere
+function powerPick(m, i, all) {
+  const list = P.power.faults(m), byCause = [...new Set(list.map(f => f.cause))];
+  if (all) return list;
+  return [0].map(o => { const c = byCause[(i + o) % byCause.length]; const mine = list.filter(f => f.cause === c); return mine[(i * 5 + o) % mine.length]; }).filter(Boolean);
 }
 
 // ---------- Work orders: the answer must pass, the starting program must fail ----------
@@ -152,48 +197,62 @@ function trainingFaults() {
     const list = P.wiring.circuitFaults({ id: c.id, short: c.id, io: c.io }), loops = [...new Set(list.map(f => f.print))];
     loops.forEach((a, li) => { const mine = list.filter(f => f.print === a && f.cause !== 'conn'); if (ALLC) circ.push(...mine); else circ.push(mine[(li * 3 + ci) % mine.length]); });
   });
-  const tList = FAULT_IDS ? F.FAULTS.concat(P.TRAINING_CELLS.flatMap(c => P.wiring.circuitFaults({ id: c.id, short: c.id, io: c.io }))).filter(f => FAULT_IDS.includes(f.id)) : F.FAULTS.concat(circ);
+  const pw = P.TRAINING_CELLS.flatMap((c, i) => powerPick({ id: c.id, short: c.id, io: c.io }, i, ALLC));
+  const tList = FAULT_IDS ? F.FAULTS.concat(P.TRAINING_CELLS.flatMap(c => P.wiring.circuitFaults({ id: c.id, short: c.id, io: c.io }).concat(P.power.faults({ id: c.id, short: c.id, io: c.io })))).filter(f => FAULT_IDS.includes(f.id)) : F.FAULTS.concat(circ, pw);
   for (const f of tList) {
     if (!P.TRAINING_CELLS.some(c => c.id === f.cell)) continue;
     const op = f.cell === 'c4' ? mixOp : startAt([1]);
-    if (!normal[f.cell]) { P.seed(7); const n = mk(f.cell); run(n, 70, op); const c0 = F.counters(n); normal[f.cell] = sigNew(); run(n, 90, f.cell === 'c4' ? mixOp : null, normal[f.cell]); normal[f.cell].count = [c0, F.counters(n)]; }
+    if (!normal[f.cell]) {
+      P.seed(7); const n = mk(f.cell); run(n, 70, op); const c0 = F.counters(n); normal[f.cell] = sigNew();
+      const du = {}, B = P.power.net(n).B.filter(b => b.kind === 'motor' && b.ol); B.forEach(b => { du[n.id + ':' + b.load] = 0; });
+      run(n, 90, f.cell === 'c4' ? mixOp : null, normal[f.cell], x => { B.forEach(b => { if (P.power.brs(x, b.n).run) du[x.id + ':' + b.load]++; }); return false; });
+      normal[f.cell].count = [c0, F.counters(n)];
+      if (B.length) dutyCheck(f.cell, du, 90);
+    }
     P.seed(7);
     const m = mk(f.cell);
     run(m, 70, op);
     const base0 = F.counters(m);
     f.inject(m);
-    const sig = sigNew();
+    // a 480 V fault can take a minute to show: a motor that loses a phase while running keeps turning until its overload trips
+    if (f.power) run(m, 60, f.cell === 'c4' ? mixOp : null);
+    const base1 = f.power ? F.counters(m) : base0, sig = sigNew();
     run(m, 90, f.cell === 'c4' ? mixOp : null, sig);
-    const lost = !F.runningOK(m, base0), io = sigDiff(normal[f.cell], sig);
+    const lost = !F.runningOK(m, base1), io = sigDiff(normal[f.cell], sig) || runsWhenOff(m, f) || heatsLess(m, f) || stoppedWhenOn(m, f);
     f.repair(m); if (playerFix[f.id]) playerFix[f.id](m);
     if (f.circuit) { const e = F.elec(m); e.f2 = false; e.f3 = false; } // a shorted wire or coil also blew its fuse: the tech replaces it
     if (m.sim.ol && m.sim.ol.tripped) { run(m, 20, null); m.sim.ol.heat = 0; m.sim.resetOverload(); }
+    resetOverloads(m);
     // after the fix: anything already damaged may still come out bad, so count from the last bad one
     let base = F.counters(m), when = null;
     run(m, 150, afterFix, null, (x, t) => { const c = F.counters(x); if (c.bad > base.bad) base = c; if (F.runningOK(x, base)) { when = Math.round(t); return true; } return false; });
     const fixedFn = f.fixed ? f.fixed(m) : true;
-    check(f.circuit ? 'circuit fault' : 'training fault', f.id, (lost || io) && when !== null && fixedFn !== false,
+    check(f.power ? 'power fault' : f.circuit ? 'circuit fault' : 'training fault', f.id, (lost || io) && when !== null && fixedFn !== false,
       `symptom ${lost ? 'lost output' : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${when !== null ? 'yes, ' + when + ' s' : 'NO'}`);
   }
 }
 
 // ---------- Plant runs: a whole line with the good programs, with or without a breakdown ----------
 // Breakdown runs: start at 0.5 s, break at 120 s, fix at 300 s (plus clear jams, press RESET and START), stop at 600 s.
+const INJ_S = 120, REP_S = 300;
 function plantRun(MOD, f) {
   P.seed(11);
   const M = MOD.machines();
   for (const m of M) { m.plc = new P.PLC(); m.plc.load(m.good); m.loto = { power: true }; }
   const m = f ? M.find(x => x.id === f.cell) : M[M.length - 1];
-  const INJ = 120, REP = 300, END = 600, starts = [0.5], out = { id: f ? f.id : 'normal' };
+  const INJ = INJ_S, REP = REP_S, END = 600, starts = [0.5], out = { id: f ? f.id : 'normal' };
   let base = null;
-  out.sig = {}; for (const x of M) out.sig[x.id] = sigNew();
+  out.sig = {}; out.duty = {}; for (const x of M) out.sig[x.id] = sigNew();
   for (let i = 0; i < END * 100; i++) {
     const t = i / 100;
     for (const x of M) { x.sim.startHeld = starts.some(s => t > s && t < s + 0.3); x.sim.resetHeld = starts.some(s => t > s - 0.6 && t < s - 0.2); }
-    if (i === INJ * 100) { if (f) f.inject(m); out.before = MOD.counters(m); }
+    // a 480 V fault can take a minute to show (a motor that loses a phase while running keeps turning until its overload trips), so it goes in 60 s early
+    if (f && i === (f.power ? INJ - 60 : INJ) * 100) f.inject(m);
+    if (i === INJ * 100) out.before = MOD.counters(m);
+    if (!f && i >= INJ * 100 && i < REP * 100 && i % 100 === 0) for (const x of M) for (const b of P.power.net(x).B) if (b.kind === 'motor' && b.ol) { const k = x.id + ':' + b.load; out.duty[k] = (out.duty[k] || 0) + (P.power.brs(x, b.n).run ? 1 : 0); }
     if (i === REP * 100) {
-      out.during = MOD.counters(m);
-      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; if (f.circuit) F.elec(m).f2 = false; }
+      out.during = MOD.counters(m); if (f) out.stuck = runsWhenOff(m, f) || heatsLess(m, f) || stoppedWhenOn(m, f);
+      if (f) { f.repair(m); if (F.elec(m).f3) F.elec(m).f3 = false; if (f.circuit) F.elec(m).f2 = false; resetOverloads(m); }
       for (const x of M) x.sim.clearJam();
       // like a crew would: a stack the PLC has under-counted (missed PLACED signals) comes off by hand
       for (const x of M) if (x.sim.pallet && x.sim.pallet.state === 'in' && x.sim.pallet.cases >= 8 && x.plc.C[0].acc < 8) MOD.PARTS[x.id].pallet.ops[0][2](x);
@@ -216,23 +275,25 @@ function plantRun(MOD, f) {
 function plants() {
   for (const [name, MOD] of Object.entries(P.PLANT_MODS)) {
     if (!wantPlant(name)) continue;
-    if (FAULT_IDS && !MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m))).some(f => FAULT_IDS.includes(f.id))) continue;
+    if (FAULT_IDS && !MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m).concat(P.power.faults(m)))).some(f => FAULT_IDS.includes(f.id))) continue;
     const t0 = Date.now();
     const normal = plantRun(MOD, null);
+    if (want('faults') || want('power')) dutyCheck(name, normal.duty, REP_S - INJ_S);
     if (want('lines')) check('line run', name, normal.oee >= 0.35 && normal.end.bad === 0 && normal.incidents === 0,
       `OEE ${pct(normal.oee)}, good ${normal.end.a}, bad ${normal.end.bad}, safety incidents ${normal.incidents}`);
     if (want('faults')) {
       const nd = normal.during.a - normal.before.a;
       const circ = MOD.machines().flatMap((m, i) => { const list = P.wiring.circuitFaults(m).filter(f => f.cause !== 'conn'); return (ALLC ? [0, 11, 23, 37] : [0]).map(o => list[(i * 7 + 3 + o) % list.length]); });
-      const pList = FAULT_IDS ? MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m))).filter(f => FAULT_IDS.includes(f.id)) : MOD.FAULTS.concat(circ);
+      const pw = MOD.machines().flatMap((m, i) => { const list = P.power.faults(m), causes = [...new Set(list.map(f => f.cause))]; return (ALLC ? [0, 1, 2] : [0]).map(o => { const c = causes[(i + o) % causes.length], mine = list.filter(f => f.cause === c); return mine[(i * 5 + o) % mine.length]; }).filter(Boolean); });
+      const pList = FAULT_IDS ? MOD.FAULTS.concat(MOD.machines().flatMap(m => P.wiring.circuitFaults(m).concat(P.power.faults(m)))).filter(f => FAULT_IDS.includes(f.id)) : MOD.FAULTS.concat(circ, pw);
       if (FAULT_IDS && !pList.length) continue;
       for (const f of pList) {
         const r = plantRun(MOD, f), fd = r.during.a - r.before.a, bad = r.during.bad - r.before.bad;
         // a symptom: less good product or bad product (while broken, or over the whole run as damaged product
         // works its way down the line), or something a tech would see change on the broken machine's I/O
         const lost = fd < 0.85 * nd || bad > 0 || r.end.a < 0.9 * normal.end.a || r.end.bad > normal.end.bad;
-        const io = lost ? '' : sigDiff(normal.sig[f.cell], r.sig[f.cell]);
-        check(f.circuit ? 'circuit fault' : 'plant fault', f.id, (lost || io) && r.ok !== undefined,
+        const io = lost ? '' : sigDiff(normal.sig[f.cell], r.sig[f.cell]) || r.stuck;
+        check(f.power ? 'power fault' : f.circuit ? 'circuit fault' : 'plant fault', f.id, (lost || io) && r.ok !== undefined,
           `symptom ${lost ? `lost output (good ${fd} vs ${nd} normally, bad +${bad})` : io ? 'on the I/O (' + io + ')' : 'NONE'}, runs after the fix ${r.ok !== undefined ? 'yes, ' + r.ok + ' s' : 'NO'}`);
       }
     }
@@ -249,8 +310,9 @@ function browser() {
 if (want('wo')) time('work orders', () => { if (wantPlant('training')) trainingWOs(); plantWOs(); });
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
+if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));
 if (want('faults') && wantPlant('training')) time('training breakdowns', trainingFaults);
-if (want('lines') || want('faults')) plants();
+if (want('lines') || want('faults') || want('power')) plants();
 if (want('browser')) browser();
 
 const groups = {};

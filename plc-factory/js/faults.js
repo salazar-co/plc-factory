@@ -168,9 +168,11 @@
   // Supply voltage right now (with the main disconnect on)
   function psuV(m) { return W().psuV(m); }
   // Inputs as the PLC card sees them (dt: seconds since the last scan)
-  function elecIn(m, raw, dt) { return W().inputs(m, raw, dt); }
-  // Outputs as they reach the field devices (dt 0 = just looking, nothing heats up)
-  function elecOut(m, out, dt) { return W().outputs(m, out, dt); }
+  // (an overload trip on the 480 V side opens its auxiliary contact first, where that is wired to an input)
+  function elecIn(m, raw, dt) { const PW = P.power || root.PLCF.power; return W().inputs(m, PW ? PW.inputs(m, raw) : raw, dt); }
+  // Outputs as they reach the field devices (dt 0 = just looking, nothing heats up). A contactor output then goes
+  // through the 480 V side: its motor turns only with all three phases and the overload in (power.js).
+  function elecOut(m, out, dt) { const PW = P.power || root.PLCF.power, o = W().outputs(m, out, dt); return PW ? PW.outputs(m, o, dt) : o; }
   // Voltage at a point of the circuit, for the part descriptions
   const at = (m, node, on) => (m && W() && node ? W().volts(m, node) : V(on));
 

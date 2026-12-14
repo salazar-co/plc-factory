@@ -443,8 +443,9 @@
           btn.start.position.z = 1.25 + (cell.startHeld ? 0.075 : 0.1);
           btn.stop.position.z = 1.25 + (cell.stopHeld ? 0.075 : 0.1);
           this.panelLeds(cab, plc, t, cell.contactor);
-          cab.olFlag.material.color.setHex(cell.ol.tripped ? 0xff6a00 : 0x30c060);
-          cab.olFlag.position.z = cell.ol.tripped ? 0.17 : 0.15;
+          const PW = root.PLCF.power, olTrip = cell.ol.tripped || !!(PW && PW.net(m).B[0] && PW.tripped(m, PW.net(m).B[0])); // a jam or the 480 V side
+          cab.olFlag.material.color.setHex(olTrip ? 0xff6a00 : 0x30c060);
+          cab.olFlag.position.z = olTrip ? 0.17 : 0.15;
         }
       };
     }

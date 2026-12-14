@@ -64,7 +64,7 @@
     const tx = W - 404, ty = H - 92;
     s += Rc(tx, ty, 390, 78, { w: 1.6 }) + L(tx, ty + 26, tx + 390, ty + 26) + L(tx, ty + 52, tx + 390, ty + 52) + L(tx + 260, ty + 26, tx + 260, ty + 78);
     s += T(tx + 8, ty + 18, 'PLC FACTORY  ·  ' + m.name.toUpperCase(), { s: 12, w: 1 });
-    s += T(tx + 8, ty + 44, title, { s: 13, w: 1 }) + T(tx + 268, ty + 44, `DWG E-${m.id.slice(1)}0${no}`, { s: 12 });
+    s += T(tx + 8, ty + 44, title, { s: 13, w: 1 }) + T(tx + 268, ty + 44, `DWG E-${/^c\d$/.test(m.id) ? m.id.slice(1) : m.id.toUpperCase()}0${no}`, { s: 12 });
     s += T(tx + 8, ty + 70, 'MAINTENANCE COPY · KEEP IN PANEL', { s: 10 }) + T(tx + 268, ty + 70, `SHEET ${no} OF ${total}`, { s: 12, w: 1 });
     return s;
   }
@@ -75,37 +75,50 @@
   // ---------- Sheet 1: power ----------
   function powerSheet(m, D) {
     let s = sheetFrame(m, 1, 3, 'POWER DISTRIBUTION');
-    const px = [120, 150, 180];
+    const px = [120, 150, 180], PWR = P.power, B = PWR ? PWR.net(m).B : null, tp = (x, y, id, o) => (B ? TP(m, x, y, id, o) : '');
+    const ground = (x, y) => L(x, y, x, y + 8) + L(x - 9, y + 8, x + 9, y + 8) + L(x - 6, y + 12, x + 6, y + 12) + L(x - 3, y + 16, x + 3, y + 16);
     s += T(110, 62, '480 VAC  3 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, 'FROM MCC BUCKET 4B', { s: 10.5 });
-    ['L1', 'L2', 'L3'].forEach((n, i) => { s += T(px[i], 100, n, { s: 11, a: 'middle', w: 1 }) + L(px[i], 106, px[i], 140); });
+    ['L1', 'L2', 'L3'].forEach((n, i) => { s += T(px[i], 100, n, { s: 11, a: 'middle', w: 1 }) + L(px[i], 106, px[i], 140) + tp(px[i], 122, 'pw:L' + (i + 1), { mx: i === 0 ? -8 : 6, ma: i === 0 ? 'end' : 'start' }); });
+    if (B) s += T(200, 120, 'LINE SIDE: LIVE EVEN', { s: 10, c: RED, w: 1 }) + T(200, 133, 'WITH DS1 OFF', { s: 10, c: RED, w: 1 });
     // DS1 disconnect (ganged, dashed link) and Q1 breaker
-    px.forEach(x => { s += L(x, 140, x - 10, 164) + dot(x, 140) + L(x, 168, x, 200); });
+    px.forEach((x, i) => { s += L(x, 140, x - 10, 164) + dot(x, 140) + L(x, 168, x, 200) + tp(x, 186, 'pw:D' + (i + 1), { mx: -8, ma: 'end', my: 4 }); });
     s += L(98, 154, 190, 154, { d: '4 3', w: 1.2 }) + T(200, 152, 'DS1', { w: 1 }) + T(200, 168, 'MAIN DISCONNECT', { s: 10.5 }) + T(200, 182, 'LOCKOUT POINT', { s: 10.5, c: RED, w: 1 });
-    px.forEach(x => { s += `<path d="M${x} 200 q 10 12 0 24" fill="none" stroke="${INK}" stroke-width="1.6"/>` + L(x, 224, x, 250); });
-    s += T(200, 216, 'Q1', { w: 1 }) + T(200, 230, 'MAIN BREAKER 20 A', { s: 10.5 });
+    px.forEach((x, i) => { s += `<path d="M${x} 200 q 10 12 0 24" fill="none" stroke="${INK}" stroke-width="1.6"/>` + L(x, 224, x, 250) + tp(x, 240, 'pw:B' + (i + 1), { mx: -8, ma: 'end', my: 4 }); });
+    s += T(200, 216, 'Q1', { w: 1 }) + T(200, 230, `MAIN BREAKER ${B && B.length ? PWR.mainA(m) : 20} A`, { s: 10.5 });
     // Horizontal power bus
     const by = [270, 290, 310], loads = D.loads, n = loads.length, colW = 190, x0 = 300;
     px.forEach((x, i) => { s += L(x, 250, x, by[i]) + dot(x, by[i]) + L(x, by[i], x0 + colW * (n + 0.5) + 90, by[i]); });
     ['L1', 'L2', 'L3'].forEach((t, i) => { s += T(x0 + colW * (n + 0.5) + 96, by[i] + 4, t, { s: 10 }); });
     loads.forEach((ld, j) => {
-      const cx = x0 + j * colW, xs = [cx, cx + 20, cx + 40], ref = 103 + j;
+      const cx = x0 + j * colW, xs = [cx, cx + 20, cx + 40], ref = 103 + j, b = B && B[j], n = j + 1;
       xs.forEach((x, i) => { s += dot(x, by[i]) + L(x, by[i], x, 360); });
-      s += T(cx + 20, 352, String(ref), { a: 'middle', w: 1, s: 12 });
+      s += T(cx - 16, 336, String(ref), { a: 'end', w: 1, s: 12 });
+      if (b) {
+        xs.forEach((x, i) => { s += Rc(x - 4, 318, 8, 20, { f: '#fff', w: 1.3 }) + L(x, 318, x, 338, { w: 1 }) + tp(x, 348, `pw:F${n}.${i + 1}`, { r: 3.8, mx: 0, my: -8, ma: 'middle' }); });
+        s += T(cx + 50, 326, `${b.fuses[0]}-${b.fuses[2].slice(2)}`, { s: 10, w: 1 }) + T(cx + 50, 339, `${b.fuseA} A`, { s: 9.5 });
+      }
       if (ld.drive) {
-        s += Rc(cx - 14, 360, 68, 70, { f: '#fff' }) + T(cx + 20, 384, ld.k, { a: 'middle', w: 1 }) + T(cx + 20, 400, 'VFD', { a: 'middle', s: 10.5 }) + T(cx + 20, 416, 'FWD/REV: ' + D.O.filter(o => o.kind === 'cr' && /trav/i.test(o.tag)).map(o => o.line).join(', '), { a: 'middle', s: 9 });
+        s += Rc(cx - 14, 360, 68, 70, { f: '#fff' }) + T(cx + 20, 392, ld.k, { a: 'middle', w: 1 }) + T(cx + 20, 406, 'VFD', { a: 'middle', s: 10.5 }) + T(cx + 20, 420, 'FWD/REV: ' + D.O.filter(o => o.kind === 'cr' && /trav/i.test(o.tag)).map(o => o.line).join(', '), { a: 'middle', s: 9 });
+        if (b) xs.forEach((x, i) => { s += tp(x, 370, `pw:M${n}.${i + 1}`, { r: 3.8, mx: 0, my: 14, ma: 'middle' }); });
         xs.forEach(x => { s += L(x, 430, x, 470); });
       } else {
         // contactor main contacts
         xs.forEach(x => { s += L(x, 360, x, 372) + L(x - 8, 372, x + 8, 372) + L(x - 8, 384, x + 8, 384) + L(x, 384, x, 410); });
         s += L(cx - 12, 378, cx + 52, 378, { d: '3 3', w: 1 }) + T(cx + 58, 376, ld.k, { w: 1 }) + T(cx + 58, 390, `coil ${D.O.find(o => o.addr === ld.out).line}`, { s: 9.5 });
+        if (b && b.k) xs.forEach((x, i) => { s += tp(x, 398, `pw:K${n}.${i + 1}`, { r: 3.8, mx: 0, my: -7, ma: 'middle' }); });
         if (ld.ol) {
           xs.forEach(x => { s += `<path d="M${x} 410 q 7 5 0 10 q -7 5 0 10 q 7 5 0 10" fill="none" stroke="${INK}" stroke-width="1.5"/>` + L(x, 440, x, 470); });
           s += T(cx + 58, 428, ld.ol, { w: 1 }) + T(cx + 58, 442, (D.I.find(i => i.kind === 'ol' && i.dev === ld.ol) ? 'aux NC: ' + D.I.find(i => i.kind === 'ol' && i.dev === ld.ol).line : 'aux not wired'), { s: 9.5 });
+          if (b && b.ol) { s += T(cx + 58, 455, `set ${b.fla} A (FLA)`, { s: 9.5 }); xs.forEach((x, i) => { s += tp(x, 450, `pw:O${n}.${i + 1}`, { r: 3.8, mx: 0, my: -7, ma: 'middle' }); }); }
         } else xs.forEach(x => { s += L(x, 410, x, 470); });
       }
-      s += T(cx - 6, 466, 'T1', { s: 9, a: 'end' });
-      if (ld.heater) { s += Rc(cx - 10, 470, 60, 56, { f: '#fff' }); xs.forEach(x => { s += `<path d="M${x} 474 l5 6 l-10 6 l10 6 l-10 6 l10 6 l-10 6 l5 6" fill="none" stroke="${INK}" stroke-width="1.3"/>`; }); }
+      const isDrv = b ? b.kind === 'drive' : !!ld.drive;
+      if (!ld.drive) s += T(cx - 6, 466, 'T1', { s: 9, a: 'end' });
+      if (b && !ld.drive) xs.forEach((x, i) => { s += tp(x, 468, `pw:M${n}.${i + 1}`, { r: 3.8, mx: i === 2 ? 8 : 0, my: i === 2 ? 4 : -7, ma: i === 2 ? 'start' : 'middle' }); });
+      if (ld.heater) { s += Rc(cx - 10, 474, 60, 52, { f: '#fff' }); xs.forEach(x => { s += `<path d="M${x} 476 l5 6 l-10 6 l10 6 l-10 6 l10 6 l-10 6 l5 6" fill="none" stroke="${INK}" stroke-width="1.3"/>`; }); }
+      else if (isDrv && !ld.drive) { s += Rc(cx - 14, 474, 68, 50, { f: '#fff' }) + T(cx + 20, 496, ld.load, { a: 'middle', w: 1 }) + T(cx + 20, 512, 'DRIVE INPUT', { a: 'middle', s: 9.5 }); }
       else { s += C(cx + 20, 500, 30, { f: '#fff' }) + T(cx + 20, 497, 'MTR', { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 512, ld.load, { a: 'middle', s: 11 }); }
+      if (b && b.kind !== 'drive') s += L(cx + 50, 500, cx + 66, 500) + ground(cx + 66, 500) + tp(cx + 66, 500, `pw:M${n}.G`, { r: 3.8, mx: 8, my: -6 });
       s += T(cx + 20, 550, ld.load + '  ' + ld.what, { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 566, ld.rating, { a: 'middle', s: 10 });
     });
     // Control power: transformer and 24 V supply
@@ -114,6 +127,11 @@
     s += Rc(tx - 6, 340, 12, 20, { f: '#fff' }) + Rc(tx + 18, 340, 12, 20, { f: '#fff' }) + T(tx + 36, 354, 'FU1, FU2  3 A', { s: 9.5 });
     s += `<path d="M${tx - 4} 372 q 8 6 16 0 q 8 6 16 0 q 8 6 16 0" fill="none" stroke="${INK}" stroke-width="1.5"/><path d="M${tx - 4} 386 q 8 -6 16 0 q 8 -6 16 0 q 8 -6 16 0" fill="none" stroke="${INK}" stroke-width="1.5"/>` + L(tx, 360, tx, 370) + L(tx + 24, 360, tx + 24, 370);
     s += T(tx + 54, 382, 'T1  480/120 VAC 250 VA', { s: 10 }) + L(tx, 388, tx, 420) + L(tx + 24, 388, tx + 24, 420);
+    if (B) {
+      s += tp(tx, 364, 'pw:C1', { r: 3.6, mx: -8, ma: 'end', my: 4 }) + tp(tx + 24, 364, 'pw:C2', { r: 3.6, mx: 8, my: 4 });
+      s += T(tx - 8, 403, 'X1', { s: 9.5, a: 'end' }) + tp(tx, 406, 'pw:X1', { r: 3.6, mx: -8, ma: 'end', my: 14 }) + tp(tx + 24, 406, 'pw:X2', { r: 3.6, mx: 8, my: 14 }) + T(tx + 30, 401, 'X2', { s: 9.5 });
+      s += L(tx + 24, 412, tx + 84, 412) + dot(tx + 24, 412) + ground(tx + 84, 412) + tp(tx + 84, 412, 'pw:PE', { r: 3.6, mx: 8, my: -4 }) + T(tx + 96, 432, 'PE', { s: 10, w: 1 });
+    }
     s += Rc(tx - 16, 420, 74, 56, { f: '#fff' }) + T(tx + 21, 442, 'PS1', { a: 'middle', w: 1 }) + T(tx + 21, 458, '24 V DC 5 A', { a: 'middle', s: 10 });
     s += L(tx, 476, tx, 600) + L(tx + 36, 476, tx + 36, 620) + `<g data-p="psu" class="hot">` + Rc(tx - 16, 420, 74, 56, { f: 'transparent', c: 'transparent' }) + '</g>';
     s += T(tx - 6, 492, '+', { s: 12, w: 1, a: 'end' }) + T(tx + 42, 492, '−', { s: 12, w: 1 }) + TP(m, tx, 498, 'PS+', { mx: -8, ma: 'end' }) + TP(m, tx + 36, 498, '0V');
@@ -236,11 +254,23 @@
 
   function open(machine, at) {
     m = machine; sel = null; meterHtml = ''; showSide('');
-    if (at) { sel = at; sheet = at.startsWith('O') ? 3 : at === 'psu' ? 1 : 2; } else sheet = 2;
+    const pwr = !!(at && at.startsWith('pw'));
+    if (at) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
-    G.clearKeys(); box.hidden = false; draw(); if (at) info(at);
+    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (at) info(at);
   }
-  function close() { if (m && P.meter) P.meter.release(m); m = null; box.hidden = true; }
+  // A 480 V point: what that branch is, and how to measure down it
+  function powerInfo(at) {
+    const PW = P.power; if (!PW || !PW.net(m).B.length || !at || at === 'pw:') return showSide('');
+    const b = /^pw:\d+$/.test(at) ? PW.net(m).B.find(x => x.n === +at.slice(3)) : PW.branchAt(m, at);
+    if (!b) return showSide(`<h4>Control power</h4><p>FU1 and FU2 (3 A) feed T1's 480 V primary from L1 and L2. T1 steps it down to 120 V AC on X1 (X2 is bonded to ground), which feeds PS1. If FU1 or FU2 blows, PS1 goes dead and every 24 V signal with it.</p><button data-panel="pw:ctl">Find it in the panel</button>`);
+    showSide(`<h4>${esc(b.load)}  ·  ${esc(b.what || '')}</h4>
+      <table class="meter"><tr><td>Fuses</td><td><b>${esc(b.fuses.join(', '))} (${b.fuseA} A)</b></td></tr>${b.k ? `<tr><td>Contactor</td><td><b>${esc(b.k)}, coil on wire ${esc(b.coilLine)}</b></td></tr>` : ''}${b.ol ? `<tr><td>Overload</td><td><b>${esc(b.ol)}, dial ${b.range[0]} to ${b.range[1]} A</b></td></tr>` : ''}</table>
+      <p>${esc(PW.nameplate(b))}</p>
+      <p class="small">Meter on V AC, phase to phase at each level: fuse bottoms, ${b.k ? 'contactor, ' : ''}${b.ol ? 'overload, ' : ''}${b.kind === 'drive' ? 'drive input' : 'terminal box'}. All three pairs should read about 480 V. Where one pair drops, the open is just above that level. A clamp on one wire reads the current.</p>
+      <button data-panel="${esc(at)}">Find it in the panel</button>`);
+  }
+  function close() { if (m && P.meter) P.meter.release(m, true); m = null; box.hidden = true; }
   // keep the meter's reading live while the prints are open
   let lastT = 0;
   (function loop(t) { if (m && !box.hidden && t - lastT > 300) { lastT = t; refreshMeter(); } requestAnimationFrame(loop); })(0);
@@ -259,8 +289,8 @@
     const tp = e.target.closest('[data-tp]');
     if (tp && m && P.meter) {
       P.meter.place(m, tp.getAttribute('data-tp'));
-      const lp = WR.loopAt(m, P.meter.S(m).red); if (lp) sel = lp.d.addr;
-      draw(); if (lp) info(lp.d.addr); else showSide();
+      const red = P.meter.S(m).red, lp = red && !String(red).startsWith('pw:') ? WR.loopAt(m, red) : null; if (lp) sel = lp.d.addr;
+      draw(); if (lp) info(lp.d.addr); else if (red && String(red).startsWith('pw:') && sheet === 1) powerInfo(red); else showSide();
       return;
     }
     const g = e.target.closest('[data-p]'); if (!g || !m) return;
@@ -277,7 +307,9 @@
     <li><b>Line numbers</b> are down the left. Every wire is numbered with the line it starts on, and its number is printed on the wire sleeve in the panel.</li>
     <li><b>X1-n</b> = terminal n on terminal strip X1.</li>
     <li><b>Small rings</b> = test points. Tap one to put the waiting meter lead on it. The same points are in the panel.</li>
-    <li><b>Red pencil</b> = your own meter readings, written where you took them.</li></ul></div>`;
+    <li><b>Red pencil</b> = your own meter readings, written where you took them.</li>
+    <li><b>Sheet 1, 480 V</b>: small boxes on the phase lines are fuses (FU). Three plates with a dashed link = contactor main contacts. Wavy lines = overload heaters. The rings on L1-L3 above DS1 stay live even with DS1 off.</li>
+    <li><b>Ground symbol</b> (three short lines) = PE, the ground bar. Motor frames and T1's X2 bond to it.</li></ul></div>`;
 
   P.prints = {
     open, close, isOpen: () => !!m, devices,

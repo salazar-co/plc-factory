@@ -10,6 +10,7 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/scene.js` | Three.js 3D floor, first-person walking, overview camera; reads state only | three.js, plc, sim |
 | `js/wiring.js` | The 24 V control wiring behind each machine's prints: circuit, fault states, two-lead meter, hints, repairs, circuit breakdowns | nothing |
 | `js/meter.js` | The meter's buttons and readout in the panel close-up and on the prints | wiring.js |
+| `js/power.js` | The 480 V side behind each machine's power sheet: disconnect, branch fuses, contactors, overloads, motors, heaters, control transformer; AC meter readings, hints, repairs, power breakdowns | wiring.js |
 | `js/ladder.js` | Ladder editor UI | plc.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
@@ -183,4 +184,34 @@ Input loop `i` uses wire number `201+i`, output loop `i` uses `301+i`; X1 termin
 **Circuit breakdowns**: `circuitFaults(m)` lists every useful breakdown on a machine: for each wired loop, a loose X1 screw, a broken field cable, a loose wire on the card, a loose connector (intermittent), a dead device, a failed input, a crushed cable that blows F2, a broken blue wire; for outputs, a loose X1 screw, a burnt coil, a loose card screw, a broken field wire or return, a dead output, a shorted coil that blows F3. Ids are `<machine>-<address>-<cause>`, with a `level` (1 Apprentice, 2 Technician, 3 Controls engineer) and a call text written from what the operator would see. Loops where a break would not stop production (lamps, spares, alarms, low-level switches, NO pushbuttons) are left out.
 
 **Hints and repairs**: `nextHint(m, addr)` says where to measure next from the readings taken so far (supply, fuse, then half-splitting the loop), never the answer. `repairs(m, point)` lists the work you can do at a point (re-terminate a screw, replace a wire, cable, connector, device, fuse, card or the power supply); `repair(m, id)` does it and reports what it fixed. On a shift, repairs need a lockout and a wrong one costs points.
+
+## The 480 V side (step 5, part 2b)
+
+`js/power.js` builds each machine's power circuit from the same load list the power sheet draws (`wiring.devices(m).loads`: `{k, ol, load, what, rating, out, heater, drive}`). One branch per load:
+
+```
+L1 L2 L3 (480 V, live even with DS1 off) -> DS1 -> Q1 -> power bus -> branch fuses FUn -> K main contacts 1-2, 3-4, 5-6
+  -> OL heaters -> motor cable -> terminal box T1 T2 T3 -> windings (or heater elements in delta, or a drive's input)
+bus L1, L2 -> FU1, FU2 (3 A) -> T1 primary H1-H2 480 V -> secondary X1-X2 120 V (X2 bonded to PE) -> PS1 (the 24 V supply)
+```
+
+The supply is a grounded wye: 480 V phase to phase, 277 V phase to ground. Full load amps come from the `FLA` in the rating, or from the NEC motor table by kW; fuses are sized 225 % of FLA for motors, 150 % for heaters and drives. Overload dials run from 0.5 to 1.6 times FLA and start at FLA.
+
+**Nodes** start with `pw:` so they never clash with the 24 V points: `pw:L1-3` (DS1 line side), `pw:D1-3` (DS1 load side), `pw:B1-3` (Q1 load side, the bus), `pw:PE`, `pw:C1`/`pw:C2` (bottoms of FU1/FU2), `pw:X1`/`pw:X2` (T1 secondary), and per branch `n` and phase `p`: `pw:Fn.p` (fuse bottom), `pw:Kn.p` (contactor load side), `pw:On.p` (overload out), `pw:Mn.p` (terminal box or drive input), `pw:Mn.G` (motor frame).
+
+**Machine behaviour**: each scan, `outputs(m, o, dt)` takes the outputs the 24 V side energized and returns what the machine model should see. A motor turns only with all three phases; on two phases it keeps turning if it was already up to speed (drawing 1.73 times the current) or hums at locked-rotor current if it was stopped. An overload heats with the square of the current above its dial setting, trips at 40 (its 95-96 contact is in series with the coil, and opens the OL_OK input where one is wired), cools at 1.2 a second and can be reset below 20. A heater gives part of its heat with a phase or an element missing (`m.sim.heatFrac`). With FU1 or FU2 blown there is no 24 V at all. `inputs(m, raw)` opens the overload's input when it trips. `dt` 0 means just looking (no state changes).
+
+**Fault state** lives on the machine as `m.pwr`:
+
+```json
+{ "cx": { "fu:FU4": "open", "k:1.2": "open", "k:2.1": "weld", "cab:1.3": "open", "wd:1.2": "open", "ht:2.b": "open" },
+  "gnd": { "1": 2 }, "load": { "1": 2 }, "dial": { "1": 0.5 },
+  "br": { "1": { "spd": 1, "heat": 12.5, "trip": false, "kin": true, "run": true, "hum": false, "I": [0.75, 0.75, 0.75], "frac": 1 } } }
+```
+
+**Meter**: `measure(m, red, black, mode)` with modes `V` (DC), `VAC`, `R` (ohms, power off only; `LIVE` otherwise) and `A` (clamp: the current in the conductor under the red lead). AC volts come from a phasor solve of the whole circuit; a 24 V point counts as ground. Live 480 V points need arc-flash PPE: in Free play a reminder, on a shift Apprentices are stopped and higher levels lose points. With the power off, a contactor can be pushed in by hand (`m.hold['K:n']`) to measure across its contacts.
+
+**Power breakdowns**: `faults(m)` lists, per branch, a blown fuse (Apprentice), a burnt contactor pole, welded contacts, a broken conductor in the motor cable, an overload dial set too low, a dragging bearing (Technician), an open winding, a winding shorted to the frame that blows its fuse (Controls engineer); a burnt-out element for heaters; and FU1 blown (the whole machine dead). Ids are `<machine>-pw<n>-<cause>` and `<machine>-pw-fu1`. A low dial and a dragging bearing only trip a motor that runs most of the time, so they are only made on loads that are not in the `NOW_AND_THEN` list (run-all.js checks that list against a normal run).
+
+**Hints and repairs**: `nextHint(m, 'pw:n' | 'pw:ctl')` walks the branch the way an electrician would: phase-to-phase at the fuse bottoms, across each fuse, a ground check, ohms across each contactor pole with the contactor held in, down to the terminal box, and the clamp to tell a high current (bearing) from a normal one (dial). `repairs(m, point)` and `repair(m, id)` (ids `pw-fuse:FUx`, `pw-k:n`, `pw-cable:n`, `pw-dial:n`, `pw-motor:n`, `pw-heater:n`) work like the 24 V ones; a motor or fuse change also clears a tripped overload's cause, but a tripped overload still needs its RESET in the panel.
 

@@ -348,7 +348,7 @@
       this.once('dryagit', O[2] && this.level < S4.LOW, 'Agitator is running with the tank nearly empty. That wrecks the shaft seal.');
       // Heater: element sits near the bottom
       const wet = this.level > S4.LOW;
-      if (O[3] && wet) this.temp += S4.HEAT * (S4.HIGH / Math.max(this.level, 200)) * (turning ? 1 : 0.5) * dt;
+      if (O[3] && wet) this.temp += S4.HEAT * (S4.HIGH / Math.max(this.level, 200)) * (turning ? 1 : 0.5) * (this.heatFrac == null ? 1 : this.heatFrac) * dt;
       if (O[3] && !wet) this.dryHeat += dt;
       this.once('dryheat', O[3] && !wet, 'Heater is on with no liquid over the element. It will burn out.');
       this.temp -= (this.temp - S4.AMBIENT) * 0.004 * dt;
@@ -509,7 +509,7 @@
       if (!this.guardOK() && O[1]) this.barWhileOpen += dt;
       const inOn = O[0] && safe, tunOn = O[2] && safe;
       // Heat tunnel: heater element unless burnt out
-      if (O[3] && !this.flt.heaterBurnt) this.temp += S6.HEAT * dt;
+      if (O[3] && !this.flt.heaterBurnt) this.temp += S6.HEAT * (this.heatFrac == null ? 1 : this.heatFrac) * dt;
       this.temp -= (this.temp - S6.AMB) * S6.LOSS * dt;
       this.maxTemp = Math.max(this.maxTemp, this.temp);
       // Seal bar: air cylinder, spring up

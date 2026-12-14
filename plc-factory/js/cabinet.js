@@ -1,11 +1,12 @@
 /* PLC Factory - control panel close-up.
- * Opening a cell's cabinet shows the inside full size: breaker, 24 V supply, PLC with its input and output cards,
- * the motor starter (contactor K1 + overload OL1 on Cell 1) and the terminal strip where the field wires land.
+ * Opening a cell's cabinet shows the inside full size. Two views: the 24 V control side (breaker, 24 V supply,
+ * PLC with its input and output cards, the terminal strip where the field wires land) and the 480 V power side
+ * (disconnect DS1, breaker Q1, branch fuses, contactors, overloads, control transformer, and each motor's terminal box).
  * Tap the test points (small rings on the supply, fuses, cards and terminal strip) to put the meter's leads on them.
  * Works in Free play and on a shift (repairs go through the shift rules). */
 (function (root) {
   'use strict';
-  const P = root.PLCF, G = P.game, F = P.faults, WR = P.wiring, MT = () => P.meter;
+  const P = root.PLCF, G = P.game, F = P.faults, WR = P.wiring, MT = () => P.meter, PW = () => P.power;
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const toast = G.toast;
   const W = 640, H = 440;
@@ -14,16 +15,18 @@
   box.innerHTML = '<div class="cv-art"></div><div class="cv-side"><div class="cv-info"></div><div class="cv-acts"></div></div>';
   document.body.appendChild(box);
   const art = box.querySelector('.cv-art'), info = box.querySelector('.cv-info'), acts = box.querySelector('.cv-acts');
-  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '';
+  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false;
 
   function open(machine, at) {
     if (P.shiftUI && P.shiftUI.isOpen()) P.shiftUI.close();
-    m = machine; probe = at || null; lastArt = lastInfo = lastActs = '';
+    pview = !!(at && String(at).startsWith('pw')) && hasPower(machine);
+    m = machine; probe = pview ? null : at || null; lastArt = lastInfo = lastActs = '';
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
-  function close() { if (m && MT()) MT().release(m); m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
+  function close() { if (m && MT()) MT().release(m, true); m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
 
+  const hasPower = mm => !!(PW() && mm && PW().net(mm).B.length);
   // ----- Signals -----
   const addrs = (pre) => Object.keys(m.io).filter(a => a.startsWith(pre)).sort((a, b) => +a.split('/')[1] - +b.split('/')[1]);
   const powered = () => !m.loto || m.loto.power !== false;
@@ -61,7 +64,7 @@
         rows: [['Line side (from PS1)', v.toFixed(1) + ' V DC'], ['Load side (to the ' + (probe === 'f2' ? 'sensors' : 'output card') + ')', powered() && !blown ? v.toFixed(1) + ' V DC' : '0.0 V DC']],
         note: blown && powered() ? `Voltage in but not out: ${nm} is blown. Its indicator is lit. Find out why before you replace it.` : '' };
     }
-    if (probe === 'q1') return { title: 'Incoming supply at breaker Q1', main: powered() ? '480 V AC' : '0 V AC', rows: [['Phase to phase', powered() ? '480 V AC' : '0 V AC']], note: powered() ? 'Mains voltage. Measure only with the right meter and gloves. Never touch.' : 'Zero energy: the disconnect is off.' };
+    if (probe === 'q1') return { title: 'Main breaker Q1', main: powered() ? 'ON' : 'OFF', rows: [], note: hasPower(m) ? 'Its 480 V terminals are on the power side: tap "480 V power" to see them and put the meter on them.' : powered() ? 'Mains voltage. Measure only with the right meter and gloves. Never touch.' : 'Zero energy: the disconnect is off.' };
     if (probe === 'ana' && m.kind === 'wrapper') return { title: 'I:1.0 TUNNEL_TEMP analog input', main: powered() ? (4 + 16 * Math.max(0, Math.min(250, m.sim.temp)) / 250).toFixed(1) + ' mA' : '0.0 mA', rows: [], note: '4 mA = 0 °C, 20 mA = 250 °C.' };
     if (probe === 'ana' && F && F.PARTS.c4 && F.PARTS.c4.temp) { const r = F.PARTS.c4.temp.meter(m.sim); return { title: 'I:1.0 TEMP analog input', main: powered() ? r[0][1] : '0.0 mA', rows: [], note: '4 mA = 0 °C, 20 mA = 150 °C.' }; }
     if (probe === 'vfd' && m.sim.vfd) { const d = m.sim.vfd; return { title: 'VFD1 output to the motor', main: powered() ? d.hz.toFixed(1) + ' Hz' : '0.0 Hz', rows: [['Motor current', d.amps.toFixed(1) + ' A'], ['Status', d.fault ? m.sim.faultText() : d.run ? 'Running' : 'Ready']], note: d.fault === 12 ? 'F12 HW OverCurrent: the motor drew far more current than it should. Something is holding the load, or the accel time is too short.' : d.fault === 5 ? 'F5 OverVoltage: the motor pushed energy back into the drive while stopping. The decel time is too short.' : '' }; }
@@ -79,7 +82,74 @@
   };
   const LED = (x, y, on, col) => `<circle cx="${x}" cy="${y}" r="5" fill="${on ? col : '#3a3326'}" stroke="#111" stroke-width="1"/>`;
 
+  // The 480 V side: DS1, Q1, the bus, each branch (fuses, contactor, overload, the load's terminal box), T1 and PE
+  function drawPower() {
+    const pw = powered(), N = PW().net(m), V = PW().view(m), c = PW().st(m).cx;
+    let o = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The 480 V power side of the panel">`;
+    o += R(0, 0, W, H, '#9aa2a8', { rx: 8 }) + R(10, 10, W - 20, H - 20, '#ece6d4', { rx: 4 });
+    const ph = [36, 64, 92], wire = (x1, y1, x2, y2, col) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col || '#5a5f63'}" stroke-width="2"/>`;
+    // DS1: line side on top (always live), load side below; then Q1
+    o += R(22, 18, 90, 70, '#4a5157') + T(30, 32, 'DS1', { c: '#fff', w: 1, s: 11 }) + T(104, 32, 'LINE LIVE', { c: '#ffb3a8', a: 'end', s: 8.5, w: 1 });
+    ph.forEach((x, i) => { o += T(x, 46, 'L' + (i + 1), { a: 'middle', s: 8, c: '#ddd' }) + TP(x, 56, 'pw:L' + (i + 1), 3.5) + TP(x, 78, 'pw:D' + (i + 1), 3.5); });
+    o += R(116, 30, 12, 46, '#2f3439') + R(113, pw ? 32 : 56, 18, 18, pw ? '#d42020' : '#6c1d1d') + T(122, 88, pw ? 'ON' : 'OFF', { a: 'middle', s: 9, w: 1, c: pw ? '#0a7a2a' : '#a11' });
+    o += R(22, 96, 90, 40, '#2f3439') + T(30, 110, `Q1  ${PW().mainA(m)} A`, { c: '#fff', w: 1, s: 11 });
+    ph.forEach((x, i) => { o += TP(x, 126, 'pw:B' + (i + 1), 3.5) + wire(x, 130, x, 145 + i * 11); });
+    // the bus
+    ['L1', 'L2', 'L3'].forEach((t, i) => { o += R(22, 142 + i * 11, W - 66, 6, '#b87333', { rx: 1 }) + T(W - 40, 148 + i * 11, t, { s: 8 }); });
+    const tap = (x, p) => `<circle cx="${x}" cy="${145 + p * 11}" r="2.6" fill="#5a5f63"/>`;
+    o += T(150, 34, '480 V POWER SIDE', { w: 1, s: 13 }) + T(150, 50, 'Rings are test points. L1-L3 above DS1 stay live', { s: 9.5 }) + T(150, 62, 'even with DS1 off. Live 480 V checks need arc-flash PPE.', { s: 9.5 });
+    const x0 = 140, cw = Math.min(124, (W - x0 - 150) / Math.max(1, N.B.length));
+    N.B.forEach((b, j) => {
+      const v = V[j], x = x0 + j * cw, xs = [x + 18, x + 46, x + 74];
+      xs.forEach((xx, p) => {
+        const bl = v.blown.includes(b.fuses[p]);
+        o += wire(xx, 145 + p * 11, xx, 194) + tap(xx, p) + R(xx - 7, 194, 14, 26, '#e7e1c9', { st: '#6b737a', sw: 1, rx: 2 }) + `<circle cx="${xx}" cy="214" r="2.5" fill="${bl && pw ? '#ff3030' : '#8a7f62'}"/>` + TP(xx, 228, `pw:F${b.n}.${p + 1}`, 3);
+      });
+      o += R(x + 12, 179, 70, 12, '#ece6d4', { rx: 2 }) + T(x + 46, 188, `${b.fuses[0]}-${b.fuses[2].slice(2)}  ${b.fuseA} A`, { a: 'middle', s: 9, w: 1 });
+      let y = 238;
+      if (b.k) {
+        o += R(x + 6, y, 82, 30, '#d9dde0', { st: '#6b737a' }) + T(x + 12, y + 13, b.k, { w: 1, s: 11 }) + R(x + 44, y + 4, 40, 13, v.kin && pw ? '#3dbb5e' : '#8d959b', { rx: 2 }) + T(x + 64, y + 14, v.kin ? 'IN' : 'out', { a: 'middle', c: '#fff', s: 9, w: 1 });
+        o += T(x + 12, y + 26, `coil wire ${b.coilLine || ''}`, { s: 8 });
+        xs.forEach((xx, p) => { o += TP(xx, y + 37, `pw:K${b.n}.${p + 1}`, 3); });
+        y += 46;
+      }
+      if (b.ol) {
+        o += R(x + 6, y, 82, 38, '#d9dde0', { st: v.trip ? '#d42020' : '#6b737a', sw: v.trip ? 3 : 1.5 }) + T(x + 12, y + 13, b.ol, { w: 1, s: 11 });
+        o += R(x + 38, y + 4, 28, 13, v.trip ? '#ff7a1a' : '#3dbb5e', { rx: 2 }) + T(x + 52, y + 14, v.trip ? 'TRIP' : 'OK', { a: 'middle', c: '#fff', s: 8, w: 1 });
+        o += `<circle cx="${x + 78}" cy="${y + 11}" r="8" fill="#2a6edb" stroke="#123" stroke-width="1.5" data-p="olreset:${b.n}" class="hot"/>` + T(x + 78, y + 14, 'R', { a: 'middle', c: '#fff', s: 8, w: 1 });
+        o += T(x + 12, y + 27, `dial ${v.dial < 1 ? v.dial.toFixed(2) : v.dial.toFixed(1)} A`, { s: 8.5 }) + R(x + 12, y + 30, 70, 4, '#bfc5ca', { rx: 1 }) + R(x + 12, y + 30, 70 * v.heat, 4, v.heat > 0.6 ? '#ff5a1a' : '#f2a900', { rx: 1 });
+        xs.forEach((xx, p) => { o += TP(xx, y + 45, `pw:O${b.n}.${p + 1}`, 3); });
+        y += 54;
+      }
+      // the load: a drive in the panel, or the motor / heater terminal box out at the machine (the cable runs out there)
+      const drive = b.kind === 'drive';
+      if (!drive) o += `<line x1="${x + 47}" y1="${y - 4}" x2="${x + 47}" y2="${y + 6}" stroke="#333" stroke-width="5" stroke-dasharray="2 2"/>`;
+      o += R(x + 6, y + 6, 82, drive ? 40 : 52, drive ? '#2a2f35' : '#f4f1e6', { st: '#6b737a', sw: 1, rx: 4 });
+      o += T(x + 47, y + 17, drive ? `${b.load} input` : `${b.load} terminal box`, { a: 'middle', s: 8.5, c: drive ? '#fff' : '#1d2328', w: 1 });
+      xs.forEach((xx, p) => { o += TP(xx, y + 28, `pw:M${b.n}.${p + 1}`, 3) + T(xx, y + 41, drive ? ['R', 'S', 'T'][p] : 'T' + (p + 1), { a: 'middle', s: 7.5, c: drive ? '#ccc' : '#333' }); });
+      if (!drive) o += TP(x + 34, y + 51, `pw:M${b.n}.G`, 3) + T(x + 41, y + 54, 'frame', { s: 7.5 });
+      const stt = !pw ? '' : v.hum ? 'HUMMING' : v.run ? (b.kind === 'heater' ? 'heating' : 'turning') : '';
+      if (stt) o += T(x + 47, y + (drive ? 58 : 70), stt, { a: 'middle', s: 9, w: 1, c: v.hum ? '#c0392b' : '#0a7a2a' });
+      o += T(x + 47, H - 18, `${b.load} ${b.what || ''}`.slice(0, 20), { a: 'middle', s: 8.5 });
+    });
+    // control power: FU1, FU2, T1 (480/120 V), PS1's input, and the ground bar
+    const cx = W - 128;
+    [0, 1].forEach(i => {
+      const xx = cx + 30 + i * 40, bl = c['fu:FU' + (i + 1)];
+      o += wire(xx, 145 + i * 11, xx, 194) + tap(xx, i) + R(xx - 7, 194, 14, 26, '#e7e1c9', { st: '#6b737a', sw: 1, rx: 2 }) + `<circle cx="${xx}" cy="214" r="2.5" fill="${bl && pw ? '#ff3030' : '#8a7f62'}"/>` + TP(xx, 228, 'pw:C' + (i + 1), 3);
+    });
+    o += R(cx + 16, 179, 68, 12, '#ece6d4', { rx: 2 }) + T(cx + 50, 188, 'FU1, FU2  3 A', { a: 'middle', s: 9, w: 1 });
+    o += R(cx + 10, 240, 100, 56, '#7d8a93', { st: '#4a5157' }) + T(cx + 60, 256, 'T1  480/120 V', { a: 'middle', c: '#fff', s: 9.5, w: 1 }) + T(cx + 60, 268, '250 VA', { a: 'middle', c: '#e8eef3', s: 8.5 });
+    o += TP(cx + 34, 284, 'pw:X1', 3) + T(cx + 46, 287, 'X1', { s: 7.5, c: '#fff' }) + TP(cx + 86, 284, 'pw:X2', 3) + T(cx + 74, 287, 'X2', { a: 'end', s: 7.5, c: '#fff' });
+    o += wire(cx + 34, 296, cx + 34, 312) + wire(cx + 86, 296, cx + 86, 312) + R(cx + 10, 312, 100, 22, '#d9dde0', { st: '#6b737a' }) + T(cx + 60, 327, 'PS1 (24 V DC)', { a: 'middle', s: 9, w: 1 });
+    o += wire(cx + 86, 300, cx + 104, 300, '#3a8a3a') + wire(cx + 104, 300, cx + 104, 352, '#3a8a3a');
+    o += R(cx + 10, 352, 100, 14, '#3a8a3a', { rx: 2 }) + T(cx + 50, 362, 'PE ground bar', { a: 'middle', s: 8, c: '#fff', w: 1 }) + TP(cx + 100, 359, 'pw:PE', 3);
+    o += T(cx + 10, 384, 'X2 is bonded to PE.', { s: 8.5 }) + T(cx + 10, 396, 'Motor frames bond', { s: 8.5 }) + T(cx + 10, 408, 'back to PE too.', { s: 8.5 });
+    if (!pw) o += R(150, 78, 300, 24, '#1d2328dd') + T(300, 95, 'DS1 OFF: only its line side is live', { c: '#ffb3a8', a: 'middle', s: 12, w: 1 });
+    return o + '</svg>';
+  }
   function draw() {
+    if (pview && hasPower(m)) return drawPower();
     const pw = powered(), s = m.sim, plc = m.plc, ins = addrs('I:0'), outs = addrs('O:0');
     const run = pw && plc.mode === 'RUN', sel = probe;
     const ring = id => sel === id ? ' stroke="#ffb000" stroke-width="3"' : '';
@@ -108,13 +178,13 @@
     o += R(22, 172, W - 44, 18, '#8d959b') + [...Array(30)].map((_, i) => R(28 + i * 20, 174, 10, 14, '#7a8288', { rx: 1 })).join('');
     // Row 2: motor starter / analog / fuses
     if (m.id === 'c1') {
-      const k1 = pw && s.contactor, tr = s.ol && s.ol.tripped;
+      const v1 = hasPower(m) ? PW().view(m)[0] : null, k1 = pw && (v1 ? v1.kin : s.contactor), tr = v1 ? v1.trip : s.ol && s.ol.tripped;
       o += `<g${ring('k1')}>${R(40, 200, 90, 88, '#d9dde0', { st: '#6b737a', d: 'k1' })}</g>` + T(85, 220, 'K1 contactor', { a: 'middle', w: 1, s: 12 });
       o += R(62, 230, 46, 22, k1 ? '#3dbb5e' : '#6b737a') + T(85, 246, k1 ? 'PULLED IN' : 'open', { c: '#fff', a: 'middle', s: 10, w: 1 }) + T(85, 276, 'coil = O:0/0', { a: 'middle', s: 10 });
       o += R(140, 200, 120, 88, '#d9dde0', { st: tr ? '#d42020' : '#6b737a', sw: tr ? 3 : 1.5 }) + T(200, 220, 'OL1 overload', { a: 'middle', w: 1, s: 12 });
       o += R(152, 230, 40, 22, tr ? '#ff7a1a' : '#3dbb5e') + T(172, 246, tr ? 'TRIP' : 'OK', { c: '#fff', a: 'middle', s: 10, w: 1 });
       o += `<circle cx="228" cy="246" r="20" fill="#2a6edb" stroke="#123" stroke-width="2" data-p="olreset" class="hot"/>` + T(228, 250, 'RESET', { c: '#fff', a: 'middle', s: 9, w: 1 });
-      const heat = Math.min(1, (s.ol ? s.ol.heat : 0) / 5);
+      const heat = Math.min(1, Math.max(v1 ? v1.heat : 0, (s.ol ? s.ol.heat : 0) / 5));
       o += R(152, 262, 70, 8, '#bfc5ca', { rx: 2 }) + R(152, 262, 70 * heat, 8, heat > 0.6 ? '#ff5a1a' : '#f2a900', { rx: 2 }) + T(152, 282, 'heat', { s: 10 });
       o += T(280, 230, 'Motor M1 leaves through', { s: 11 }) + T(280, 246, 'K1 then OL1. If OL1 trips,', { s: 11 }) + T(280, 262, 'its aux contact opens and', { s: 11 }) + T(280, 278, 'I:0/3 OL_OK goes to 0 V.', { s: 11 });
     } else if (m.kind === 'labeler') {
@@ -127,7 +197,7 @@
       const ok = s.guardOK();
       o += `<g${ring('ana')}>${R(40, 200, 130, 88, '#3a414a', { d: 'ana' })}</g>` + T(105, 220, 'Analog card I:1', { c: '#fff', a: 'middle', w: 1 }) + T(105, 246, 'TUNNEL_TEMP', { c: '#e8eef3', a: 'middle', s: 11 }) + T(105, 270, pw ? s.temp.toFixed(1) + ' °C' : '---', { c: '#ffb27d', a: 'middle', s: 14, w: 1 });
       o += R(186, 200, 120, 88, '#e9d23c', { st: '#6b5d12' }) + T(246, 220, 'SR1 safety relay', { a: 'middle', w: 1, s: 11 }) + LED(206, 244, pw && ok, '#3dff6e') + T(216, 248, 'K1/K2 closed', { s: 10 }) + LED(206, 266, pw && !ok, '#ff3a3a') + T(216, 270, 'guard open', { s: 10 });
-      o += T(320, 222, 'The safety relay cuts power to the', { s: 11 }) + T(320, 238, 'seal bar valve and the motors when', { s: 11 }) + T(320, 254, 'the guard opens, whatever the PLC', { s: 11 }) + T(320, 270, 'program does. GUARD_OK tells the PLC.', { s: 11 });
+      o += ['The safety relay cuts power to', 'the seal bar valve and the motors', 'when the guard opens, whatever', 'the PLC program does. GUARD_OK', 'tells the PLC.'].map((t, i) => T(316, 216 + i * 14, t, { s: 10.5 })).join('');
     } else if (m.id === 'c4') {
       o += `<g${ring('ana')}>${R(40, 200, 150, 88, '#3a414a', { d: 'ana' })}</g>` + T(115, 220, 'Analog card I:1', { c: '#fff', a: 'middle', w: 1 });
       o += T(115, 246, 'TEMP 4-20 mA', { c: '#e8eef3', a: 'middle', s: 11 }) + T(115, 268, pw ? (m.sim.analog ? (+m.sim.analog()[0]).toFixed(1) + ' °C' : '') : '---', { c: '#7cff9a', a: 'middle', s: 14, w: 1 });
@@ -167,12 +237,26 @@
     const part = F && F.PARTS[m.id] && F.PARTS[m.id].panel;
     const r = probe && !/^[IO]:0\/|^(psu|f2|f3)$/.test(probe) ? probeReading() : null;
     return `<div class="ih2"><b>${esc(m.short)} control panel</b><button class="x" data-x aria-label="Close">✕</button></div>
+      ${hasPower(m) ? `<div class="cv-tabs" role="group" aria-label="Which side of the panel"><button data-a="view:ctl" aria-pressed="${!pview}">24 V control</button><button data-a="view:pw" aria-pressed="${pview}">480 V power</button></div>` : ''}
       <p class="small">${sh && P.shiftUI ? P.shiftUI.lotoLine(m) : (L && L.power === false ? 'Power is off.' : 'Door open, power on. Measuring is fine; hands off the wiring.')}</p>
       ${MT() ? MT().html(m) : ''}
       ${r ? `<div class="dmm"><div class="dmm-lcd">${esc(r.main)}</div><div class="dmm-t">${esc(r.title)}</div></div>
       ${r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
       ${r.note ? `<p class="small cv-note">${esc(r.note)}</p>` : ''}` : ''}
-      <h4>You look closely</h4><p>${esc(lookText(part))}</p>`;
+      <h4>You look closely</h4><p>${esc(pview && hasPower(m) ? powerLook() : lookText(part))}</p>`;
+  }
+  // The 480 V side at a glance: nameplates against the overload dials, blown fuse flags, what is turning
+  function powerLook() {
+    const V = PW().view(m), pw = powered(), t = [];
+    V.forEach(v => {
+      const b = v.b;
+      t.push(PW().nameplate(b));
+      if (b.ol) t.push(`${b.ol} dial: ${v.dial < 1 ? v.dial.toFixed(2) : v.dial.toFixed(1)} A${v.trip ? ', tripped' : ''}.`);
+      if (pw && v.blown.length) t.push(`The flag on ${v.blown.join(', ')} has popped out.`);
+    });
+    if (pw && PW().st(m).cx['fu:FU1']) t.push('The flag on FU1 has popped out.');
+    if (pw && PW().st(m).cx['fu:FU2']) t.push('The flag on FU2 has popped out.');
+    return t.join(' ');
   }
   // What you see at the terminals: a loose wire shows at the Apprentice level, is a vague doubt at Technician
   function lookText(part) {
@@ -184,9 +268,10 @@
   }
   function sideActs() {
     const sh = P.shift && P.shift.active, b = [];
-    const lpr = WR && MT() ? WR.loopAt(m, MT().S(m).red) : null;
-    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : ''}</button>`);
-    if (m.id === 'c1') b.push('<button data-a="olreset">Reset overload OL1</button>');
+    const red = MT() ? MT().S(m).red : null, lpr = WR && red && !String(red).startsWith('pw:') ? WR.loopAt(m, red) : null;
+    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(lpr.d.addr) : pview ? ' (power sheet)' : ''}</button>`);
+    if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
+    else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {
       const p = m.sim.vfd.p, row = (k, name, v) => `<tr><td>${name}</td><td><button data-par="${k}" data-dir="-1" aria-label="Lower">−</button> <b>${v}</b> <button data-par="${k}" data-dir="1" aria-label="Raise">+</button></td></tr>`;
       b.unshift(`<div class="kp"><h4>VFD1 keypad</h4><table class="meter">${row('acc', 'P041 Accel time', p.acc.toFixed(1) + ' s')}${row('dec', 'P042 Decel time', p.dec.toFixed(1) + ' s')}${row('lo', 'A410 Preset 1 (slow)', p.lo + ' Hz')}${row('hi', 'A411 Preset 2 (fast)', p.hi + ' Hz')}</table>
@@ -194,7 +279,7 @@
     }
     if (!sh && MT() && m.kind !== 'custom') b.push(`<button data-a="practice">${m.practice && !m.practice.done ? 'Give up: show me the fault' : 'Practice fault: break something'}</button>`);
     return `<div class="acts2">${b.join('')}</div>
-      <p class="help">Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs. ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
+      <p class="help">${pview && hasPower(m) ? 'Meter on V AC: measure phase to phase (L1-L2, L2-L3, L3-L1) down the branch, fuse by fuse, until one pair drops. Power off and locked out: Ω across fuses, contacts and windings. A clamp around one wire reads the current.' : 'Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs.'} ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
   }
 
   function render() {
@@ -205,8 +290,13 @@
     if (c !== lastActs) { acts.innerHTML = c; lastActs = c; }
   }
 
-  function olReset() {
+  function olReset(n) {
     const s = m.sim;
+    if (hasPower(m)) {
+      P.sound && P.sound.play('click', m);
+      const r = PW().resetOL(m, n || 1);
+      return toast(r.ok ? `${r.text} Press START to run again.` : r.text, r.ok ? 'ok' : /hot/.test(r.text) ? 'warn' : undefined);
+    }
     if (!s.ol) return;
     P.sound && P.sound.play('click', m);
     if (!s.ol.tripped) toast('OL1 is not tripped.');
@@ -219,7 +309,7 @@
     const t = e.target.closest('[data-p]'); if (!t || !m) return;
     e.preventDefault();
     const p = t.getAttribute('data-p');
-    if (p === 'olreset') olReset(); else probe = p;
+    if (p.startsWith('olreset')) olReset(+p.split(':')[1] || 1); else probe = p;
     render();
   });
   box.addEventListener('click', e => {
@@ -227,14 +317,19 @@
     if (b.dataset.x !== undefined) return close();
     if (MT() && MT().handle(m, b)) return render();
     if (b.dataset.a === 'practice' && MT()) MT().practice(m);
-    if (b.dataset.a === 'olreset') olReset();
+    if (b.dataset.a && b.dataset.a.startsWith('olreset')) olReset(+b.dataset.a.split(':')[1] || 1);
+    if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw') { pview = b.dataset.a === 'view:pw'; probe = null; }
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {
       const p = m.sim.vfd.p, k = b.dataset.par, dir = +b.dataset.dir;
       if (k === 'acc' || k === 'dec') { const L = [0.2, 0.5, 1, 1.5, 2, 3, 5, 8]; let i = L.findIndex(x => x >= p[k] - 1e-9); if (i < 0) i = L.length - 1; p[k] = L[Math.max(0, Math.min(L.length - 1, i + dir))]; }
       else p[k] = Math.max(10, Math.min(60, p[k] + dir * 5));
     }
-    if (b.dataset.a === 'prints' && P.prints) { const mm = m, lp = WR && MT() ? WR.loopAt(mm, MT().S(mm).red) : null, at = lp ? lp.d.addr : probe && /^ana$/.test(probe) ? probe : null; close(); return P.prints.open(mm, at); }
+    if (b.dataset.a === 'prints' && P.prints) {
+      const mm = m, red = MT() ? MT().S(mm).red : null, lp = WR && red && !String(red).startsWith('pw:') ? WR.loopAt(mm, red) : null;
+      const at = red && String(red).startsWith('pw:') ? red : lp ? lp.d.addr : pview ? 'pw:' : probe && /^ana$/.test(probe) ? probe : null;
+      close(); return P.prints.open(mm, at);
+    }
     render();
   });
 

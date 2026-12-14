@@ -95,9 +95,10 @@
   function itemsOf(m) { const LB = m.line && m.line.opts && m.line.opts.labels; return LB && LB.items ? { items: LB.items } : { items: { packaging: 'cases', bottling: 'bottles' }[G.PLANT] || 'boxes' }; }
   function plan() {
     const pool = FL.filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5);
-    // About half the calls are faults in the 24 V wiring of a machine on this shift (a loose screw, a dead sensor, a burnt coil...)
-    const cells = new Set(FL.map(f => f.cell));
-    const circ = WR ? G.MACHINES.filter(m => cells.has(m.id)).flatMap(m => WR.circuitFaults(m, itemsOf(m)).filter(f => f.level <= LEVEL)).sort(() => Math.random() - 0.5) : [];
+    // About half the calls are faults in a machine's wiring: the 24 V side (a loose screw, a dead sensor, a burnt coil...)
+    // or the 480 V side (a blown fuse, a burnt contact, a broken motor cable, an overload dial set too low...)
+    const cells = new Set(FL.map(f => f.cell)), PW = P.power;
+    const circ = WR ? G.MACHINES.filter(m => cells.has(m.id)).flatMap(m => WR.circuitFaults(m, itemsOf(m)).concat(PW ? PW.faults(m, itemsOf(m)) : []).filter(f => f.level <= LEVEL)).sort(() => Math.random() - 0.5) : [];
     const n = Math.min(COUNTS[LEVEL], pool.length + circ.length), chosen = [];
     let nc = Math.min(circ.length, Math.max(1, Math.round(n / 2)));
     // Spread cells out: avoid the same cell twice in a row where possible

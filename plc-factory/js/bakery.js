@@ -76,7 +76,7 @@
       inputs(s, I) { I[2] = s.pe(0.4); },
       analog(s) { return [Math.round(s.temp * 10) / 10]; },
       step(s, dt, O, air, L) {
-        const heat = O[1] && !s.flt.heater ? 1.6 : 0;
+        const heat = O[1] && !s.flt.heater ? 1.6 * (s.heatFrac == null ? 1 : s.heatFrac) : 0;
         s.temp += (heat - 0.05 * (s.temp - D.AMB)) * dt; s.maxTemp = Math.max(s.maxTemp, s.temp);
         for (const b of inSec(s, 0.5, 4.6)) {
           if (s.temp >= D.PROOF_LO && s.temp <= D.PROOF_HI) b.proof += dt / 9;

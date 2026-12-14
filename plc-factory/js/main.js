@@ -63,7 +63,9 @@
   // Output terminals to the machine. With the main disconnect off, nothing gets power.
   function drive(m) {
     if (m.sim.dumped !== undefined) m.sim.dumped = m.loto.dumped;
-    m.sim.applyOutputs(m.loto.power ? (P.faults ? P.faults.elecOut(m, m.plc.out(), SCAN_MS / 1000) : m.plc.out()) : ZERO);
+    // the 480 V side keeps running its clock with the power off too (motors coast down, overloads cool)
+    const o = P.faults ? P.faults.elecOut(m, m.loto.power ? m.plc.out() : ZERO, SCAN_MS / 1000) : m.plc.out();
+    m.sim.applyOutputs(m.loto.power ? o : ZERO);
     if (m.sim.setAO) m.sim.setAO(m.loto.power && m.plc.AO ? m.plc.AO : ZERO.map(() => 0));
   }
 
@@ -209,7 +211,8 @@
     if (action === 'stop') s.stopHeld = down;
     if (action === 'reset') s.resetHeld = down;
     if (action === 'olreset' && down) {
-      if (!s.ol.tripped) toast('OL1 is not tripped.');
+      if (P.power && P.power.net(m).B.length) { const r = P.power.resetOL(m, 1); toast(r.ok ? `${r.text} Press START to run again.` : r.text, r.ok ? 'ok' : /hot/.test(r.text) ? 'warn' : undefined); } // also clears a jam trip
+      else if (!s.ol.tripped) toast('OL1 is not tripped.');
       else if (s.resetOverload()) toast('OL1 reset. Press START to run again.', 'ok');
     }
     if (action === 'air' && down) s.toggleAir();
@@ -443,7 +446,8 @@
     if (m.kind === 'conveyor') {
       const amps = s.current;
       return [['Motor current', amps.toFixed(1) + ' A', amps > 4 ? 'bad' : ''], ['Belt speed', s.v.toFixed(2) + ' m/s'], ['Contactor K1', s.contactor ? 'Pulled in' : 'Open'],
-        ['Overload OL1', s.ol.tripped ? 'Tripped' : s.ol.heat > 0.5 ? 'Warm ' + Math.round(s.ol.heat / 5 * 100) + '%' : 'OK', s.ol.tripped ? 'bad' : s.ol.heat > 0.5 ? 'warm' : ''], ['Boxes shipped', s.shipped]];
+        ...(() => { const PW = P.power, b = PW && PW.net(m).B[0], tr = s.ol.tripped || !!(b && PW.tripped(m, b)), h = Math.max(s.ol.heat / 5, b ? PW.brs(m, b.n).heat / PW.V.OL_TRIP : 0);
+          return [['Overload OL1', tr ? 'Tripped' : h > 0.1 ? 'Warm ' + Math.round(h * 100) + '%' : 'OK', tr ? 'bad' : h > 0.1 ? 'warm' : '']]; })(), ['Boxes shipped', s.shipped]];
     }
     if (m.kind === 'mixer') {
       const B = m.plc.B, step = B[1] ? 'Filling' : B[2] ? 'Mixing' : B[3] ? 'Draining' : 'Idle';

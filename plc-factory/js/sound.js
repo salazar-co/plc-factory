@@ -81,6 +81,9 @@
       L.water = s.temp > 60 ? 0.08 : 0; // tunnel circulation fan
       L.whine = o[3] && !s.flt.heaterBurnt ? 0.01 : 0; L.wfreq = 120; // heater contactor hum
     } else if (s.sound) Object.assign(L, s.sound()); // later machines describe their own sound
+    // the 480 V side: a motor left on two phases hums at 120 Hz instead of turning
+    const PW = root.PLCF && root.PLCF.power;
+    if (PW && m.pwr && (!m.loto || m.loto.power !== false) && Object.values(m.pwr.br).some(b => b.hum)) { L.whine = Math.max(L.whine, 0.08); L.wfreq = 120; }
     return L;
   }
 

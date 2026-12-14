@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Opens the real game in a headless browser, visits every plant and checks that nothing throws an error.
 // For each plant: free play, start the line from the central HMI, run it for 2 game minutes, then open a
-// machine HMI, the cabinet, the prints and the programming terminal. Ends with a shift in the packaging plant.
+// machine HMI, the cabinet (both its 24 V and 480 V views), the prints and the programming terminal. Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
 // Needs playwright with chromium:  npm i playwright && npx playwright install chromium
@@ -63,6 +63,14 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     await step('machine HMI', async () => { await p.evaluate(id => PLCF.hmi.open(PLCF.game.byId(id)), id); await p.waitForTimeout(500); await p.evaluate(() => PLCF.hmi.close()); });
     await step('cabinet', async () => { await p.evaluate(id => PLCF.cabinet.open(PLCF.game.byId(id)), id); await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, plant + '-cabinet.png') }); await p.evaluate(() => PLCF.cabinet.close && PLCF.cabinet.close()); });
     await step('prints', async () => { await p.evaluate(id => PLCF.prints.open(PLCF.game.byId(id)), id); await p.waitForTimeout(500); await p.evaluate(() => PLCF.prints.close && PLCF.prints.close()); });
+    // the 480 V side: the power view with a lead on the bus, an overload reset, and the power sheet at a branch
+    await step('480 V', async () => {
+      await p.evaluate(id => PLCF.cabinet.open(PLCF.game.byId(id), 'pw:1'), id); await p.waitForTimeout(400);
+      await p.evaluate(() => { const t = document.querySelector('#cabview [data-tp="pw:F1.1"]'); if (t) t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); const r = document.querySelector('#cabview [data-a^="olreset"]'); if (r) r.click(); });
+      await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, plant + '-power.png') });
+      await p.evaluate(() => { const b = document.querySelector('#cabview [data-a="prints"]'); if (b) b.click(); }); await p.waitForTimeout(500);
+      await p.evaluate(() => PLCF.prints.close && PLCF.prints.close());
+    });
     await step('terminal', async () => { await p.evaluate(id => PLCF.game.openTerm(PLCF.game.byId(id)), id); await p.waitForTimeout(800); await p.screenshot({ path: path.join(OUT, plant + '-terminal.png') }); await p.evaluate(() => PLCF.game.closeTerm()); });
     await p.evaluate(() => PLCF.game.setMode('orbit')); await p.waitForTimeout(800);
     await p.screenshot({ path: path.join(OUT, plant + '-3d.png') });

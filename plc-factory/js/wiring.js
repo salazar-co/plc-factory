@@ -191,7 +191,8 @@
     return out;
   }
   const powered = m => !m.loto || m.loto.power !== false;
-  function psuV(m) { const e = elec(m); return e.psuLow ? (e.dip > 0 ? V_DIP : V_LOW) : V_NOM; }
+  // PS1's output. No control power (FU1 or FU2 blown on the 480 V side, see power.js) means no 24 V at all.
+  function psuV(m) { const e = elec(m); if (P.power && !P.power.ctrlOK(m)) return 0; return e.psuLow ? (e.dip > 0 ? V_DIP : V_LOW) : V_NOM; }
 
   // ---------- Solver: node voltages from conductances (Gaussian elimination) ----------
   // els: [{a, b, g}], fixed: {node: volts}, inject: {node: amps}. Returns {node: volts}; nodes with no path to a fixed node are left out.
@@ -263,6 +264,7 @@
     const e = elec(m), c = e.cx || {};
     let s = (e.f2 ? 'a' : '') + (e.f3 ? 'b' : '') + (e.deadOut != null ? 'd' + e.deadOut : '') + (e.flicker != null ? 'f' + e.flicker : '') + (e.short ? 's' + (e.shortAt != null ? e.shortAt : '') : '') + (e.psuLow ? 'p' : '') + '|' + e.v;
     for (const k in c) s += k + c[k];
+    if (P.power && !P.power.ctrlOK(m)) s += '|noctl';
     const f = m.sim && m.sim.flt; if (f) for (const k in LEGACY) if (f[k]) s += k;
     if (e.memoSig !== s) { e.memoSig = s; e.memo = {}; }
   }
@@ -393,6 +395,7 @@
   function fmtR(r) { if (r === Infinity) return 'OL'; if (r < 10) return r.toFixed(2) + ' Ω'; if (r < 1000) return r.toFixed(1) + ' Ω'; if (r < 1e6) return (r / 1000).toFixed(2) + ' kΩ'; return 'OL'; }
   // Two leads on two points. mode 'V' (DC volts, power on) or 'R' (ohms and continuity, power off only).
   function measure(m, red, black, mode) {
+    if (P.power && red && black) { const r = P.power.measure(m, red, black, mode); if (r) return r; } // the 480 V side, V AC and the clamp
     const N = net(m);
     if (!red || !black) return { text: '- - -', note: 'Put both leads on a point.' };
     if (!N.nodes[red] || !N.nodes[black]) return { text: '- - -', note: 'That point is not on this machine.' };
@@ -418,7 +421,7 @@
     N.loops.forEach(lp => { if (lp.path) lp.path.forEach(id => { const p = out.find(x => x.id === id); if (p && !p.loop && id !== '200' && id !== 'VDC') p.loop = lp.d.addr; }); });
     return out;
   }
-  const pointName = (m, id) => (net(m).nodes[id] || { name: id }).name;
+  const pointName = (m, id) => (net(m).nodes[id] || (P.power && P.power.net(m).nodes[id]) || { name: id }).name;
   const inText = t => /^[A-Z][a-z]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
   const pn = (m, id) => inText(pointName(m, id));
   // The I/O loop a point is on (bus points like 200, 0V or VDC belong to no single loop)
@@ -430,6 +433,7 @@
   // ---------- Hints: where to measure next (half-split) ----------
   // Readings the player took (black lead on 0V) are kept on m.elec.taken: { node: volts }.
   function note(m, red, black, mode, value) {
+    if (P.power) P.power.note(m, red, black, mode, value);
     if (mode !== 'V' || black !== '0V' || value == null) return;
     const e = elec(m); (e.taken = e.taken || {})[red] = value;
   }
@@ -443,6 +447,8 @@
     return lp.path.map((id, i) => i === 0 ? V : act ? V : 0);
   }
   function nextHint(m, addr) {
+    if (P.power && String(addr).startsWith('pw:')) return P.power.nextHint(m, addr);
+    if (P.power && powered(m) && !P.power.ctrlOK(m)) return P.power.nextHint(m, 'pw:ctl'); // no control power: start on the 480 V side
     const e = elec(m), taken = e.taken || {}, M = modes(m), bus = busState(m, M), V = psuV(m);
     const lp = loopOf(m, addr);
     if (!lp && addr !== 'psu') return null;
@@ -531,6 +537,7 @@
   }
   // Repairs you can do at a point (on a shift, after locking out). Each fixes some causes.
   function repairs(m, at) {
+    if (P.power && String(at).startsWith('pw:')) return P.power.repairs(m, at);
     const N = net(m), out = [];
     if (at === '200' || at === 'F2:L') out.push({ id: 'fuse:F2', label: 'Replace fuse F2' });
     if (at === '300' || at === 'F3:L') out.push({ id: 'fuse:F3', label: 'Replace fuse F3' });
@@ -553,6 +560,7 @@
   }
   // Do a repair. Returns { fixed: [what was wrong and is now fixed], none: true if nothing was wrong }.
   function repair(m, id) {
+    if (P.power && String(id).startsWith('pw-')) return P.power.repair(m, id);
     const e = elec(m), N = net(m), c = cx(m), fixed = [];
     const clear = (el, what) => { if (c[el]) { delete c[el]; fixed.push(what); } };
     if (id === 'fuse:F2') { if (e.f2) { e.f2 = false; fixed.push('fuse F2'); } clear('fuse:F2', 'fuse F2'); }
@@ -597,7 +605,7 @@
     const L = lp.d.line, n = lp.d.term;
     return { pos: L + ':p', dev: L + ':o', x1: 'X' + n, x1f: 'X' + n + ':f', plc: addr, load: L + ':a', ret: L + ':b', neg: L + ':n' }[what] || null;
   }
-  function anyFault(m) { return Object.keys(modes(m)).length > 0 || elec(m).psuLow; }
+  function anyFault(m) { return Object.keys(modes(m)).length > 0 || elec(m).psuLow || !!(P.power && P.power.anyFault(m)); }
 
   // ---------- Breakdown calls made from the circuit (for shifts and practice) ----------
   // Which loops are worth breaking: ones the machine needs while it runs. START and RESET buttons only matter

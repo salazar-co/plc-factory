@@ -210,7 +210,7 @@
         }
       }
       if (T === 'wrapper') {
-        if (O[2]) this.temp += K.HEAT * dt;
+        if (O[2]) this.temp += K.HEAT * (this.heatFrac == null ? 1 : this.heatFrac) * dt;
         this.temp -= (this.temp - K.AMB) * K.LOSS * dt; this.maxTemp = Math.max(this.maxTemp, this.temp);
         const down = O[1] && air; this.bar = Math.max(0, Math.min(1, this.bar + (down ? 1 : -1) * dt / 0.3));
         for (const b of L.items) {
