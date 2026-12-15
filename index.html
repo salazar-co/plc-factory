@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PLC Factory</title>
+<meta name="description" content="A 3D game about the job of a maintenance technician: find faults, wire machines and write ladder logic for their PLCs.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#12181d;--panel:#1b232a;--panel2:#232d35;--line:#33404b;--ink:#e9eef2;--mute:#9fb0bd;--y:#ffd23f}
+*{box-sizing:border-box}
+html,body{min-height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 Barlow,system-ui,sans-serif}
+header{padding:14px 20px;background:#0d1216;border-bottom:3px solid var(--y)}
+h1{font:700 32px/1.05 "Barlow Condensed",sans-serif;margin:0}
+h1 span{color:var(--y)}
+main{max-width:640px;margin:0 auto;padding:28px 20px 40px}
+.lead{font-size:19px;margin:0 0 26px}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:56px;padding:12px 18px;border-radius:10px;
+  font:700 20px/1.2 "Barlow Condensed",sans-serif;letter-spacing:.02em;text-decoration:none;margin:0 0 12px;border:1px solid var(--line)}
+.btn.play{background:var(--y);color:#1a1400;border-color:var(--y)}
+.btn.apk{background:var(--panel2);color:var(--ink)}
+.btn:focus-visible{outline:2px solid var(--y);outline-offset:3px}
+.btn:hover{filter:brightness(1.08)}
+.note{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:22px 0 0;color:var(--mute);font-size:16px}
+.note b{color:var(--ink)}
+.note p{margin:0 0 8px}.note p:last-child{margin:0}
+footer{max-width:640px;margin:0 auto;padding:0 20px 30px;color:var(--mute);font-size:15px}
+footer a{color:var(--ink)}
+</style>
+</head>
+<body>
+<header><h1>PLC <span>Factory</span></h1></header>
+<main>
+  <p class="lead">Walk the plant as the maintenance technician: find faults with the meter and the prints, wire the panels, and write the ladder logic that runs the machines.</p>
+  <a class="btn play" href="plc-factory/">&#9654;&nbsp; Play in the browser</a>
+  <a class="btn apk" id="apk" href="#" hidden>&#8681;&nbsp; Android app (APK)</a>
+  <div class="note">
+    <p><b>Android:</b> download the app on your phone and open it. If Android asks, allow installing apps from your browser. A new version installs over the old one and keeps your saves.</p>
+    <p><b>Saves</b> stay in the browser or app you played in. To move a player to another device, use <b>Export</b> on the game's menu, then <b>Import</b> on the other device.</p>
+    <p>Works best in Chrome, Edge or Safari on a PC, tablet or phone.</p>
+  </div>
+</main>
+<footer id="src" hidden><a id="repo" href="#">Source code and releases on GitHub</a></footer>
+<script>
+// On GitHub Pages (owner.github.io/repo/) the app download and the source links point back to the same repository.
+(function () {
+  var host = location.hostname, parts = location.pathname.split('/').filter(Boolean);
+  if (!/\.github\.io$/.test(host) || !parts.length) return;
+  var repo = 'https://github.com/' + host.split('.')[0] + '/' + parts[0];
+  var apk = document.getElementById('apk');
+  apk.href = repo + '/releases/latest/download/PLC-Factory.apk'; apk.hidden = false;
+  document.getElementById('repo').href = repo; document.getElementById('src').hidden = false;
+})();
+</script>
+</body>
+</html>
