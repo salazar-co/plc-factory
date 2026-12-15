@@ -21,6 +21,7 @@ Object.assign(P, r('buildcore.js'));
 r('plants.js'); // the plant list (P.PLANTS) the menu shows
 Object.assign(P, r('factory.js')); // step 6: your own factory (the job, the hall layout, the switchboard)
 Object.assign(P, r('machinekit.js')); // step 6 part 2: the machines you build (parts, sensors, commissioning test)
+Object.assign(P, r('piping.js')); // step 6 part 3: the product piping (tank, pumps, pipes, valves, instruments, flow model)
 // factory.js looks the plant modules up at run time on PLCF, as in the browser (its stand-in machines are the bottling plant's)
 Object.assign(globalThis.PLCF, P);
 

@@ -129,6 +129,68 @@ to `installed`, marks the line step built (`save.factory.built[step]`), writes t
 save (the old one kept in `.prev`) and reloads with the machine on the line; the 3D view draws the head where you put
 it and your devices with their live state.
 
+### Your piping (Part 3)
+
+`js/piping.js` (`PLCF.PIPE`, no DOM, runs in Node) is the product system: the catalog, the saved system, the flow model,
+the checks, the commissioning water test, and the runtime the filler draws from. `js/pipeplan.js` is the planner
+(`PLCF.pipePlan.open()`, from the HUD's "Pipe it", the job panel's "Pipe the product", or `press('factory', 'pipe')`):
+a plan in world metres, the P&ID drawn from the same system, the water test with its charts, and Put it in service.
+`js/pipehall.js` draws the system in the hall (tanks with sight glasses, pumps by kind with a Hand-Off-Auto post, tube with
+elbows, stands and hanger rods, valves with their handles, gauges with live needles) and handles the presses
+`pv:HV-101` (open or shut a hand valve), `hoa:P-101` (Auto, Off, Hand) and `tank:T-101` (its level, or a new batch).
+
+A system, saved in `save.factory.pipes.product` as `{ draft, installed, at, test: { pass, at, key, sz } }`:
+
+    { "v": 1,
+      "eq": [{ "id": "T-101", "kind": "tank", "model": "t2000", "x": 15.5, "z": 1, "rot": 1, "opts": { "lsl": 1, "lsh": 1, "lt": 1 } },
+             { "id": "P-101", "kind": "pump", "model": "sc15", "x": 15.5, "z": 3, "rot": 1, "set": {} }],
+      "runs": [{ "id": "L-101", "a": { "eq": "T-101", "port": "out" }, "b": { "eq": "P-101", "port": "suction" }, "size": "2", "h": "low",
+                 "pick": -1, "parts": [{ "id": "HV-101", "kind": "bfly", "s": 0.15, "open": 1 }] },
+               { "id": "L-102", "a": { "eq": "P-101", "port": "discharge" }, "b": { "eq": "filler", "port": "in" }, "size": "1.5", "h": "high",
+                 "pick": -1, "parts": [{ "id": "CHK-101", "kind": "check", "s": 0.25, "dir": 1 }, { "id": "PI-101", "kind": "pi_dia", "s": 0.6 }] }] }
+
+- `eq[]`: tanks (`t1000`, `t2000`, `t5000`; options low-level switch, high-level switch, radar level transmitter), pumps
+  (`PUMPS`: centrifugal SC-07/15/40, multistage MB-6, submersible SUB-4, gear GP-4, lobe SL-2/4, progressive cavity PC-4,
+  air-operated diaphragm AD-1 with `set.air` in bar, metering MP-1) and floor drains, at `x`, `z` on a 0.5 m grid, turned
+  by `rot` (0-3, quarter turns: rot 1 points the equipment's +x along world +z). Tags are ISA style: `T-1xx`, `P-1xx`, `FD-1xx`.
+- `runs[]`: a pipe from end `a` to end `b`. An end is an equipment port, the filler's product inlet `{ eq: 'filler', port: 'in' }`,
+  or a tee on another run `{ run: 'L-102', s: 2.5 }` (metres along it). `size` is sanitary tube `1`, `1.5`, `2`, `2.5` or
+  `3` in; `h` is `low` (45 cm up, along the floor) or `high` (2.7 m, overhead); `pick` chooses one of the plan routes
+  (straight, an L either way, a Z), -1 for the first that runs clear.
+- `parts[]`: valves (`bfly`, `ball`, `gate`, `globe` by hand with `open` 0-1; `check` and `relief` with `dir` and the relief's
+  `set` bar; `solenoid`, `airop`, `mixproof` held open on their manual override until Part 4 wires them; `control` set by
+  hand until Part 5's PID), inline parts (`strainer`, `filter`, `mag`, `coriolis`) and instruments (`pi_dia`, `pi_plain`, `pt`,
+  `ps` with its `set`, `dpt`, `fs_therm`, `fs_paddle`, `tt`), at `s` metres along the run. Tags follow `VALVES`/`TAPS[kind].tag`.
+- `PIPE.normSys` cleans a saved system the same way every time (bad tags, kinds, models and numbers dropped or fixed,
+  tees to a missing run or in a circle cut loose); `PIPE.normSave` cleans the whole slot.
+
+The flow model is a pipe network solved like EPANET's global gradient method: water at 20 C, Darcy-Weisbach with the
+Swamee-Jain friction factor and a K for every elbow, tee, tank outlet and valve (a valve's K grows as it closes, along
+its characteristic: quick-opening, linear, equal-percentage or butterfly). Pumps: a centrifugal pump follows its curve
+H = H0 - b q^2 (q in m3/h) and closes like a check valve when it can't make the head; a positive displacement pump makes
+its flow less a slip that grows with pressure (so a shut valve sends the pressure up until a relief valve lifts or the
+pipe bursts); a diaphragm pump stalls at its air pressure. Where the suction head would fall below the vapour pressure
+(NPSH available under what the pump needs) the pump's speed is turned down until it doesn't: a cavitating or starved
+pump makes less flow. The filler's fill valve has Kv 2.94 m3/h (1.0 L/s at 1.5 bar) and wants 1.0-2.5 bar while
+filling, never above 4 bar at its inlet.
+
+`PIPE.checks(sys, ctx)` are the live checks in the planner (a tank and a pump, every pipe joined once a port, tank to pump
+to filler, clear of the machines and walls, every pump switch and hand valve within reach at 2 m or lower, sanitary, a
+hand valve each side of every pump, a gauge on each discharge, dry-run protection, a low suction). `PIPE.commission`
+is the water test: the line's fill and index cycle, then 5 s against the shut fill valve, recording every pressure, flow
+and suction head. It passes when the checks pass, the pressure while filling is in the filler's range, nothing goes over
+its rating, the pumps have NPSH to spare and a fill takes no longer than the line allows. `save.factory.pipes.product.test`
+only counts while its `key` matches the draft and the filler's place (`PIPE.keyOf(draft) + '|' + ctx.key`).
+
+Put it in service (`PIPE.install`) needs a passed test of the same draft; it copies the draft to `installed` and keeps the
+filler inlet's place in `at`. When the filler moves (a new layout, or its fill head moved in the machine builder) the system
+comes out of service until it passes its water test again. On the line `factory.js` `machines()` calls `PIPE.attach(M, f)`:
+the filler's `line.product` is `PIPE.runtime(sys, ctx)`, and the filler step asks it every scan for the grams per second
+into the bottle (`rt.fill(dt, valveOpen, fillerRunning)`); without one it fills from the maker's temporary tote at 1000 g/s.
+The pump runs in Auto while the filler runs (Hand always, Off never), tanks drain and get a new batch when low, and a pump
+problem (starved, cavitating, running dry) is said once through the filler's events. The HUD row "Product piping" comes
+from `PIPE.row(f)`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, trace, wiring, power, safety, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, piping, trace, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts, factory)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -339,6 +339,7 @@ if (want('wo')) time('work orders', () => {
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
 if (want('logix')) time('studio 5000', () => require('./logix-checks.js')(P, check, wantPlant));
 if (want('factory') && (!PLANT || PLANT === 'factory')) time('your factory', () => require('./factory-checks.js')(P, check));
+if (want('piping') && (!PLANT || PLANT === 'factory')) time('your piping', () => require('./piping-checks.js')(P, check));
 if (want('trace')) time('test timeline', () => require('./trace-checks.js')(P, check, wantPlant));
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));

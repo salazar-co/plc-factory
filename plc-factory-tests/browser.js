@@ -6,7 +6,9 @@
 // E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Then your own factory
 // (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload; the layout planner (plan,
 // drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing); the machine builder
-// (build the filler from parts, a failed test and its replay, a passed one, Install it, the line runs with it, take it off). Then the player's technician
+// (build the filler from parts, a failed test and its replay, a passed one, Install it, the line runs with it, take it off); the product
+// piping (the suggested system, the P&ID, the 3D look, phone size and a pinch, the water test, Put it in service, the line runs on it,
+// a hand valve shut in the hall starves the filler, the Hand-Off-Auto switch, out of service again). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -19,7 +21,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -451,6 +453,145 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  build      filler: eye at the valve ${failed && failed.last && !failed.last.pass ? 'failed' : '?'}, at 2.545 m ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, installed (${inst.kit} device in 3D), ${made ? `made ${made.made}, ${made.onLine} on the line` : 'not run'}, taken off${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // Part 3, the product piping (pipeplan.js, pipehall.js): the suggested system, a pump moved with the keys, the P&ID, the 3D
+  // look at the draft, phone size with a pinch, the water test, Put it in service; the hall has the tank, pump, pipes and gauges;
+  // the line runs on your piping; a hand valve shut in the hall starves the filler; the Hand-Off-Auto switch; take it out of service
+  if (part('pipe')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const S = () => p.evaluate(() => { const s = PLCF.pipePlan.state(); return { open: PLCF.pipePlan.isOpen(), sys: JSON.parse(JSON.stringify(s.sys)), ok: s.C.ok, fail: s.C.checks.filter(c => !c.ok).map(c => c.text), sel: s.sel, view: s.view, testing: s.testing, last: s.last ? { pass: s.last.pass, p: s.last.pAvg, q: s.last.qAvg } : null, vb: s.vb ? s.vb.slice() : null }; });
+    const tap = sel => p.evaluate(sel => { const g = document.querySelector(sel); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 })); }, sel);
+    let sug = null, moved = null, back = null, pid = null, peek = null, pinch = null, tested = null;
+    await step('pipe it', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      const s0 = await S();
+      if (!s0.open || s0.sys.eq.length || !(await p.$('#pp-start'))) notes.push('Pipe it did not open on an empty floor: ' + JSON.stringify({ open: s0.open, eq: s0.sys.eq.length }));
+      await p.screenshot({ path: path.join(OUT, 'pipe-empty.png') });
+      await p.click('#pp-start'); await p.waitForTimeout(400);
+      sug = await S();
+      await p.screenshot({ path: path.join(OUT, 'pipe-plan.png') });
+      // the pump: a metre east with the arrows, then back
+      await tap('[data-sel="eq:P-101"]'); await p.waitForTimeout(150);
+      await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(150);
+      moved = await S();
+      await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await p.waitForTimeout(150);
+      back = await S();
+      await p.screenshot({ path: path.join(OUT, 'pipe-pump.png') });
+      // the P&ID drawn from it
+      await p.click('[data-view=pid]'); await p.waitForTimeout(400);
+      pid = await p.evaluate(() => { const t = [...document.querySelectorAll('#pp-pid text')].map(x => x.textContent).join(' '); return { tags: ['T-101', 'P-101', 'HV-101', 'HV-102', 'CHK-101', 'FILLER'].filter(k => t.includes(k)).length, line: /PR-10[12]/.test(t) }; });
+      await p.screenshot({ path: path.join(OUT, 'pipe-pid.png') });
+      await p.click('[data-view=plan]'); await p.waitForTimeout(300);
+      // the draft in 3D
+      await p.click('#pp-3d'); await p.waitForTimeout(1800);
+      peek = await p.evaluate(() => { const S3 = PLCF.game.scene; return { on: PLCF.pipePlan.peeking(), draft: S3.pipeDraft ? S3.pipeDraft.children.length : 0, mode: S3.mode, bar: !document.querySelector('#pp-peek').hidden }; });
+      await p.screenshot({ path: path.join(OUT, 'pipe-3d-draft.png') });
+      await p.click('#pp-back'); await p.waitForTimeout(300);
+      // phone size, and a two-finger pinch on the plan
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
+      await p.click('[data-zoom=fit]'); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'pipe-phone.png') });
+      pinch = await p.evaluate(() => {
+        const svg = document.querySelector('#pp-svg'), r = svg.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, w0 = PLCF.pipePlan.state().vb[2];
+        const ev = (t, id, x, y) => svg.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: id, pointerType: 'touch', clientX: x, clientY: y, isPrimary: id === 11 }));
+        ev('pointerdown', 11, cx - 30, cy); ev('pointerdown', 12, cx + 30, cy);
+        for (let i = 1; i <= 5; i++) { ev('pointermove', 11, cx - 30 - i * 12, cy); ev('pointermove', 12, cx + 30 + i * 12, cy); }
+        ev('pointerup', 11, cx - 90, cy); ev('pointerup', 12, cx + 90, cy);
+        return { w0, w1: PLCF.pipePlan.state().vb[2] };
+      });
+      await p.click('[data-zoom=fit]');
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+      // the water test
+      await p.click('#pp-test');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); const t = await S(); if (!t.testing && t.last) { tested = t; break; } }
+      await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'pipe-tested.png') });
+    });
+    if (!sug || !sug.ok || sug.sys.eq.length !== 2 || sug.sys.runs.length !== 2) notes.push('the suggested system: ' + JSON.stringify(sug && { fail: sug.fail, eq: sug.sys.eq.length }));
+    const p0 = sug && sug.sys.eq.find(e => e.id === 'P-101'), p1 = moved && moved.sys.eq.find(e => e.id === 'P-101'), p2 = back && back.sys.eq.find(e => e.id === 'P-101');
+    if (!p1 || p1.x !== p0.x + 1 || !p2 || p2.x !== p0.x || !back.ok) notes.push('moving the pump with the arrows: ' + JSON.stringify({ p0, p1, p2 }));
+    const draftSaved = await p.evaluate(() => JSON.stringify(PLCF.PIPE.draft(PLCF.game.save.factory)));
+    if (!back || draftSaved !== JSON.stringify(back.sys)) notes.push('the draft is not saved as you go');
+    if (!pid || pid.tags !== 6 || !pid.line) notes.push('the P&ID: ' + JSON.stringify(pid));
+    if (!peek || !peek.on || peek.draft < 10 || peek.mode !== 'orbit' || !peek.bar) notes.push('the 3D look: ' + JSON.stringify(peek));
+    if (!pinch || !(pinch.w1 < pinch.w0 * 0.6)) notes.push('pinch to zoom: ' + JSON.stringify(pinch));
+    if (!tested || !tested.last.pass || !(tested.last.p > 1 && tested.last.p < 2.5)) notes.push('the water test: ' + JSON.stringify(tested && tested.last));
+    // Put it in service: the game reloads with the filler drawing from your piping
+    const seen = new Set();
+    await step('put it in service', async () => {
+      await p.click('#pp-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /product piping is in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    const live = await p.evaluate(() => { const G = PLCF.game, rt = G.LINE && G.LINE.product, L = G.scene.pipeLive; return { rt: !!rt, sum: rt ? rt.summary() : '', g: !!G.scene.pipeG, gauges: L ? L.gauges.length : 0, valves: L ? L.valves.length : 0, hoas: L ? L.hoas.length : 0, row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Product piping') || [])[1], open: PLCF.pipePlan.isOpen() }; });
+    if (![...seen].some(t => /product piping is in service/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    if (!live.rt || !live.g || live.gauges < 1 || live.valves !== 2 || live.hoas !== 1 || live.row !== 'In service' || live.open) notes.push('after Put it in service: ' + JSON.stringify(live));
+    // the line runs on it, 2 game minutes from the central HMI; then HV-101 shut from the hall starves the filler; then the HOA switch
+    let made = null, shut = null, hoa = null;
+    const run = n => p.evaluate(n => {
+      const M = PLCF.game.MACHINES, F = PLCF.faults, ev = [];
+      for (let i = 0; i < n; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); for (const e of m.sim.events) ev.push(e); m.sim.events.length = 0; }
+      const s = PLCF.game.LINE.stats, rt = PLCF.game.LINE.product; return { made: s.made, bad: s.bad, ev, sum: rt.summary(), pf: rt.fillPressure() };
+    }, n);
+    await step('run on your piping', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await run(12000);
+      await p.evaluate(() => { const G = PLCF.game, S3 = G.scene, ctx = PLCF.PIPE.ctxOf(G.save.factory); G.setMode('orbit'); S3.goal = null; Object.assign(S3.orbit, { theta: -2.5, phi: 1.0, radius: 8 }); S3.orbit.target.set(ctx.filler.x, 1.2, ctx.filler.z - 2.2); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'pipe-hall.png') });
+      const t0 = await p.evaluate(() => document.querySelectorAll('#toasts .toast').length);
+      await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(300);
+      const said = await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+      const r = await run(1500);
+      shut = { valve: await p.evaluate(() => PLCF.game.LINE.product.valveOpen('HV-101')), said: /HV-101 shut/.test(said), starved: r.ev.filter(e => /no drink getting in/.test(e)).length, pf: r.pf, toasts: t0 };
+      await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(200);
+      shut.reopened = await p.evaluate(() => PLCF.game.LINE.product.valveOpen('HV-101'));
+      await p.evaluate(() => PLCF.game.press('factory', 'hoa:P-101', true)); await run(50);
+      const off = await p.evaluate(() => { const r = PLCF.game.LINE.product.read('P-101'); return { hoa: r.hoa, run: r.run }; });
+      await p.evaluate(() => { PLCF.game.press('factory', 'hoa:P-101', true); PLCF.game.press('factory', 'hoa:P-101', true); }); await run(50);
+      const auto = await p.evaluate(() => { const r = PLCF.game.LINE.product.read('P-101'); return { hoa: r.hoa, run: r.run }; });
+      hoa = { off, auto };
+    });
+    if (!made || !(made.made > 40) || made.bad || !/P-101 running \(auto\)/.test(made.sum)) notes.push('the line run on your piping: ' + JSON.stringify(made && { made: made.made, bad: made.bad, sum: made.sum }));
+    if (!shut || shut.valve !== 0 || !shut.said || shut.starved !== 1 || !(shut.pf < 0.3) || shut.reopened !== 1) notes.push('HV-101 shut in the hall: ' + JSON.stringify(shut));
+    if (!hoa || hoa.off.hoa !== 'off' || hoa.off.run || hoa.auto.hoa !== 'auto' || !hoa.auto.run) notes.push('the Hand-Off-Auto switch: ' + JSON.stringify(hoa));
+    // take it out of service: the filler goes back on its temporary tote, the draft and its test stay
+    let after = null;
+    await step('take it out of service', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      const st = await p.evaluate(() => document.querySelector('#pp-status').textContent);
+      if (!/In service/.test(st)) notes.push('Pipe it status: ' + st);
+      await p.evaluate(() => { document.querySelector('#pp-uninst').click(); document.querySelector('#pp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.LINE.product))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ rt: !!PLCF.game.LINE.product, g: !!PLCF.game.scene.pipeG, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Product piping') || [])[1] }));
+    });
+    if (!after || after.rt || after.g || after.row !== 'Passed its water test, not in service yet') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.pipePlan.isOpen(), pipes: !!PLCF.game.scene.pipeG }));
+      if (c.n || c.job || c.open || c.pipes) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  pipe       suggested, pump moved and back, P&ID ${pid ? pid.tags : 0} tags, 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed ' + tested.last.p.toFixed(2) + ' bar' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-101 shut ${shut ? 'starved the filler' : '?'}, out of service${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

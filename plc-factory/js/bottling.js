@@ -74,8 +74,12 @@
       analog(s) { const b = atX(s, s.hx(2.5), 0.03); return [b ? Math.round(B.TARE + b.fill + (s.flt.drift ? 40 : 0)) : (s.flt.drift ? 40 : 0)]; },
       step(s, dt, O, air, L) {
         const vx = s.hx(2.5), b = atX(s, vx, 0.03), open = O[1] && air; // vx: the fill valve, over the load cell
-        if (open && b) { b.fill += B.FLOW * dt; b.filling = true; }
-        else if (open && !b) { s.spilled += B.FLOW * dt; s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
+        // the drink comes from your product piping when it is in service (your factory, step 6 part 3): its pump runs
+        // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet
+        const flow = L.product ? L.product.fill(dt, open, !!s.lights[0]) : B.FLOW;
+        if (L.product && L.product.events.length) for (const e of L.product.events.splice(0)) s.events.push(e);
+        if (open && b) { b.fill += flow * dt; b.filling = true; }
+        else if (open && !b) { s.spilled += flow * dt; if (flow > 1) s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
         if (!open) s._ev.spill = false;
         if (!open && b && b.filling) { b.filling = false; if (s.flt.drip) b.fill += 60; } // a sticky valve keeps dripping after it closes
         for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
@@ -429,7 +433,8 @@
     const s = m.sim, L = m.line, rows = [];
     if (m.st === 'unscrambler') rows.push(['Bottles in hopper', s.hopper, s.hopper < 60 ? 'warm' : ''], ['Bottle size', (L.size === 1000 ? '1 L' : '500 ml')], ['Spilled', s.spills, s.spills ? 'bad' : '']);
     if (m.st === 'rinser') rows.push(['Air knife', s.out[1] ? 'Blowing' : 'Off'], ['Air used', s.runT ? Math.round(s.airT / s.runT * 100) + '% of run time' : '-']);
-    if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']); }
+    if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']);
+      if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
     if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
     if (m.st === 'blabeler') rows.push(['Labels left', s.labels, s.labels < 80 ? 'warm' : ''], ['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 8).map(b => b ? '1' : '0').join('') : '-']);
     if (m.st === 'casepacker') rows.push(['Cases left', s.cases, s.cases < 10 ? 'warm' : ''], ['Bottles counted', m.plc ? m.plc.C[0].acc : 0]);

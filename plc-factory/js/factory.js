@@ -130,6 +130,8 @@
     for (const k of ['plan', 'layout']) { const L = n ? normLayout(f[k], n) : null; if (L) out[k] = L; else delete out[k]; }
     // Part 2: the machines you build (drafts, the ones installed on the line, their last commissioning tests)
     if (P.MK) P.MK.normSave(out);
+    // Part 3: the product piping (the draft, the system in service, its last water test)
+    if (P.PIPE) P.PIPE.normSave(out);
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -171,7 +173,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']];
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -399,6 +401,8 @@
       if (k) { let best = 0; segs(k.pts).forEach(([a, b], s) => { if (plen([a, b]) > plen(segs(k.pts)[best])) best = s; }); m.turnLabel = ['Link conveyor', `${fmtM(k.len)}, holds about ${k.holds} bottles`, best]; }
       if (P.faults && P.faults.PARTS && B.PARTS['b' + (i + 1)]) P.faults.PARTS[m.id] = B.PARTS['b' + (i + 1)];
     });
+    // Part 3: your product piping in service feeds the filler (until then it fills from a temporary tote and hose)
+    if (P.PIPE) P.PIPE.attach(M, f);
     return M;
   }
   const fmtM = v => (Math.round(v * 10) / 10).toString().replace(/\.0$/, '') + ' m';

@@ -35,6 +35,8 @@
     else if (action === 'compressor') open('air');
     else if (action === 'plan' && P.factoryPlan) P.factoryPlan.open();
     else if (action === 'build' && P.machineBuilder) P.machineBuilder.open();
+    else if (action === 'pipe' && P.pipePlan) P.pipePlan.open();
+    else if (/^(pv|hoa|tank):/.test(action) && P.pipeHall) P.pipeHall.press(action);
   }
   const bar = (tag, title) => `<div class="fc-bar"><b>${tag}</b><span>${esc(title)}</span><span class="sp"></span><button id="fc-close" class="primary">Close</button></div>`;
 
@@ -55,7 +57,7 @@
       <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
       <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
       <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
-      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
     </div></div>`;
   }
   function bindJob() {
@@ -71,6 +73,7 @@
     $('#fc-cancel').onclick = close;
     const pl = $('#fc-plan'); if (pl) pl.onclick = () => { close(); P.factoryPlan.open(); };
     const bm = $('#fc-build'); if (bm) bm.onclick = () => { close(); P.machineBuilder.open(); };
+    const pp = $('#fc-pipe'); if (pp) pp.onclick = () => { close(); P.pipePlan.open(); };
     const c = $('#fc-clear');
     if (c) c.onclick = () => {
       const g = G(), onFloor = g.MACHINES.length > 0;

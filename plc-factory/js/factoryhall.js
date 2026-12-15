@@ -1,7 +1,8 @@
 /* PLC Factory - step 6: the hall of your own factory, in 3D. Adds buildFactory(), hallGoal(), refreshBoard() and
  * facUpdate() to Scene3D. Where things stand (walls, switchboard, compressor room, docks, job board) comes from
  * FACTORY.HALL in factory.js, so the tests, the walk limits and the 3D world agree on it.
- * Interactions go through cb.press('factory', action, down): 'jobboard', 'msb', 'compressor'.
+ * Interactions go through cb.press('factory', action, down): 'jobboard', 'msb', 'compressor' (and the piping's
+ * 'pv:', 'hoa:' and 'tank:' presses, from pipehall.js).
  */
 (function (root) {
   'use strict';
@@ -270,6 +271,8 @@
     this.buildMSB();
     this.buildCompressorRoom();
     this.buildBoard();
+    // Part 3: your product piping, when it is in service (pipehall.js)
+    if (this.buildPipes) this.buildPipes();
     // the aim boxes, where FACTORY.uses() says (the tests check you can reach each one)
     for (const u of F.uses()) this.hit(S, ID, u.action, u.size, u.at[0], u.at[1], u.at[2], u.name);
   };
@@ -397,7 +400,8 @@
   };
 
   // Every frame: in the overview, walls between the camera and the hall drop to a low stub (a doll's house view)
-  S3.prototype.facUpdate = function () {
+  S3.prototype.facUpdate = function (dt) {
+    if (this.pipeUpdate) this.pipeUpdate(dt || 0);
     const orbit = this.mode === 'orbit', cam = this.camera.position;
     if (this.roof) this.roof.visible = !orbit;
     for (const w of this.hallWalls || []) {
