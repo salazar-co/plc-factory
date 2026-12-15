@@ -118,11 +118,14 @@
       this.doors = []; this.fadeRoots = []; this.faded = new Map(); this.fadeMats = new WeakMap(); this.frameNo = 0;
       this.plant = !!(machines[0] && machines[0].line); // a plant level with a linked line (rows in an S)
       if (this.plant) this.scene.fog = new THREE.Fog(0x1b232b, 28, 70);
+      // Step 6: your own factory (an empty hall with a switchboard and a compressor room; factoryhall.js builds it)
+      this.fac = (cb && cb.factory) || null;
+      this.bounds = null; // walk limits [x0, x1, z0, z1]; null = the training hall or the plant hall
       this.focus = null;
-      this.buildWorld();
+      if (this.fac && this.buildFactory) this.buildFactory(); else this.buildWorld();
       this.third = (() => { try { return localStorage.getItem('plcfactory.view') !== 'first'; } catch (e) { return true; } })();
       this.tech = this.buildTech(); this.camDist = 3.0;
-      if (machines[0]) this.controlRoom(machines[0]);
+      if (machines[0] && !this.fac) this.controlRoom(machines[0]);
       for (const m of machines) this.views.push(m.kind === 'sorter' ? this.buildSorter(m) : m.kind === 'palletizer' ? this.buildPalletizer(m) : m.kind === 'mixer' ? this.buildMixer(m) : m.kind === 'labeler' ? this.buildLabeler(m) : m.kind === 'wrapper' ? this.buildWrapper(m) : m.kind === 'custom' ? this.buildCustom(m) : m.kind === 'station' ? this.buildStation(m) : this.buildConveyor(m));
       this.bindInput();
       const ro = new ResizeObserver(() => this.resize()); ro.observe(host); this.resize();
@@ -1582,35 +1585,30 @@
     }
 
     // ---------- The player: a maintenance tech (third-person view) ----------
+    // The PLC technician model (technician.js): hard hat, safety glasses, hi-vis vest, laptop on his arm, meter on his belt
     buildTech() {
       const g = new THREE.Group(); this.scene.add(g);
-      const skin = mat(0xd9a07a, { roughness: 0.8 }), shirt = mat(0x2b3f5c, { roughness: 0.8 }), pants = mat(0x2f3a45, { roughness: 0.9 }),
-        vest = mat(0xff8a1c, { roughness: 0.6, emissive: 0x2a1200 }), refl = mat(0xdfe6ea, { metalness: 0.6, roughness: 0.25 }),
-        hat = mat(0xffd21a, { roughness: 0.4 }), boot = mat(0x3b2a1e, { roughness: 0.9 }), belt = mat(0x1d1d1d), tool = mat(0xc0392b);
-      const body = new THREE.Group(); g.add(body);
-      // legs pivot at the hip
-      const leg = side => { const hip = new THREE.Group(); at(hip, side * 0.1, 0.92, 0); body.add(hip);
-        hip.add(at(box(0.15, 0.82, 0.17, pants), 0, -0.41, 0)); hip.add(at(box(0.16, 0.1, 0.27, boot), 0, -0.86, -0.04)); return hip; };
-      const legL = leg(-1), legR = leg(1);
-      // torso, vest with reflective stripes, tool belt
-      body.add(at(box(0.4, 0.56, 0.24, shirt), 0, 1.2, 0));
-      body.add(at(box(0.42, 0.46, 0.26, vest), 0, 1.24, 0));
-      [1.13, 1.3].forEach(y => body.add(at(box(0.43, 0.04, 0.27, refl), 0, y, 0)));
-      body.add(at(box(0.42, 0.07, 0.26, belt), 0, 0.95, 0));
-      body.add(at(box(0.06, 0.16, 0.05, tool), 0.17, 0.88, -0.11)); body.add(at(box(0.08, 0.1, 0.07, mat(0x3a3f44)), -0.17, 0.9, 0.1));
-      // arms pivot at the shoulder
-      const arm = side => { const sh = new THREE.Group(); at(sh, side * 0.25, 1.44, 0); body.add(sh);
-        sh.add(at(box(0.11, 0.34, 0.13, shirt), 0, -0.16, 0)); sh.add(at(box(0.1, 0.28, 0.11, shirt), 0, -0.46, 0)); sh.add(at(box(0.11, 0.11, 0.11, mat(0x2a2a2a)), 0, -0.64, 0)); return sh; };
-      const armL = arm(-1), armR = arm(1);
-      // head, hard hat
-      body.add(at(box(0.1, 0.08, 0.1, skin), 0, 1.52, 0));
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), skin); head.scale.set(1, 1.12, 1); body.add(at(head, 0, 1.66, 0));
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.14, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), hat); body.add(at(dome, 0, 1.72, 0));
-      body.add(at(cyl(0.17, 0.17, 0.015, hat, 20), 0, 1.72, -0.02));
-      body.add(at(box(0.1, 0.03, 0.08, hat), 0, 1.72, -0.18));
-      const glasses = box(0.17, 0.035, 0.02, mat(0x1a1a1a, { metalness: 0.5 })); body.add(at(glasses, 0, 1.68, -0.115));
-      g.traverse(o => { if (o.isMesh) { o.castShadow = true; } });
-      return { g, body, legL, legR, armL, armR, phase: 0, face: 0 };
+      const P = root.PLCF || {};
+      const man = P.buildTechnician(THREE, { screenMap: P.ladderScreen ? P.ladderScreen(THREE) : null });
+      man.root.rotation.y = Math.PI; // he is modelled facing +z; the game's forward (yaw 0) is -z
+      g.add(man.root);
+      return { g, man, face: 0, cycle: 0, t: 0, stride: 1, still: 1, mode: 'idle', wave: 0 };
+    }
+    // a short wave (a closed work order); only while standing still
+    cheer() { if (this.tech) this.tech.wave = 2 * this.tech.man.clips.wave; }
+    poseTech(dt, moved, run) {
+      const T = this.tech, man = T.man;
+      T.still = moved > 1e-4 ? 0 : T.still + dt; // a frame or two without movement is still walking
+      const walking = T.still < 0.12;
+      // one walk cycle covers about 1.7 m of floor; a run takes longer, faster strides
+      T.cycle += moved / (run ? 2.3 : 1.7);
+      T.stride += ((run ? 1.35 : 1) - T.stride) * Math.min(1, dt * 6);
+      if (T.wave > 0) T.wave -= dt;
+      const busy = this.cb && this.cb.busy ? this.cb.busy() : false; // at the laptop or the meter
+      const mode = walking ? 'walk' : T.wave > 0 ? 'wave' : busy ? 'troubleshoot' : 'idle';
+      if (mode !== T.mode) { T.mode = mode; T.t = 0; }
+      T.t += dt;
+      man.play(mode, mode === 'walk' ? T.cycle * man.clips.walk : T.t, mode === 'walk' ? T.stride : 1, dt, walking ? 0.2 : 0.3);
     }
     setThird(on) { this.third = !!on; try { localStorage.setItem('plcfactory.view', on ? 'third' : 'first'); } catch (e) { /* ignore */ } }
     animTech(dt, moved, run) {
@@ -1620,25 +1618,20 @@
       const want = moved > 1e-4 ? this.moveYaw : p.yaw;
       let d = want - T.face; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
       T.face += d * Math.min(1, dt * (moved > 1e-4 ? 10 : 4)); T.g.rotation.y = T.face;
-      T.phase += moved * (run ? 3.2 : 4.2);
-      const amp = moved > 1e-4 ? (run ? 0.75 : 0.5) : 0, k = Math.min(1, dt * 12);
-      T.swing = (T.swing || 0) + (amp - (T.swing || 0)) * k;
-      const sw = Math.sin(T.phase) * T.swing;
-      T.legL.rotation.x = sw; T.legR.rotation.x = -sw; T.armL.rotation.x = -sw * 0.8; T.armR.rotation.x = sw * 0.8;
-      T.body.position.y = Math.abs(Math.cos(T.phase)) * 0.04 * T.swing;
+      if (this.third) this.poseTech(dt, moved, run); // (in first person he is not drawn)
     }
     setMode(mode) {
       this.mode = mode;
       if (mode === 'orbit') {
         const nm = this.nearest(); this.cellIdx = Math.max(0, this.machines.indexOf(nm));
-        this.goal = this.cellGoal(this.cellIdx);
+        this.goal = this.views.length ? this.cellGoal(this.cellIdx) : this.hallGoal ? this.hallGoal() : null;
         this.orbit.target.set(this.player.x, EYE, this.player.z); this.orbit.radius = 3; this.orbit.theta = this.player.yaw; this.orbit.phi = 1.3;
         if (document.pointerLockElement) document.exitPointerLock();
       }
       this.focus = null;
     }
     cellGoal(i) { const v = this.views[i], c = this.centre(v), back = Math.abs(v.g.rotation.y) > 3; return { theta: 0.25 + (back ? Math.PI : 0), phi: 0.95, radius: this.fitRadius(), target: new THREE.Vector3(c.x, 0.6, c.z) }; }
-    stepCell(d) { if (this.mode !== 'orbit') return; this.cellIdx = (this.cellIdx + d + this.views.length) % this.views.length; this.goal = this.cellGoal(this.cellIdx); }
+    stepCell(d) { if (this.mode !== 'orbit' || !this.views.length) return; this.cellIdx = (this.cellIdx + d + this.views.length) % this.views.length; this.goal = this.cellGoal(this.cellIdx); }
     // Which machine is the player (or the overview camera) nearest to
     nearest() {
       const p = this.mode === 'walk' ? this.player : { x: this.orbit.target.x, z: this.orbit.target.z };
@@ -1647,7 +1640,7 @@
       return best;
     }
     collides(x, z, r) {
-      const B = this.plant ? (root.PLCF.PACK ? root.PLCF.PACK.PLAN.bounds : [-8, 30, -4.6, 26]) : [-8, 63, -4.6, 7.5], R = r === undefined ? RADIUS : r;
+      const B = this.bounds || (this.plant ? (root.PLCF.PACK ? root.PLCF.PACK.PLAN.bounds : [-8, 30, -4.6, 26]) : [-8, 63, -4.6, 7.5]), R = r === undefined ? RADIUS : r;
       if (x < B[0] || x > B[1] || z < B[2] || z > B[3]) return true;
       for (const [x0, x1, z0, z1] of this.obstacles) if (x > x0 - R && x < x1 + R && z > z0 - R && z < z1 + R) return true;
       return false;
@@ -1711,7 +1704,7 @@
       el.addEventListener('wheel', e => { e.preventDefault(); if (this.mode === 'orbit') { this.goal = null; this.zoom(Math.exp(e.deltaY * 0.0012)); } }, { passive: false });
     }
     look(dx, dy) { const p = this.player; p.yaw -= dx; p.pitch = Math.max(-1.3, Math.min(1.2, p.pitch - dy)); }
-    zoom(f) { this.orbit.radius = Math.min(30, Math.max(1.4, this.orbit.radius * f)); }
+    zoom(f) { this.orbit.radius = Math.min(this.fac ? 60 : 30, Math.max(1.4, this.orbit.radius * f)); }
     pointerLocked() { return document.pointerLockElement === this.renderer.domElement; }
 
     update(dt, t, paused) {
@@ -1775,12 +1768,14 @@
           o.target.z + o.radius * Math.sin(o.phi) * Math.cos(o.theta));
         this.camera.lookAt(o.target);
         this.tech.g.visible = true; this.tech.g.position.set(this.player.x, 0, this.player.z);
+        if (!paused) this.poseTech(dt, 0, false);
         if (this.faded.size) this.clearFade();
       }
       for (const v of this.views) v.update(dt, t);
       for (const p of this.pbs) { const c = p.m.sim || {}; p.btn.reset.position.z = p.z + (c.resetHeld ? 0.075 : 0.1); p.btn.estop.position.z = p.z + (c.estop ? 0.05 : 0.075); }
       this.updateDoors(dt);
       this.updateLabels(dt);
+      if (this.fac && this.facUpdate) this.facUpdate(dt, t);
       this.renderer.render(this.scene, this.camera);
     }
 
@@ -1830,7 +1825,7 @@
         const want = M === 'all' ? 1 : M === 'off' ? 0 : l.userData.title ? (!walk || Math.hypot(w.x - p.x, w.z - p.z) < 16 ? 1 : 0) : pick.has(l) ? 1 : 0;
         const mm = l.material; if (mm.opacity !== want) { mm.opacity += (want - mm.opacity) * k; if (Math.abs(want - mm.opacity) < 0.02) mm.opacity = want; }
         l.visible = mm.opacity > 0;
-        if (l.visible) { const f = Math.min(1, cam.position.distanceTo(w) / 9); l.scale.copy(l.userData.base).multiplyScalar(Math.max(0.12, f) * (walk ? 1.2 : 1.6)); }
+        if (l.visible) { const dd = cam.position.distanceTo(w), f = Math.min(1, dd / 9); l.scale.copy(l.userData.base).multiplyScalar(Math.max(0.12, f) * (walk ? 1.2 : 1.6) * (this.fac && !walk ? Math.max(1, dd / 18) : 1)); } // (your factory's overview is further out)
       }
     }
     // Third person: anything between the camera and your tech turns see-through (a panel or desk as one piece);
@@ -1875,5 +1870,7 @@
     clearFade() { for (const u of this.faded.keys()) this.setFaded(u, false); this.faded.clear(); }
   }
 
-  root.PLCF = Object.assign(root.PLCF || {}, { Scene3D });
+  // The building blocks, for the parts of the 3D world that live in their own files (factoryhall.js)
+  const kit = { THREE, EYE, REACH, RADIUS, at, mat, box, cyl, led, roundRect, labelSprite, signTexture, tagTexture, warnTexture, hmiTexture };
+  root.PLCF = Object.assign(root.PLCF || {}, { Scene3D, sceneKit: kit });
 })(window);

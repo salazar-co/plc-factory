@@ -18,6 +18,8 @@ P.faults = F;
 Object.assign(P, r('packaging.js'));
 for (const f of ['bottling.js', 'bakery.js', 'water.js', 'carparts.js']) Object.assign(P, r(f));
 Object.assign(P, r('buildcore.js'));
+r('plants.js'); // the plant list (P.PLANTS) the menu shows
+Object.assign(P, r('factory.js')); // step 6: your own factory (the job, the hall layout, the switchboard)
 
 // Every plant level and the module that runs it (same table as main.js)
 P.PLANT_MODS = { packaging: P.PACK, bottling: P.BOTTLE, bakery: P.BAKERY, water: P.WATER, carparts: P.CARPARTS };

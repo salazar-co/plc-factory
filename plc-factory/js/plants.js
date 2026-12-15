@@ -23,7 +23,11 @@
       skills: 'PID level and flow control, lead/lag pumps, trends' },
     { id: 'carparts', level: 5, name: 'Car parts plant', product: 'Stamped and welded brackets', built: false, part: 6,
       blurb: 'Coil feeder, stamping press, robot weld cell, paint booth, vision inspection and rack loader.',
-      skills: 'Safety PLC, robot handshakes, part tracking' }
+      skills: 'Safety PLC, robot handshakes, part tracking' },
+    // Step 6: an empty hall you turn into your own factory (factory.js marks it built)
+    { id: 'factory', level: 6, name: 'Your factory', product: 'You choose', built: false, own: true,
+      blurb: 'An empty hall with power and a compressor room. You pick what it makes, then lay out, build, wire and program every machine yourself.',
+      skills: 'Everything, from the layout to commissioning' }
   ];
   const get = id => PLANTS.find(p => p.id === id) || null;
   function current() {

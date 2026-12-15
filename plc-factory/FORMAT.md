@@ -9,6 +9,7 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/sim.js` | Machine physics and field devices: `ConveyorCell` (belt, photo-eye, overload, packer) and `SorterCell` (belt, two photo-eyes, spring-return air cylinder with reed switches, air supply) | nothing |
 | `js/workorders.js` | Work orders, sorter I/O map, and headless commissioning tests | plc.js |
 | `js/scene.js` | Three.js 3D floor, first-person walking, overview camera; reads state only | three.js, plc, sim |
+| `js/technician.js` | The player's PLC technician (low-poly model: hard hat, glasses, hi-vis vest, laptop, meter) and his idle, walk, troubleshoot and wave moves; `play()` blends between them, `bakeClips()` makes AnimationClips for an export | three.js |
 | `js/wiring.js` | The 24 V control wiring behind each machine's prints: circuit, fault states, two-lead meter, hints, repairs, circuit breakdowns | nothing |
 | `js/meter.js` | The meter's buttons and readout in the panel close-up and on the prints | wiring.js |
 | `js/power.js` | The 480 V side behind each machine's power sheet: disconnect, branch fuses, contactors, overloads, motors, heaters, control transformer; AC meter readings, hints, repairs, power breakdowns | wiring.js |
@@ -16,11 +17,36 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/trace.js` | Test timeline recorder: every signal of a work order test, scan by scan, the replay of the PLC at any scan, where the failed check went wrong | plc.js |
 | `js/ladder.js` | Ladder editor UI, and the read-only `LadderView` the timeline uses | plc.js |
 | `js/trend.js` | The terminal's Trends tab: the test timeline (chart, time bar, ladder at a moment) and the live trend (pens) | trace.js, ladder.js |
+| `js/factory.js` | Your own factory (step 6): the products, the job (what it makes, rate, takt time), the hall layout and where you use things, the main switchboard MSB-1 and its meter | nothing |
+| `js/factoryhall.js` | The factory hall in 3D (walls, line area grid, MSB-1, compressor room, docks, job board) | scene.js, factory.js |
+| `js/factoryui.js` | The factory's panels: the job, MSB-1 (meter, single-line drawing, feeders, arc flash label), the compressor room | factory.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
 `plc.js`, `sim.js` and `workorders.js` run in Node too (`node -e "require('./js/workorders.js')"`), so they can be tested without a browser.
 
 Each machine has its own PLC instance and its own program. `PLCF.configure(ioMap, program.tags)` switches the tag names and address lists the editor shows.
+
+## Your factory (step 6)
+
+The "Your factory" level (`PLANTS` id `factory`, level 6) starts as an empty hall. In Part 0 it has no machines: `MACHINES`
+is empty, so the game loop scans nothing, the terminal has no PLC to connect to, and the HUD shows the job instead of a
+machine. Later parts add the machines you build to `MACHINES`, like a plant module does, so the terminal, PLCs, work
+orders and shifts work on them unchanged.
+
+The job is saved per player in `save.factory`:
+
+    { "v": 1, "name": "Riverside Drinks", "product": "bottles", "size": "1000", "rate": 720, "created": 1797327000971, "changed": 1797327000971 }
+
+- `product`: one of `FACTORY.PRODUCTS` (the five plants' products). Only `bottles` is open; a saved job with a locked or
+  unknown product, size or rate is cleaned up by `FACTORY.norm()` to the defaults (bottles, 500 mL, 480 a shift).
+- `size`: `500`, `1000` or `both` (a recipe on the HMI picks the size). `rate`: bottles per 15-minute shift, 300 / 480 / 720 / 960.
+- Takt time = 900 s / rate (1.25 s at 720). Every machine on the line has to finish a bottle within it.
+- `FACTORY.HALL` is the floor plan in metres (x along the hall, z towards the entrance): walls, the line area
+  (x -4..32, z 2..20, 1 m grid), the job board, MSB-1 on the back wall with 1.2 m kept clear in front, the compressor
+  room (x 29..36, z -6..0) and the docks. `FACTORY.obstacles()` are the walk blockers and `FACTORY.uses()` the aim boxes
+  (`press('factory', 'jobboard' | 'msb' | 'compressor', down)`); the 3D view and the tests both read them.
+- MSB-1: 480Y/277 V, 3 phase 4 wire, 60 Hz, fed by a 1000 kVA, 5.75 % transformer (1203 A, so a 1200 A main and bus;
+  about 20 kA available fault current; 35 kA breakers), 12 spare feeder spaces for the machines you wire in Part 4.
 
 ## Game loop
 

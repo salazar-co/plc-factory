@@ -1,0 +1,166 @@
+/* PLC Factory - step 6: the panels of your own factory. The job board (what the factory makes, how many a shift,
+ * and the steps its line needs), the main switchboard MSB-1 (live power meter, single-line drawing, feeders, arc
+ * flash label) and the compressor room. The job is saved in save.factory (see FORMAT.md, "Your factory").
+ */
+(function (root) {
+  'use strict';
+  const P = root.PLCF, F = P.FACTORY, G = () => P.game;
+  if (!F) return;
+  const M = F.MSB;
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const el = document.createElement('div'); el.id = 'fac'; el.hidden = true;
+  el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Your factory');
+  document.body.appendChild(el);
+  let view = null, draft = null, timer = null;
+  const t0 = performance.now();
+
+  function open(v) {
+    view = v;
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (G() && G().clearKeys) G().clearKeys();
+    if (v === 'job') draft = Object.assign(F.defaults(), (G() && G().save.factory) || {}); // edit a copy until Save
+    el.hidden = false; document.body.classList.add('facopen');
+    render();
+    clearInterval(timer); timer = v === 'msb' ? setInterval(live, 500) : null;
+    const f = el.querySelector('#fc-close'); if (f) f.focus();
+  }
+  function close() { el.hidden = true; document.body.classList.remove('facopen'); clearInterval(timer); timer = null; view = null; draft = null; }
+  const isOpen = () => !el.hidden;
+  // A press on something in the hall
+  function press(action, down) {
+    if (!down) return;
+    if (action === 'jobboard') open('job');
+    else if (action === 'msb') open('msb');
+    else if (action === 'compressor') open('air');
+  }
+  const bar = (tag, title) => `<div class="fc-bar"><b>${tag}</b><span>${esc(title)}</span><span class="sp"></span><button id="fc-close" class="primary">Close</button></div>`;
+
+  // ---------- The job ----------
+  function jobHTML() {
+    const job = G().save.factory, d = draft, p = F.product(d.product);
+    const card = (name, id, on, body, dis) => `<label class="fc-card${dis ? ' locked' : ''}"><input type="radio" name="${name}" value="${id}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}>${body}</label>`;
+    const prods = F.PRODUCTS.map(q => card('fc-prod', q.id, q.id === d.product, `<b>${esc(q.name)}</b><small>${esc(q.blurb)}</small>${q.open ? '' : '<span class="fc-lock">Opens after the bottling line</span>'}`, !q.open)).join('');
+    const sizes = p.sizes ? p.sizes.map(s => card('fc-size', s.id, s.id === d.size, `<b>${esc(s.name)}</b>${s.note ? `<small>${esc(s.note)}</small>` : ''}`)).join('') : '';
+    const rates = p.rates.map(r => { const t = F.rateText(p, r); return card('fc-rate', r, r === +d.rate, `<b>${esc(t.head)}</b><small>${esc(t.sub)}</small>${t.note ? `<small class="fc-note">${esc(t.note)}</small>` : ''}`); }).join('');
+    const steps = F.steps(d).map((s, i) => `<li><b>${i + 1}. ${esc(s.name)}</b> <span>${esc(s.does || '')}</span>${s.built ? ' <em>built</em>' : ''}</li>`).join('');
+    return bar('JOB', job ? job.name : 'Your factory') + `<div class="fc-body"><div class="fc-in">
+      <p class="fc-lead">${job ? 'This is the job your factory is built for. You can change it until there are machines on the floor.' : 'An empty hall with power and a compressor room. First decide what it makes and how many a shift: the whole line is built for that.'}</p>
+      <h3>Name</h3><input id="fc-name" maxlength="40" value="${esc(d.name)}" autocomplete="off" aria-label="Factory name">
+      <h3>What it makes</h3><div class="fc-grid">${prods}</div>
+      ${sizes ? `<h3>Bottle size</h3><div class="fc-grid">${sizes}</div>` : ''}
+      <h3>Target per 15-minute shift</h3><div class="fc-grid">${rates}</div>
+      <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
+      <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
+      <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button><button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+    </div></div>`;
+  }
+  function bindJob() {
+    el.querySelectorAll('input[type=radio]').forEach(r => r.onchange = () => {
+      const k = { 'fc-prod': 'product', 'fc-size': 'size', 'fc-rate': 'rate' }[r.name];
+      draft[k] = k === 'rate' ? +r.value : r.value;
+      if (k === 'product') draft = Object.assign(draft, F.norm(draft)); // a new product brings its own sizes and rates
+      const y = el.querySelector('.fc-body').scrollTop; render(); el.querySelector('.fc-body').scrollTop = y;
+      const back = el.querySelector(`input[name="${r.name}"][value="${r.value}"]`); if (back) back.focus({ preventScroll: true });
+    });
+    $('#fc-name').oninput = e => { draft.name = e.target.value; };
+    $('#fc-save').onclick = save;
+    $('#fc-cancel').onclick = close;
+    const c = $('#fc-clear');
+    if (c) c.onclick = () => {
+      if (!c.dataset.armed) { c.dataset.armed = 1; c.textContent = 'Tap again to clear the job'; setTimeout(() => { if (c.isConnected) { delete c.dataset.armed; c.textContent = 'Clear the job'; } }, 3000); return; }
+      const g = G(); delete g.save.factory; g.persist(); changed(); close();
+      g.toast('Job cleared. The job board is blank again.');
+    };
+  }
+  function save() {
+    const g = G(), old = g.save.factory, now = Date.now();
+    const job = F.norm(Object.assign({}, old || {}, draft, { created: (old && old.created) || now, changed: now }));
+    g.save.factory = job; g.persist(); changed(); close();
+    const p = F.product(job.product);
+    g.toast(`${job.name}: ${job.rate.toLocaleString('en-US')} ${p.units} a shift, takt time ${F.fmtS(F.takt(job))} s. ${old ? 'Job updated.' : 'The job is on the board.'}`, 'ok');
+  }
+  // The job board in the hall shows the job
+  function changed() { const g = G(); if (g.scene && g.scene.refreshBoard) g.scene.refreshBoard(g.save.factory || null); }
+
+  // ---------- MSB-1 ----------
+  function meterHTML() {
+    const r = F.meter((performance.now() - t0) / 1000), v = x => x.toFixed(1), a = x => x.toFixed(0);
+    return `<div class="fc-meter">
+      <span><small>V A-B</small> ${v(r.vab)}</span><span><small>V B-C</small> ${v(r.vbc)}</span><span><small>V C-A</small> ${v(r.vca)}</span>
+      <span><small>V A-N</small> ${v(r.van)}</span><span><small>V B-N</small> ${v(r.vbn)}</span><span><small>V C-N</small> ${v(r.vcn)}</span>
+      <span><small>I A</small> ${a(r.amps[0])} A</span><span><small>I B</small> ${a(r.amps[1])} A</span><span><small>I C</small> ${a(r.amps[2])} A</span>
+      <span><small>kW</small> ${r.kw.toFixed(1)}</span><span><small>PF</small> ${r.pf === null ? '---' : r.pf.toFixed(2)}</span><span><small>Hz</small> ${r.hz.toFixed(2)}</span>
+    </div><p class="help">Voltage unbalance ${r.unbalance.toFixed(2)} %. Motors want it under 1 %.</p>`;
+  }
+  function live() { if (!isOpen() || view !== 'msb') return; const b = $('#fc-meter'); if (b) b.innerHTML = meterHTML(); }
+  function arcHTML() {
+    const A = M.arc;
+    return `<div class="fc-arc" role="img" aria-label="Arc flash label"><div class="hd">WARNING</div><div class="t">Arc Flash and Shock Hazard<br><small>Appropriate PPE required</small></div>
+      <dl><dt>Nominal voltage</dt><dd>${M.volts} VAC</dd><dt>Arc flash boundary</dt><dd>${esc(A.boundary)}</dd><dt>Incident energy</dt><dd>${A.energy} cal/cm²</dd>
+      <dt>Working distance</dt><dd>${esc(A.dist)}</dd><dt>Limited approach</dt><dd>${esc(A.limited)}</dd><dt>Restricted approach</dt><dd>${esc(A.restricted)}</dd>
+      <dt>Equipment</dt><dd>${esc(M.id)}</dd><dt>Study date</dt><dd>${esc(A.date)}</dd></dl></div>`;
+  }
+  // Single-line drawing: utility, transformer T-1, the main, the meter, the bus and the twelve feeders
+  function sld(job) {
+    const W = 780, Hs = 372, cx = 110, bx0 = 50, bx1 = 760, by = 228, X = (x, y, t, c, a) => `<text x="${x}" y="${y}"${c ? ` class="${c}"` : ''}${a ? ` text-anchor="${a}"` : ''}>${esc(t)}</text>`;
+    const L = (x1, y1, x2, y2, col, w) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col || '#e9eef2'}" stroke-width="${w || 2.5}"/>`;
+    const o = [`<svg viewBox="0 0 ${W} ${Hs}" role="img" aria-label="Single-line drawing of ${esc(M.id)}">`];
+    o.push(L(cx, 8, cx, 52), X(cx + 16, 24, 'Utility, ' + M.xfmr.pri + ', 3 phase'), X(cx + 16, 42, 'overhead line from the street', 'm'));
+    o.push(`<circle cx="${cx}" cy="70" r="18" fill="none" stroke="#e9eef2" stroke-width="2.5"/><circle cx="${cx}" cy="96" r="18" fill="none" stroke="#e9eef2" stroke-width="2.5"/>`);
+    o.push(X(cx + 30, 70, M.xfmr.id + '  ' + M.xfmr.kva + ' kVA, Z ' + M.xfmr.z + ' %'), X(cx + 30, 88, M.xfmr.pri + ' delta to ' + M.xfmr.sec + ' wye', 'm'), X(cx + 30, 104, 'neutral solidly grounded', 'm'));
+    o.push(L(cx - 18, 100, cx - 40, 100), L(cx - 40, 100, cx - 40, 114), L(cx - 50, 114, cx - 30, 114), L(cx - 46, 119, cx - 34, 119), L(cx - 42, 124, cx - 38, 124));
+    o.push(L(cx, 114, cx, 142), `<rect x="${cx - 13}" y="142" width="26" height="26" fill="#1b232a" stroke="#ffd23f" stroke-width="2.5"/>`, X(cx, 160, 'M', 's', 'middle'));
+    o.push(X(cx + 26, 152, 'Main breaker ' + M.main + ' A, LSIG trip unit'), X(cx + 26, 168, 'insulated case, ' + M.aic + ' kA interrupting', 'm'));
+    o.push(L(cx, 168, cx, by), `<circle cx="${cx}" cy="196" r="7" fill="none" stroke="#9fb0bd" stroke-width="2"/>`, L(cx + 7, 196, cx + 34, 196, '#9fb0bd', 2),
+      `<circle cx="${cx + 48}" cy="196" r="14" fill="none" stroke="#9fb0bd" stroke-width="2"/>`, X(cx + 48, 200, 'PM', 's', 'middle'), X(cx + 70, 200, 'Power meter PM-1 (CTs on the bus)', 'm'));
+    o.push(L(bx0, by, bx1, by, '#ffd23f', 5), X(bx1, by - 26, M.id + ' bus ' + M.bus + ' A, ' + M.volts + 'Y/' + M.ln + ' V, 3 phase 4 wire', null, 'end'),
+      X(bx1, by - 10, 'Available fault current about ' + M.fault + ' kA', 'm', 'end'));
+    F.feeders(job).forEach((f, i) => {
+      const x = bx0 + 30 + i * ((bx1 - bx0 - 60) / (M.feeders - 1));
+      o.push(L(x, by, x, by + 30), `<rect x="${x - 9}" y="${by + 30}" width="18" height="18" fill="#1b232a" stroke="${f.spare ? '#6d7b86' : '#ffd23f'}" stroke-width="2"/>`, L(x, by + 48, x, by + 84, f.spare ? '#6d7b86' : '#e9eef2'));
+      o.push(`<path d="M${x - 5} ${by + 78} L${x} ${by + 88} L${x + 5} ${by + 78}" fill="none" stroke="${f.spare ? '#6d7b86' : '#e9eef2'}" stroke-width="2"/>`);
+      o.push(X(x, by + 106, 'F' + f.n, 's', 'middle'), X(x, by + 122, f.spare ? 'SPARE' : f.name, 'm', 'middle'));
+    });
+    o.push('</svg>');
+    return o.join('');
+  }
+  function msbHTML() {
+    const job = G().save.factory;
+    return bar(M.id, 'Main switchboard') + `<div class="fc-body"><div class="fc-in">
+      <p class="fc-lead">Everything in this factory gets its power from here. ${M.feeders} feeder spaces, all spare: nothing is connected yet.</p>
+      <div class="fc-cols"><div><h3>Power meter PM-1</h3><div id="fc-meter">${meterHTML()}</div></div><div><h3>Arc flash label</h3>${arcHTML()}</div></div>
+      <h3>Single-line drawing</h3><div class="fc-sld">${sld(job)}</div>
+      <h3>Feeders</h3><table class="fc-feed"><thead><tr><th>Feeder</th><th>Breaker</th><th>Feeds</th></tr></thead><tbody>${F.feeders(job).map(f => `<tr><td>F${f.n}</td><td>${f.spare ? 'Space, no breaker yet' : f.amps + ' A'}</td><td>${esc(f.name)}</td></tr>`).join('')}</tbody></table>
+      <h3>On the real job</h3><ul class="fc-notes">
+        <li>480 V, 3 phase runs the motors and drives. 277 V (one phase to neutral) runs the hall lights. The 120 V and 24 V for controls come from a transformer and a power supply in each machine's panel.</li>
+        <li>Keep the floor in front clear: ${M.space} m of working space, so you can work on it and get away from it (NEC 110.26).</li>
+        <li>An open door here means 480 V within reach. Inside the arc flash boundary (${esc(M.arc.boundary)}) you wear arc-rated PPE of at least ${Math.ceil(M.arc.energy)} cal/cm². Better: switch the feeder off, lock it out, and test before you touch.</li>
+        <li>Each feeder is a lockout point. When you wire a machine, you pick a spare feeder and size its breaker and cable for that machine's motors.</li>
+      </ul>
+    </div></div>`;
+  }
+
+  // ---------- The compressor room ----------
+  function airHTML() {
+    return bar('AIR', 'Compressor room') + `<div class="fc-body"><div class="fc-in">
+      <p class="fc-lead">Empty, for now. The pads are poured and the air header is capped.</p>
+      <table class="fc-feed"><thead><tr><th>Pad</th><th>For</th></tr></thead><tbody>
+        <tr><td>C-1, C-2</td><td>Two air compressors: one runs and one stands by, or both run at the peak</td></tr>
+        <tr><td>R-1</td><td>The air receiver tank: it stores air, so the compressors don't start and stop all the time</td></tr>
+        <tr><td>D-1</td><td>The air dryer: it takes the water out of the air before it gets to valves and cylinders</td></tr></tbody></table>
+      <h3>The air header</h3><p>The blue pipe up high is the header that will carry air to the line. It is capped where it comes out of the room, and its isolation valve is closed: the lever is across the pipe.</p>
+      <h3>When you pipe the factory</h3><p>You add up the air your machines use, pick the compressors and size the receiver, then run the header and a drop to each machine. Leaks, a wet dryer and low pressure then turn into breakdowns on your shifts.</p>
+    </div></div>`;
+  }
+
+  function render() {
+    if (!view) return;
+    el.innerHTML = view === 'job' ? jobHTML() : view === 'msb' ? msbHTML() : airHTML();
+    $('#fc-close').onclick = close;
+    if (view === 'job') bindJob();
+  }
+
+  P.factoryUI = { open, close, isOpen, press, view: () => view, refresh: changed };
+})(window);

@@ -3,7 +3,9 @@
 // For each plant: free play, start the line from the central HMI, run it for 2 game minutes, then open a
 // machine HMI, the cabinet (its 24 V, Safety and 480 V views), the prints (with the safety sheet), the test timeline and live trend
 // (a failing starter program), and the programming terminal; press the
-// E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Ends with a shift in the packaging plant.
+// E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Then your own factory
+// (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload. Then the player's technician
+// (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
 // Needs playwright with chromium:  npm i playwright && npx playwright install chromium
@@ -15,6 +17,8 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, tech, shift); all of them when it is not set
+const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
 
@@ -37,7 +41,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   await p.goto('http://app.local/'); await p.evaluate(() => localStorage.clear()); await p.reload(); await p.waitForTimeout(1200);
   await profile();
   let fails = 0;
-  for (const plant of ['training', 'packaging', 'bottling', 'bakery', 'water', 'carparts']) {
+  for (const plant of ['training', 'packaging', 'bottling', 'bakery', 'water', 'carparts'].filter(part)) {
     const e0 = errs.length;
     await goPlant(plant);
     await p.click('[data-act=free]'); await p.waitForTimeout(1500);
@@ -152,8 +156,126 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  ${plant.padEnd(10)} ${info.ids.length} machines${made ? ', ' + made : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
+  // your own factory (step 6): the empty hall, the job, the switchboard and the compressor room
+  if (part('factory')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    const shiftOff = await p.evaluate(() => !!document.querySelector('[data-act=shift]') && document.querySelector('[data-act=shift]').disabled);
+    await p.click('[data-act=free]'); await p.waitForTimeout(1600);
+    const first = await p.evaluate(() => ({ plant: PLCF.game.PLANT, n: PLCF.game.MACHINES.length, view: PLCF.factoryUI.view() }));
+    await p.screenshot({ path: path.join(OUT, 'factory-job.png') });
+    await step('factory job', async () => {
+      await p.fill('#fc-name', 'Test Bottlers');
+      await p.click('label.fc-card:has(input[name=fc-size][value="1000"])'); await p.click('label.fc-card:has(input[name=fc-rate][value="720"])');
+      await p.click('#fc-save'); await p.waitForTimeout(500);
+    });
+    const job = await p.evaluate(() => PLCF.game.save.factory || null);
+    const hud = await p.evaluate(() => document.querySelector('#ro-name').textContent + ' | ' + document.querySelector('#ro').textContent);
+    // what the crosshair lands on, standing in front of each thing you can use
+    const aim = async (x, z, yaw, pitch) => { await p.evaluate(([x, z, yaw, pitch]) => { PLCF.game.setMode('walk'); Object.assign(PLCF.game.scene.player, { x, z, yaw, pitch }); }, [x, z, yaw, pitch]); await p.waitForTimeout(900);
+      return p.evaluate(() => { const f = PLCF.game.scene.focus; return f ? f.userData.action : null; }); };
+    const H = await p.evaluate(() => PLCF.FACTORY.HALL);
+    const aims = { jobboard: await aim(H.board.x, H.board.z + 1.6, 0, -0.1), msb: await aim((H.msb.x0 + H.msb.x1) / 2 - 0.9, H.z0 + 2.2, 0, -0.1),
+      compressor: await aim((H.comp.door[0] + H.comp.door[1]) / 2, H.comp.z1 + 1.8, 0, -0.1) };
+    await aim(H.spawn.x, H.spawn.z, H.spawn.yaw, -0.1); await p.screenshot({ path: path.join(OUT, 'factory-walk.png') });
+    await step('factory panels', async () => {
+      await p.evaluate(() => PLCF.game.press('factory', 'msb', true)); await p.waitForTimeout(800);
+      const m = await p.evaluate(() => (document.querySelector('#fc-meter') || {}).textContent || '');
+      if (!/V A-B\s*4[78]\d\.\d/.test(m)) notes.push('meter: ' + m.slice(0, 60));
+      await p.screenshot({ path: path.join(OUT, 'factory-msb.png') });
+      await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+      if (await p.evaluate(() => PLCF.factoryUI.isOpen())) notes.push('Escape did not close the switchboard');
+      await p.evaluate(() => PLCF.game.press('factory', 'compressor', true)); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'factory-air.png') });
+      await p.evaluate(() => PLCF.factoryUI.close());
+      await p.evaluate(() => { PLCF.game.setMode('orbit'); PLCF.game.scene.stepCell(1); }); await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'factory-3d.png') });
+      await p.evaluate(() => PLCF.game.openTerm(null)); await p.waitForTimeout(200);
+      if (await p.evaluate(() => document.body.classList.contains('term'))) notes.push('a terminal opened with no machines');
+      await p.evaluate(() => PLCF.game.setMode('walk'));
+    });
+    // phone size
+    await step('factory phone', async () => {
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(600);
+      await p.screenshot({ path: path.join(OUT, 'factory-phone.png') });
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'factory-phone-job.png') });
+      await p.evaluate(() => PLCF.factoryUI.close());
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    // a reload keeps the job; the job panel only opens by itself on the first visit; clearing the job works
+    await p.reload(); await p.waitForTimeout(1500); await p.click('[data-act=free]'); await p.waitForTimeout(1200);
+    const again = await p.evaluate(() => ({ name: (PLCF.game.save.factory || {}).name, view: PLCF.factoryUI.view() }));
+    await step('factory clear', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-clear'); await p.click('#fc-clear'); await p.waitForTimeout(300);
+    });
+    const cleared = await p.evaluate(() => !PLCF.game.save.factory && !PLCF.factoryUI.isOpen());
+    if (!shiftOff) notes.push('Start a shift is not disabled');
+    if (first.view !== 'job') notes.push('the job panel did not open on the first visit');
+    if (!job || job.name !== 'Test Bottlers' || job.size !== '1000' || job.rate !== 720) notes.push('job not saved: ' + JSON.stringify(job));
+    if (!/Test Bottlers/.test(hud) || !/1\.25 s per bottle/.test(hud)) notes.push('HUD: ' + hud);
+    for (const [k, v] of Object.entries(aims)) if (v !== k) notes.push(`aiming at the ${k} gives ${v}`);
+    if (again.name !== 'Test Bottlers' || again.view) notes.push('after a reload: ' + JSON.stringify(again));
+    if (!cleared) notes.push('the job did not clear');
+    const ok = first.plant === 'factory' && first.n === 0 && !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  factory    empty hall, job ${job ? job.rate + ' a shift' : 'not saved'}, aims ${Object.values(aims).join('/')}${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
+  if (part('tech')) {
+    const e0 = errs.length, notes = [];
+    const state = () => p.evaluate(() => {
+      const S = PLCF.game.scene, T = S.tech, TH = window.THREE, q = new TH.Quaternion();
+      const fwd = new TH.Vector3(0, 0, 1).applyQuaternion(T.man.root.getWorldQuaternion(q)); // he is modelled facing +z
+      const head = T.man.root.getObjectByName('Head').getWorldPosition(new TH.Vector3());
+      return { mode: T.mode, cycle: T.cycle, visible: T.g.visible, fx: fwd.x, fz: fwd.z, headY: head.y, x: S.player.x, z: S.player.z };
+    });
+    // the empty factory hall has room to walk about
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (PLCF.factoryUI.isOpen()) PLCF.factoryUI.close(); const S = PLCF.game.scene; PLCF.game.setMode('walk'); S.setThird(true); Object.assign(S.player, { x: 4, z: 18, yaw: 0, pitch: -0.12 }); });
+    await p.evaluate(() => { PLCF.game.scene.keys.f = 1; }); await p.waitForTimeout(1200);
+    const walking = await state();
+    await p.screenshot({ path: path.join(OUT, 'tech-walk.png') });
+    await p.evaluate(() => { PLCF.game.scene.keys.f = 0; }); await p.waitForTimeout(900);
+    const standing = await state();
+    // a side-step to the right: he turns to face the way he goes
+    await p.evaluate(() => { PLCF.game.scene.keys.r = 1; }); await p.waitForTimeout(900);
+    const right = await state(); await p.evaluate(() => { PLCF.game.scene.keys.r = 0; }); await p.waitForTimeout(300);
+    // at the terminal (side by side, so the 3D view still shows) he looks at his laptop; a closed WO gets a wave
+    let busy = null, waving = null;
+    await goPlant('training'); await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { PLCF.game.setMode('walk'); PLCF.game.scene.setThird(true); });
+    await step('tech at the terminal', async () => {
+      await p.evaluate(() => document.querySelector('#open-term').click()); await p.waitForTimeout(300);
+      await p.evaluate(() => { if (!document.body.classList.contains('dock')) document.querySelector('#term-dock').click(); }); await p.waitForTimeout(900);
+      busy = await state();
+      await p.screenshot({ path: path.join(OUT, 'tech-terminal.png') });
+      await p.evaluate(() => PLCF.game.scene.cheer()); await p.waitForTimeout(600);
+      waving = await state();
+      await p.evaluate(() => { if (document.body.classList.contains('dock')) document.querySelector('#term-dock').click(); document.querySelector('#term-close').click(); }); await p.waitForTimeout(300);
+    });
+    // first person: he is not drawn
+    await p.evaluate(() => PLCF.game.scene.setThird(false)); await p.waitForTimeout(400);
+    const first = await state();
+    await p.evaluate(() => PLCF.game.scene.setThird(true));
+    const facing = (s, x, z) => s.fx * x + s.fz * z > 0.9;
+    if (walking.mode !== 'walk' || !(walking.cycle > 0.2)) notes.push('walking: ' + walking.mode + ', cycle ' + walking.cycle.toFixed(2));
+    if (!facing(walking, 0, -1)) notes.push(`walking toward -z he faces ${walking.fx.toFixed(2)}, ${walking.fz.toFixed(2)}`);
+    if (!(walking.z < 17.5)) notes.push('he did not move: z ' + walking.z.toFixed(2));
+    if (standing.mode !== 'idle') notes.push('standing: ' + standing.mode);
+    if (!facing(right, 1, 0)) notes.push(`stepping right (+x) he faces ${right.fx.toFixed(2)}, ${right.fz.toFixed(2)}`);
+    if (!(standing.headY > 1.55 && standing.headY < 1.8)) notes.push('head height ' + standing.headY.toFixed(2));
+    if (!busy || busy.mode !== 'troubleshoot') notes.push('at the terminal: ' + (busy && busy.mode));
+    if (!waving || waving.mode !== 'wave') notes.push('after a closed WO: ' + (waving && waving.mode));
+    if (first.visible) notes.push('he still shows in first person');
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  tech       walks (${walking.mode}), stands (${standing.mode}), terminal (${busy && busy.mode}), WO closed (${waving && waving.mode})${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
   // a maintenance shift
-  {
+  if (part('shift')) {
     const e0 = errs.length;
     await goPlant('packaging');
     await step('shift', async () => {

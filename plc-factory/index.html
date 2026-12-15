@@ -39,7 +39,7 @@ main{position:relative;height:calc(100vh - 58px);min-height:420px}
 .views{top:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%}
 .views button{min-height:38px;padding:4px 12px;font-size:14px;background:rgba(10,14,18,.82)}
 .views button[aria-pressed=true]{border-color:var(--y);color:var(--y)}
-#open-term{display:none}body.orbit #open-term{display:inline-block}
+#open-term{display:none}body.orbit #open-term{display:inline-block}body.nomach #open-term{display:none}
 .misc{left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px}.misc button{background:rgba(10,14,18,.85);font-size:14px;min-height:40px}
 .misc button.on{border-color:var(--g)}
 .misc[hidden]{display:none}#cells{display:inline-flex;gap:6px}#cells[hidden]{display:none}
@@ -436,6 +436,37 @@ body.building #hud,body.building .misc{visibility:hidden}
 body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 @media (max-height:520px){.hm-bar{padding:4px 10px}.hm-body{padding:6px 10px 16px}.hm-tile{width:150px}}
 
+/* Your factory (step 6): the job board, the main switchboard and the compressor room */
+#fac{position:fixed;inset:0;z-index:46;background:#0d1317f4;display:flex;flex-direction:column}
+#fac[hidden]{display:none}
+.fc-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0d1216;border-bottom:1px solid var(--line)}
+.fc-bar b{font:700 22px "Barlow Condensed",sans-serif;color:var(--y);letter-spacing:.5px;margin-right:4px}.fc-bar .sp{flex:1}
+.fc-body{flex:1;overflow:auto;padding:12px 16px 28px}
+.fc-in{max-width:980px;margin:0 auto}
+.fc-body h3{color:var(--y);margin:16px 0 6px;font-size:16px}
+.fc-lead{font-size:16.5px;margin-top:4px}
+#fc-name{display:block;width:min(420px,100%);box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);font-size:17px}
+.fc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.fc-card{position:relative;display:flex;flex-direction:column;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);cursor:pointer}
+.fc-card input{position:absolute;opacity:0}.fc-card:has(input:checked){border-color:var(--y);background:#2c2a1b}.fc-card:has(input:checked) b{color:var(--y)}.fc-card:has(input:focus-visible){outline:2px solid var(--y)}
+.fc-card small{color:var(--mute);font-size:13px}.fc-card .fc-note{color:#cfe3ff}
+.fc-card.locked{opacity:.55;cursor:not-allowed}.fc-lock{font-size:12px;font-weight:700;color:#ffb36b}
+.fc-takt{background:#141b21;border:1px solid var(--line);border-left:4px solid var(--y);border-radius:8px;padding:8px 12px;margin-top:12px}
+.fc-takt small{display:block;color:var(--mute);font-size:13px;margin-top:3px}
+.fc-steps{padding-left:0;list-style:none;display:grid;gap:4px;margin-top:0}.fc-steps li{padding:6px 10px;background:#141b21;border:1px solid var(--line);border-radius:8px;font-size:14.5px}.fc-steps span{color:var(--mute)}.fc-steps em{color:var(--g);font-style:normal;font-weight:700}
+.fc-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;align-items:center}.fc-acts .sp{flex:1}
+.fc-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:4px 18px}
+.fc-meter{display:grid;grid-template-columns:repeat(3,auto);gap:4px 14px;background:#06130c;border:1px solid #1f3a2a;border-radius:8px;padding:10px 12px;font:600 15px ui-monospace,monospace;color:#74e0a0}
+.fc-meter small{color:#5fa77d;font-weight:400;margin-right:3px}
+.fc-arc{background:#fff;color:#111;border:3px solid #111;border-radius:4px;max-width:340px;font-size:14px}
+.fc-arc .hd{background:#f28c00;text-align:center;font:800 26px sans-serif;padding:4px}
+.fc-arc .t{text-align:center;font-weight:700;padding:4px 6px 2px}.fc-arc .t small{font-weight:400}.fc-arc dl{display:grid;grid-template-columns:auto auto;gap:2px 10px;margin:0;padding:6px 10px 10px}.fc-arc dt{font-weight:600}.fc-arc dd{margin:0}
+.fc-sld{overflow:auto;background:#141b21;border:1px solid var(--line);border-radius:8px;padding:6px}
+.fc-sld svg{display:block;width:100%;min-width:640px;height:auto}.fc-sld text{fill:#e9eef2;font:600 13px Inter,system-ui,sans-serif}.fc-sld text.m{fill:#9fb0bd;font-weight:400;font-size:12px}.fc-sld text.s{font-size:11.5px;font-weight:700}
+.fc-feed{border-collapse:collapse;font-size:14px;width:100%}.fc-feed th{text-align:left;color:var(--y);font-weight:600;border-bottom:1px solid var(--line);padding:4px 8px}.fc-feed td{padding:4px 8px;border-bottom:1px solid #ffffff12}
+.fc-notes li{margin:4px 0;font-size:14.5px}
+.mbig button:disabled{opacity:.55;cursor:not-allowed}
+@media (max-height:520px){.fc-bar{padding:4px 10px}.fc-bar b{font-size:18px}.fc-body{padding:6px 12px 16px}.fc-body h3{margin:10px 0 4px}.fc-card{padding:6px 10px}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -521,7 +552,10 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
   <script src="js/bakery.js"></script>
   <script src="js/water.js"></script>
   <script src="js/carparts.js"></script>
+  <script src="js/factory.js"></script>
+<script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
+<script src="js/factoryhall.js"></script>
 <script src="js/ladder.js"></script>
 <script src="js/trend.js"></script>
 <script src="js/main.js"></script>
@@ -532,6 +566,7 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 <script src="js/prints.js"></script>
 <script src="js/build.js"></script>
 <script src="js/hmi.js"></script>
+<script src="js/factoryui.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>
