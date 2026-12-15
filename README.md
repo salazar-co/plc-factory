@@ -13,9 +13,9 @@ and write ladder logic for the machines' PLCs. It runs in any browser with WebGL
 
 - **In a browser:** open the website link in the About box at the top right of this page. GitHub Pages serves
   this repository as a website: `index.html` here is the start page, and the game itself is `plc-factory/`.
-- **On Android:** under **Releases** on this page, open the latest release and download `PLC-Factory.apk` on
-  your phone, then open it. If Android asks, allow installing apps from your browser. A new version installs
-  over the old one and keeps your saves.
+- **On Android:** download [`download/PLC-Factory.apk`](download/PLC-Factory.apk) on your phone (or tap
+  "Android app" on the website), then open it. If Android asks, allow installing apps from your browser.
+  A new version installs over the old one and keeps your saves.
 
 Saves stay in the browser or app you played in. To move a player to another device, use Export on the game's
 menu, then Import on the other device.

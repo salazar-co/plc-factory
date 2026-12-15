@@ -36,7 +36,7 @@ The exit code is 0 only when every check passed.
 - `logix-checks.js` holds the logix group, `trace-checks.js` the trace group, `wiring-checks.js` the wiring group, `power-checks.js` the power group, `safety-checks.js` the safety group (all called by `run-all.js`).
 - `browser.js` drives the game in headless Chromium; screenshots go to `$PLCF_SHOTS` (default: `plcf-shots` in the temp folder).
 - `bash backup.sh "what changed"` copies the game, the Android wrapper and these tests into the git clone, commits and pushes.
-- `bash release.sh "what is new"` (after backup.sh has pushed) makes the GitHub release vN for the app's versionCode N and attaches `dist/PLC-Factory.apk`. The GitHub Pages start page (`index.html` at the top of the repository, with `.nojekyll`) links to the latest release's APK.
+- backup.sh also puts the built app in `download/PLC-Factory.apk` at the top of the repository (only when its versionCode matches build.gradle). The GitHub Pages start page (`index.html` at the top of the repository, with `.nojekyll`) and the README link to it. GitHub releases can't be made from a session, so the app lives in the repository.
 
 ## Setup
 

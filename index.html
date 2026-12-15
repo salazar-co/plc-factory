@@ -35,23 +35,21 @@ footer a{color:var(--ink)}
 <main>
   <p class="lead">Walk the plant as the maintenance technician: find faults with the meter and the prints, wire the panels, and write the ladder logic that runs the machines.</p>
   <a class="btn play" href="plc-factory/">&#9654;&nbsp; Play in the browser</a>
-  <a class="btn apk" id="apk" href="#" hidden>&#8681;&nbsp; Android app (APK)</a>
+  <a class="btn apk" id="apk" href="download/PLC-Factory.apk" download>&#8681;&nbsp; Android app (APK)</a>
   <div class="note">
     <p><b>Android:</b> download the app on your phone and open it. If Android asks, allow installing apps from your browser. A new version installs over the old one and keeps your saves.</p>
     <p><b>Saves</b> stay in the browser or app you played in. To move a player to another device, use <b>Export</b> on the game's menu, then <b>Import</b> on the other device.</p>
     <p>Works best in Chrome, Edge or Safari on a PC, tablet or phone.</p>
   </div>
 </main>
-<footer id="src" hidden><a id="repo" href="#">Source code and releases on GitHub</a></footer>
+<footer id="src" hidden><a id="repo" href="#">Source code on GitHub</a></footer>
 <script>
-// On GitHub Pages (owner.github.io/repo/) the app download and the source links point back to the same repository.
+// On GitHub Pages (owner.github.io/repo/) the source link points back to the same repository.
 (function () {
   var host = location.hostname, parts = location.pathname.split('/').filter(Boolean);
   if (!/\.github\.io$/.test(host) || !parts.length) return;
-  var repo = 'https://github.com/' + host.split('.')[0] + '/' + parts[0];
-  var apk = document.getElementById('apk');
-  apk.href = repo + '/releases/latest/download/PLC-Factory.apk'; apk.hidden = false;
-  document.getElementById('repo').href = repo; document.getElementById('src').hidden = false;
+  document.getElementById('repo').href = 'https://github.com/' + host.split('.')[0] + '/' + parts[0];
+  document.getElementById('src').hidden = false;
 })();
 </script>
 </body>
