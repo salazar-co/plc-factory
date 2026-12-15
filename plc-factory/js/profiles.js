@@ -15,6 +15,11 @@
     technician: { name: 'Technician', blurb: 'The normal game. More kinds of faults, and hints cost points.' },
     engineer: { name: 'Controls engineer', blurb: 'A real plant. No hints, PLC names only, intermittent faults and bad program edits.' }
   };
+  // the player's character in the 3D view (technician.js builds both)
+  const LOOKS = {
+    tech: { name: 'PLC tech', blurb: 'Hard hat, safety glasses and a hi-vis vest.' },
+    joe: { name: 'Joe', blurb: 'Work shirt and jeans, full beard, curly hair and black glasses.' }
+  };
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   function load() {
@@ -37,7 +42,7 @@
 
   let mode = 'free'; try { mode = sessionStorage.getItem('plcfactory.mode') || 'free'; } catch (e) { mode = 'free'; }
   const api = {
-    DIFFS, MAX, mode,
+    DIFFS, LOOKS, MAX, mode,
     setMode(m) { try { if (m === 'shift') sessionStorage.setItem('plcfactory.mode', 'shift'); else sessionStorage.removeItem('plcfactory.mode'); } catch (e) { /* ignore */ } },
     list() { return data.list.slice(); },
     get(id) { return data.list.find(p => p.id === id) || null; },
@@ -53,7 +58,7 @@
       data.list.push(p); data.current = p.id; write(); return p;
     },
     select(id) { if (api.get(id)) { data.current = id; api.get(id).last = Date.now(); write(); } },
-    update(id, fields) { const p = api.get(id); if (!p) return; if (fields.diff && DIFFS[fields.diff]) p.diff = fields.diff; if (fields.name) p.name = cleanName(fields.name) || p.name; write(); },
+    update(id, fields) { const p = api.get(id); if (!p) return; if (fields.diff && DIFFS[fields.diff]) p.diff = fields.diff; if (fields.name) p.name = cleanName(fields.name) || p.name; if (fields.look && LOOKS[fields.look]) p.look = fields.look; write(); },
     touch() { const p = api.current(); if (p) { p.last = Date.now(); write(); } },
     remove(id) {
       data.list = data.list.filter(p => p.id !== id);
@@ -68,7 +73,7 @@
       let game = null, ui = null;
       try { game = JSON.parse(ls.get('plcfactory.p.' + id)); } catch (e) { game = null; }
       try { ui = JSON.parse(ls.get('plcfactory.ui.' + id)); } catch (e) { ui = null; }
-      return JSON.stringify({ format: 'plcfactory-save', version: 1, exported: new Date().toISOString(), profile: { name: p.name, diff: p.diff, created: p.created }, game, ui }, null, 1);
+      return JSON.stringify({ format: 'plcfactory-save', version: 1, exported: new Date().toISOString(), profile: { name: p.name, diff: p.diff, look: p.look, created: p.created }, game, ui }, null, 1);
     },
     // Load a save file as a player. Same name = replace that player's progress (asked first by the menu).
     importText(text, replaceId) {
@@ -82,6 +87,7 @@
         p = { id: newId(), name, diff: DIFFS[d.profile.diff] ? d.profile.diff : 'technician', created: d.profile.created || Date.now(), last: Date.now() };
         data.list.push(p);
       } else if (DIFFS[d.profile.diff]) p.diff = d.profile.diff;
+      if (LOOKS[d.profile.look]) p.look = d.profile.look;
       if (d.game) ls.set('plcfactory.p.' + p.id, JSON.stringify(d.game)); else ls.del('plcfactory.p.' + p.id);
       if (d.ui) ls.set('plcfactory.ui.' + p.id, JSON.stringify(d.ui));
       write(); return p;

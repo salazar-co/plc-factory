@@ -46,7 +46,7 @@
           <button class="big" data-act="build"><b>Build a machine</b><small>Cell 7, the build bay${pl && pl.id !== 'training' ? ' in the Training center' : ''}: pick a job card, place parts, wire, program and commission your own machine.</small></button>
           ${fac ? '<button class="big" data-act="shift" disabled><b>Start a shift</b><small>Shifts start once your line runs. Your factory has no machines yet.</small></button>' : `<button class="big" data-act="shift"><b>Start a shift</b><small>15 minutes of breakdown calls against the downtime clock${pl && pl.id !== 'training' ? ', scored on the line\'s OEE too' : ''}. ${(() => { const c = (G.save && G.save.career) || null; return c ? 'Rank: ' + esc(c.rank) + ', best score ' + c.best + '.' : 'Your first shift.'; })()}</small></button>`}
           <button class="big" data-go="howto"><b>How to play</b><small>Controls for PC and phone, and the terminal.</small></button>
-          <button class="big" data-go="settings"><b>Settings</b><small>Names, ladder view, difficulty, progress.</small></button>
+          <button class="big" data-go="settings"><b>Settings</b><small>Names, character, ladder view, difficulty, progress.</small></button>
         </div>
         <div class="mrow"><button data-act="switch">Switch player</button><button data-export="${p.id}">Export my save</button></div>`, null);
     },
@@ -90,6 +90,8 @@
         <div class="set"><span><b>Labels on machines</b><small>Near: machine names, plus the tags for what you aim at. All: every tag. Off: none.</small></span><button class="tog${(document.querySelector('#labels').dataset.mode || 'near') !== 'off' ? ' on' : ''}" data-set="labels">${{ near: 'Near', all: 'All', off: 'Off' }[document.querySelector('#labels').dataset.mode || 'near']}</button></div>
         ${sound()}
         <div class="set"><span><b>Player name</b><small>Shown on the menu and on your lockout tag.</small></span><span class="rn"><input id="m-rename" maxlength="18" value="${esc(p.name)}"><button id="m-renamego">Save</button></span></div>
+        <div class="set"><span><b>Character</b><small>${PR.LOOKS[p.look || 'tech'].blurb}</small></span>
+          <select id="m-look">${Object.keys(PR.LOOKS).map(k => `<option value="${k}" ${k === (p.look || 'tech') ? 'selected' : ''}>${PR.LOOKS[k].name}</option>`).join('')}</select></div>
         <div class="set"><span><b>Difficulty</b><small>Can be lowered during a career, not raised.</small></span>
           <select id="m-diff">${Object.keys(PR.DIFFS).map((k, i, a) => `<option value="${k}" ${k === p.diff ? 'selected' : ''} ${i > a.indexOf(p.diff) ? 'disabled' : ''}>${PR.DIFFS[k].name}</option>`).join('')}</select></div>
         <div class="set"><span><b>Reset ${esc(p.name)}'s progress</b><small>Wipes programs and closed work orders for this player only.</small></span><button class="danger" id="m-reset">Reset</button></div>`, paused ? 'pause' : 'home');
@@ -226,6 +228,7 @@
   el.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vol; if (k && P.sound) P.sound.set(k, e.target.value / 100); });
   el.addEventListener('change', e => {
     if (e.target.id === 'm-diff') { PR.update(PR.current().id, { diff: e.target.value }); render(); }
+    if (e.target.id === 'm-look') { PR.update(PR.current().id, { look: e.target.value }); if (G && G.scene && G.scene.setLook) G.scene.setLook(e.target.value); render(); }
     if (e.target.id === 'm-import') {
       const f = e.target.files[0]; if (!f) return;
       f.text().then(text => {

@@ -6,6 +6,7 @@
  *  - update() takes an optional stride (1 = walk, more for a run) and play() blends from one move to the next.
  * Usage: const tech = PLCF.buildTechnician(THREE, opts); scene.add(tech.root);
  *        each frame: tech.play('walk', seconds, stride, dt);   // 'idle' | 'walk' | 'troubleshoot' | 'wave'
+ * opts.look = 'joe' builds Joe instead: work shirt and jeans, full beard, curly hair, black glasses, no hard hat or vest.
  * Units are metres; he stands about 1.85 m tall in the hard hat and faces +Z. DOM-free apart from ladderScreen().
  */
 (function (root) {
@@ -24,10 +25,12 @@
 
   function buildTechnician(THREE, opts) {
     opts = opts || {};
+    // look 'joe': no hard hat or vest, a dark work shirt and jeans, a full beard, curly hair and black glasses, a bigger build
+    const joe = opts.look === 'joe';
     const C = Object.assign({
       hat: 0xf3f1ea, vest: 0xc9f227, shirt: 0x24344d, pants: 0x4a5260,
-      skin: 0xc58a66, boots: 0x2a241f, belt: 0x6e4626
-    }, opts.colors || {});
+      skin: 0xc58a66, boots: 0x2a241f, belt: 0x6e4626, hair: 0x2a211b
+    }, joe ? { shirt: 0x34373c, pants: 0x33507a, skin: 0xd6a57e, boots: 0x18191b, belt: 0x3a2a1e, hair: 0x14110f } : {}, opts.colors || {});
     const lin = opts.linear === undefined ? linear(THREE) : !!opts.linear;
     const col = c => { const k = new THREE.Color(c); return lin && k.convertSRGBToLinear ? k.convertSRGBToLinear() : k; };
     const std = (color, o) => {
@@ -40,7 +43,9 @@
       vest: std(C.vest, { roughness: 0.65 }),
       reflect: std(0xdfe3e8, { roughness: 0.2, metalness: 0.7, side: THREE.DoubleSide }),
       shirt: std(C.shirt), pants: std(C.pants), skin: std(C.skin),
-      boots: std(C.boots, { roughness: 0.5 }), belt: std(C.belt), hair: std(0x2a211b),
+      boots: std(C.boots, { roughness: 0.5 }), belt: std(C.belt), hair: std(C.hair, { roughness: 0.95 }),
+      lip: std(0x8a4f47),
+      glass: std(0xcfe0ea, { roughness: 0.05, metalness: 0.2, transparent: true, opacity: 0.28 }),
       lens: std(0x1d2a33, { roughness: 0.08, metalness: 0.4 }), dark: std(0x17191c, { roughness: 0.5 }),
       meter: std(0xf0b400), metal: std(0xaab2ba, { metalness: 0.85, roughness: 0.3 }),
       red: std(0xc23b2b), blue: std(0x2b6fd6), white: std(0xf4f4f4), lcd: std(0x9fb08c, { roughness: 0.3 }),
@@ -67,14 +72,14 @@
 
     const rootG = new THREE.Group(); rootG.name = 'PLC_Technician';
     const hips = grp(rootG, 'Hips', 0, 0.95, 0);
-    add(hips, B(0.34, 0.16, 0.21), m.pants, 0, 0.02, 0);
+    add(hips, B(joe ? 0.37 : 0.34, 0.16, joe ? 0.24 : 0.21), m.pants, 0, 0.02, 0);
 
     // Legs: the character's left is +X
     const leg = {};
     for (const s of [1, -1]) {
       const side = s > 0 ? 'L' : 'R';
       const thigh = grp(hips, 'Thigh_' + side, s * 0.095, -0.03, 0);
-      add(thigh, Cap(0.08, 0.31), m.pants, 0, -0.22, 0);
+      add(thigh, Cap(joe ? 0.088 : 0.08, 0.31), m.pants, 0, -0.22, 0);
       const shin = grp(thigh, 'Shin_' + side, 0, -0.42, 0);
       add(shin, Cap(0.066, 0.3), m.pants, 0, -0.18, 0);
       add(shin, Cyl(0.072, 0.074, 0.07), m.pants, 0, -0.33, 0);
@@ -86,8 +91,22 @@
       leg[side] = { thigh, shin, foot };
     }
 
-    // Torso, vest
+    // Torso, vest (Joe: a button-up work shirt with chest pockets, no vest)
     const spine = grp(hips, 'Spine', 0, 0.08, 0);
+    if (joe) {
+      add(spine, Cyl(0.24, 0.205, 0.5, 8), m.shirt, 0, 0.25, 0).scale.z = 0.68;
+      add(spine, B(0.022, 0.44, 0.01), m.dark, 0, 0.26, 0.163);              // button placket
+      for (const y of [0.1, 0.2, 0.3, 0.4]) add(spine, B(0.012, 0.012, 0.006), m.metal, 0, y, 0.17);
+      for (const s of [1, -1]) {
+        add(spine, B(0.085, 0.085, 0.012), m.shirt, s * 0.09, 0.36, 0.158);  // chest pockets
+        add(spine, B(0.09, 0.03, 0.016), m.dark, s * 0.09, 0.395, 0.16);
+      }
+      add(spine, B(0.05, 0.07, 0.008), m.white, 0.09, 0.33, 0.168);          // ID badge clipped on the pocket
+      add(spine, B(0.05, 0.015, 0.009), m.blue, 0.09, 0.35, 0.169);
+      add(spine, B(0.014, 0.12, 0.012), m.red, -0.075, 0.4, 0.17);            // a pen in the pocket
+      add(spine, Cyl(0.09, 0.1, 0.05), m.shirt, 0, 0.5, 0);                  // collar
+      add(spine, Cyl(0.06, 0.066, 0.09), m.skin, 0, 0.54, 0);                // neck
+    } else {
     add(spine, Cyl(0.215, 0.175, 0.5, 8), m.shirt, 0, 0.25, 0).scale.z = 0.62;
     add(spine, Cyl(0.222, 0.183, 0.44, 8), m.vest, 0, 0.23, 0).scale.z = 0.66;
     add(spine, Cyl(0.198, 0.196, 0.035, 8, true), m.reflect, 0, 0.12, 0).scale.z = 0.67;
@@ -102,10 +121,37 @@
     add(spine, B(0.006, 0.06, 0.006), m.dark, -0.045, 0.47, 0.142);
     add(spine, Cyl(0.075, 0.09, 0.05), m.shirt, 0, 0.5, 0);                 // collar
     add(spine, Cyl(0.055, 0.06, 0.09), m.skin, 0, 0.54, 0);                 // neck
+    }
 
     // Head
     const head = grp(spine, 'Head', 0, 0.6, 0);
     add(head, Ico(0.112, 2), m.skin, 0, 0.1, 0).scale.set(0.92, 1.08, 1);
+    if (joe) {
+      // short curly hair on top, faded sides
+      add(head, new THREE.SphereGeometry(0.116, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), m.hair, 0, 0.158, -0.008).scale.set(0.94, 0.55, 0.98);
+      for (let i = 0; i < 16; i++) {
+        const a = i * 2.399, r = 0.085 * Math.sqrt((i + 0.5) / 16);
+        const x = Math.cos(a) * r, z = Math.sin(a) * r * 1.05 + 0.005;
+        add(head, Ico(0.03, 0), m.hair, x, 0.15 + 0.072 * Math.sqrt(Math.max(0, 1 - (x * x + z * z) / 0.0121)) + 0.004, z).rotation.set(i, i * 2, 0);
+      }
+      // full beard, mustache and sideburns
+      add(head, Ico(0.104, 1), m.hair, 0, 0.035, 0.018).scale.set(0.97, 0.6, 0.97);
+      add(head, Ico(0.052, 1), m.hair, 0, -0.012, 0.062).scale.set(1.35, 0.95, 0.95);
+      add(head, B(0.075, 0.02, 0.022), m.hair, 0, 0.068, 0.112);
+      for (const s of [1, -1]) add(head, B(0.014, 0.07, 0.04), m.hair, s * 0.094, 0.098, 0.03);
+      add(head, B(0.034, 0.01, 0.01), m.lip, 0, 0.05, 0.121);                 // lips in the beard
+      add(head, B(0.026, 0.042, 0.03), m.skin, 0, 0.09, 0.112);               // nose
+      for (const s of [1, -1]) add(head, Ico(0.026, 0), m.skin, s * 0.103, 0.1, 0);
+      // black rectangular glasses
+      for (const s of [1, -1]) {
+        const x = s * 0.043;
+        for (const y of [0.142, 0.102]) add(head, B(0.076, 0.009, 0.01), m.dark, x, y, 0.106);      // top and bottom of the frame
+        for (const dx of [-0.034, 0.034]) add(head, B(0.009, 0.049, 0.01), m.dark, x + dx, 0.122, 0.106); // sides
+        add(head, B(0.06, 0.032, 0.004), m.glass, x, 0.122, 0.107);
+        add(head, B(0.006, 0.01, 0.105), m.dark, s * 0.088, 0.13, 0.052);    // arms back to the ears
+      }
+      add(head, B(0.02, 0.008, 0.008), m.dark, 0, 0.128, 0.106);              // bridge
+    } else {
     add(head, Ico(0.108, 1), m.hair, 0, 0.13, -0.045).scale.set(0.92, 0.85, 0.85);
     add(head, B(0.026, 0.042, 0.03), m.skin, 0, 0.085, 0.108);              // nose
     for (const s of [1, -1]) add(head, Ico(0.026, 0), m.skin, s * 0.103, 0.1, 0);
@@ -118,17 +164,18 @@
     add(head, Cyl(0.14, 0.142, 0.012, 16), m.hat, 0, 0.152, 0.022).scale.z = 1.15;
     add(head, B(0.035, 0.03, 0.24), m.hat, 0, 0.245, 0);
     add(head, B(0.05, 0.035, 0.004), m.blue, 0.118, 0.2, 0.02).rotation.y = Math.PI / 2; // hat sticker
+    }
 
     // Arms
     const arm = {};
     for (const s of [1, -1]) {
       const side = s > 0 ? 'L' : 'R';
-      const upper = grp(spine, 'UpperArm_' + side, s * 0.25, 0.45, 0);
-      add(upper, Ico(0.07, 1), m.vest, 0, 0, 0);
-      add(upper, Cap(0.056, 0.19), m.shirt, 0, -0.15, 0);
+      const upper = grp(spine, 'UpperArm_' + side, s * (joe ? 0.27 : 0.25), 0.45, 0);
+      add(upper, Ico(joe ? 0.078 : 0.07, 1), joe ? m.shirt : m.vest, 0, 0, 0);
+      add(upper, Cap(joe ? 0.064 : 0.056, 0.19), m.shirt, 0, -0.15, 0);
       const fore = grp(upper, 'Forearm_' + side, 0, -0.29, 0);
       add(fore, Cyl(0.06, 0.057, 0.06), m.shirt, 0, -0.01, 0);            // rolled sleeve
-      add(fore, Cap(0.045, 0.17), m.skin, 0, -0.13, 0);
+      add(fore, Cap(joe ? 0.052 : 0.045, 0.17), m.skin, 0, -0.13, 0);
       add(fore, Cyl(0.05, 0.05, 0.03), m.dark, 0, -0.2, 0);                // watch
       const hand = grp(fore, 'Hand_' + side, 0, -0.26, 0);
       add(hand, Ico(0.05, 1), m.skin, 0, -0.02, 0).scale.set(0.8, 1.15, 0.6);
@@ -155,16 +202,16 @@
     add(lap, B(0.02, 0.016, 0.03), m.white, 0.17, 0.1, -0.44);
 
     // Tool belt: pouch with drivers on the right, multimeter on the left
-    add(hips, Cyl(0.205, 0.2, 0.07, 10), m.belt, 0, 0.06, 0).scale.z = 0.68;
+    add(hips, Cyl(joe ? 0.222 : 0.205, joe ? 0.217 : 0.2, 0.07, 10), m.belt, 0, 0.06, 0).scale.z = joe ? 0.74 : 0.68;
     add(hips, B(0.06, 0.045, 0.02), m.metal, 0, 0.06, 0.142);
-    const pouch = grp(hips, 'Pouch', -0.19, -0.02, 0.03);
+    const pouch = grp(hips, 'Pouch', joe ? -0.215 : -0.19, -0.02, 0.03);
     pouch.rotation.y = -0.5;
     add(pouch, B(0.11, 0.14, 0.07), m.belt, 0, 0, 0);
     add(pouch, B(0.112, 0.04, 0.072), m.dark, 0, 0.05, 0);
     add(pouch, Cyl(0.012, 0.013, 0.08), m.red, -0.03, 0.1, 0.01);
     add(pouch, Cyl(0.012, 0.013, 0.07), m.meter, 0.0, 0.095, -0.01);
     add(pouch, Cyl(0.01, 0.012, 0.09), m.blue, 0.03, 0.105, 0.01);
-    const meter = grp(hips, 'Multimeter', 0.2, -0.03, 0.04);
+    const meter = grp(hips, 'Multimeter', joe ? 0.225 : 0.2, -0.03, 0.04);
     meter.rotation.y = 0.55;
     add(meter, B(0.08, 0.14, 0.04), m.meter, 0, 0, 0);
     add(meter, B(0.055, 0.03, 0.004), m.lcd, 0, 0.035, 0.021);

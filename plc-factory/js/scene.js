@@ -1588,13 +1588,25 @@
 
     // ---------- The player: a maintenance tech (third-person view) ----------
     // The PLC technician model (technician.js): hard hat, safety glasses, hi-vis vest, laptop on his arm, meter on his belt
+    // The player picks the character in Settings (profile.look: 'tech' or 'joe')
+    makeMan(look) {
+      const P = root.PLCF || {};
+      if (!look) { const p = P.profiles && P.profiles.current ? P.profiles.current() : null; look = p && p.look; }
+      const man = P.buildTechnician(THREE, { look, screenMap: P.ladderScreen ? P.ladderScreen(THREE) : null });
+      man.root.rotation.y = Math.PI; // he is modelled facing +z; the game's forward (yaw 0) is -z
+      return man;
+    }
     buildTech() {
       const g = new THREE.Group(); this.scene.add(g);
-      const P = root.PLCF || {};
-      const man = P.buildTechnician(THREE, { screenMap: P.ladderScreen ? P.ladderScreen(THREE) : null });
-      man.root.rotation.y = Math.PI; // he is modelled facing +z; the game's forward (yaw 0) is -z
+      const man = this.makeMan();
       g.add(man.root);
       return { g, man, face: 0, cycle: 0, t: 0, stride: 1, still: 1, mode: 'idle', wave: 0 };
+    }
+    setLook(look) {
+      const T = this.tech; if (!T) return;
+      if (this.faded && this.faded.has && this.faded.has(T.g)) this.clearFade();
+      T.g.remove(T.man.root);
+      T.man = this.makeMan(look); T.g.add(T.man.root); T.mode = 'idle'; T.t = 0;
     }
     // a short wave (a closed work order); only while standing still
     cheer() { if (this.tech) this.tech.wave = 2 * this.tech.man.clips.wave; }
