@@ -122,6 +122,10 @@
     toast
   });
   $('#conn').innerHTML = MACHINES.map(m => `<option value="${m.id}">${esc(m.name)} PLC</option>`).join('');
+  // Trends tab: the last test's timeline and the live trend; pens are saved per machine with the player's save
+  if (P.trendUI) P.trendUI.init({ active: () => active, toast, showTab,
+    pens: m => (save.m[m.id] && save.m[m.id].pens) || [],
+    setPens: (m, ids) => { (save.m[m.id] = save.m[m.id] || {}).pens = ids; persist(); } });
 
   function connect(m) {
     endStep();
@@ -131,6 +135,7 @@
     P.configure(m.io, m.save.draft.tags);
     editor.load(m.save.draft);
     lastResult = null;
+    if (P.trendUI) P.trendUI.connect(m);
     renderWO(); buildIO(); status();
   }
   $('#conn').onchange = e => connect(byId(e.target.value));
@@ -178,7 +183,7 @@
     do {
       m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.lx.ai(m.sim));
       res = m.plc.stepRung(SCAN_MS);
-      if (res.done) { drive(m); m.sim.step(SCAN_MS / 1000); }
+      if (res.done) { drive(m); m.sim.step(SCAN_MS / 1000); if (P.trendUI) P.trendUI.sample(m); }
     } while (what === 'scan' && !res.done);
     editor.live(m.plc, true); updateIO();
     const o = R[res.solved].out, st = m.plc.state[res.solved], tag = P.tagOf(o.addr) || o.addr;
@@ -372,6 +377,7 @@
   function showTab(id) {
     document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t.dataset.tab === id));
     document.querySelectorAll('.pane').forEach(p => p.hidden = p.id !== 'pane-' + id);
+    if (id === 'trends' && P.trendUI) P.trendUI.shown();
   }
   document.querySelectorAll('.tab').forEach(t => t.onclick = () => showTab(t.dataset.tab));
 
@@ -403,12 +409,15 @@
     document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { if (m.kind === 'custom') { bayJob(m, b.dataset.wo); return; } s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
     $('#wo-test').onclick = () => {
       download(m, s.draft);
-      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout) : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim) : P.runTest(s.draft, w.test, m.init);
+      const TO = { trace: !!P.trace };
+      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO) : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim, TO) : P.runTest(s.draft, w.test, m.init, TO);
       lastResult = { id: w.id, r };
+      if (P.trendUI) P.trendUI.setTest(r.trace, { num: w.num, title: X(w.title), pass: r.pass });
       if (r.pass) { s.done[w.id] = true; persist(); toast(w.num + ' closed. Nice work.', 'ok'); }
       renderWO();
     };
     document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { showTab('ladder'); editor.flash(+b.dataset.goto); });
+    const tl = $('#wo-timeline'); if (tl) tl.onclick = () => { if (P.trendUI && lastResult) P.trendUI.openTest(lastResult.r.trace, { num: w.num, title: X(w.title), pass: lastResult.r.pass }); };
     const pl = $('#wo-planner'); if (pl && P.build) pl.onclick = () => { closeTerm(); P.build.open(m); };
     const st = $('#wo-starter'); if (st) st.onclick = () => { editor.setProgram(w.starter); toast('Starting program loaded in the editor. Download it to run it.'); };
     const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
@@ -466,7 +475,8 @@
   }
   function resultHTML(r) {
     return `<div class="result ${r.pass ? 'pass' : 'fail'}"><b>${r.pass ? 'Commissioning test passed' : 'Commissioning test failed'}</b>
-      <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(X(l.text))}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}</div>`;
+      <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(X(l.text))}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}
+      ${r.trace && P.trendUI ? `<p class="look"><button id="wo-timeline" class="${r.pass ? '' : 'primary'}">${r.pass ? 'Open the test timeline' : 'See what happened: open the timeline'}</button> ${r.pass ? 'Every signal of the test, scan by scan.' : 'Every signal of the test, scan by scan, with the failed check marked. Tap any moment to see the ladder as it was.'}</p>` : ''}</div>`;
   }
   // Friendly failure: point at the rung(s) that drive the output the test was watching.
   function lookAt(l) {
@@ -641,6 +651,7 @@
         if (m === stepping) continue;
         m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.lx.ai(m.sim));
         m.plc.scan(SCAN_MS);
+        if (m === active && P.trendUI) P.trendUI.sample(m);
         drive(m);
         m.sim.step(SCAN_MS / 1000);
       }
@@ -656,7 +667,7 @@
     uiT += dt;
     if (uiT > 0.1) {
       uiT = 0;
-      if (document.body.classList.contains('term')) { editor.live(active.plc, online(active)); updateIO(); }
+      if (document.body.classList.contains('term')) { editor.live(active.plc, online(active)); updateIO(); if (P.trendUI) P.trendUI.tick(); }
       const m = near();
       $('#ro-name').textContent = m.name;
       $('#ro').innerHTML = readout(m).map(([k, v, c]) => `<dt>${k}</dt><dd class="${c || ''}">${v}</dd>`).join('');

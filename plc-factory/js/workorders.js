@@ -820,8 +820,10 @@
   ];
 
   // Functional test: run the program against the real machine model, like running product through it.
-  function runSimTest(program, test, Sim) {
-    const runs = test.runs || [test], lines = [];
+  // opts.trace: also record the run scan by scan for the test timeline (trace.js); the result gets r.trace.
+  function runSimTest(program, test, Sim, opts) {
+    const runs = test.runs || [test], lines = [], T = opts && opts.trace && P.trace ? { runs: [] } : null;
+    const done = pass => T ? { pass, lines, trace: T } : { pass, lines };
     for (const run of runs) {
       const plc = new P.PLC(); plc.load(program);
       const sim = new Sim(); const log = {};
@@ -830,6 +832,7 @@
       const script = (run.script || []).slice().sort((a, b) => a.t - b.t); let si = 0;
       const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' };
       const n = Math.round(run.seconds * 100);
+      const rec = T ? P.trace.recorder(plc, { name: run.name, seconds: run.seconds, key: P.lx.keyOf(sim) }) : null;
       for (let i = 0; i < n; i++) {
         const t = i / 100;
         while (si < script.length && script[si].t <= t + 1e-9) {
@@ -841,30 +844,39 @@
           if (st.prop) Object.assign(sim, st.prop);
         }
         plc.setInputs(sfPad(sim.inputs(), sim)); if (sim.analog) plc.setAnalog(P.lx.ai(sim));
-        plc.scan(10); sim.applyOutputs(plc.O); if (sim.setAO) sim.setAO(plc.AO); sim.step(0.01); if (run.hold) Object.assign(sim, run.hold);
+        if (rec) rec.before(plc);
+        plc.scan(10);
+        if (rec) rec.after(plc);
+        sim.applyOutputs(plc.O); if (sim.setAO) sim.setAO(plc.AO); sim.step(0.01); if (run.hold) Object.assign(sim, run.hold);
         if (run.watch) run.watch(sim, Math.round(t * 100) / 100, plc.O, log);
+        if (rec) rec.check(() => run.checks(sim, log));
       }
-      for (const [ok, yes, no] of run.checks(sim, log)) { lines.push({ pass: !!ok, text: ok ? yes : no }); if (!ok) return { pass: false, lines }; }
+      const res = run.checks(sim, log); let failed = -1;
+      for (let k = 0; k < res.length; k++) { const [ok, yes, no] = res[k]; lines.push({ pass: !!ok, text: ok ? yes : no }); if (!ok) { failed = k; break; } }
+      if (rec) T.runs.push(rec.end(failed, failed >= 0 ? res[failed][2] : ''));
+      if (failed >= 0) return done(false);
     }
-    return { pass: true, lines };
+    return done(true);
   }
 
   // The safety relay's status on I:0/15 (SAFETY_OK): ON on a bench unless the test or the model turns it off
   function sfPad(I, sim) { const out = I.slice(); while (out.length < 16) out.push(false); if (I[15] === undefined) out[15] = !sim || sim.safetyOK !== false; return out; }
-  function runTest(program, steps, init) {
+  function runTest(program, steps, init, opts) {
     const plc = new P.PLC(); plc.load(program);
     const inp = sfPad((init || [false, true, false, true]).slice());
     const out = [];
+    const rec = opts && opts.trace && P.trace ? P.trace.recorder(plc, { seconds: steps.reduce((a, st) => a + (st.wait || 0), 0) / 1000 }) : null;
+    const done = pass => rec ? { pass, lines: out, trace: { runs: [rec.end(-1, '')] } } : { pass, lines: out };
     for (const st of steps) {
       if (st.set) for (const k in st.set) inp[k] = st.set[k];
       const n = Math.round((st.wait || 0) / 10);
-      for (let i = 0; i < n; i++) { plc.setInputs(inp); plc.scan(10); }
+      for (let i = 0; i < n; i++) { plc.setInputs(inp); if (rec) rec.before(plc); plc.scan(10); if (rec) rec.after(plc); }
       if (st.expect) {
-        for (const k in st.expect) if (plc.O[k] !== st.expect[k]) { out.push({ pass: false, text: st.fail, addr: 'O:0/' + k, want: st.expect[k] }); return { pass: false, lines: out }; }
-        if (st.ok) out.push({ pass: true, text: st.ok });
+        for (const k in st.expect) if (plc.O[k] !== st.expect[k]) { out.push({ pass: false, text: st.fail, addr: 'O:0/' + k, want: st.expect[k] }); if (rec) rec.mark(false, st.fail, 'O:0/' + k); return done(false); }
+        if (st.ok) { out.push({ pass: true, text: st.ok }); if (rec) rec.mark(true, st.ok); }
       }
     }
-    return { pass: true, lines: out };
+    return done(true);
   }
 
   const api = { sfPad, WORK_ORDERS: WO, SORTER_WO, SORTER_IO, SORTER_INIT, PAL_WO, PAL_IO, PAL_INIT, MIX_WO, MIX_IO, MIX_INIT, LAB_WO, LAB_IO, LAB_INIT, WRAP_WO, WRAP_IO, WRAP_INIT, runSimTest, runTest, rung, contact: c };

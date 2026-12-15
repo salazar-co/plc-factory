@@ -202,6 +202,33 @@ svg.lad *{pointer-events:none}svg.lad .hit,svg.lad .lhit{pointer-events:all}
 .online .lad .ct.p .ctbg{fill:#36d07055}
 .online .lad .ct.p line,.online .lad .ct.p path{stroke:#7dffa8}
 .online .lad .coil.box.p rect{fill:#174428;stroke:var(--g)}
+/* Trends: the test timeline and the live trend (trend.js) */
+.tr-seg{display:inline-flex;gap:2px;background:#10161b;border:1px solid var(--line);border-radius:10px;padding:3px;margin:0 0 8px}
+.tr-seg button{border:0;background:none;color:var(--mute);font-weight:600;min-height:36px;padding:4px 14px;border-radius:8px}
+.tr-seg button[aria-selected=true]{background:var(--panel2);color:var(--ink);box-shadow:inset 0 -3px 0 var(--y)}
+.tr-title{font-size:15px;margin:2px 0 6px}.tr-title b{color:var(--y)}.tr-title .y{color:var(--g);font-weight:700}.tr-title .n{color:var(--r);font-weight:700}
+.tr-runs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 6px}.tr-runs button{min-height:36px;padding:4px 10px;font-size:14px}.tr-runs button.on{border-color:var(--y);background:#2c2a1b}
+.tr-runs button.bad{color:#ffb4ad}.tr-runs button.good{color:#a7f0c0}
+.tr-fail,.tr-ok{border-radius:8px;padding:6px 10px;margin:0 0 6px;font-size:14.5px}.tr-fail{background:#3a1715;border:1px solid var(--r)}.tr-ok{background:#12331f;border:1px solid var(--g)}
+.tr-fail .x{color:var(--r);font-weight:700}.tr-ok .y{color:var(--g);font-weight:700}
+.tr-head{position:sticky;top:-14px;z-index:3;background:var(--panel);padding:4px 0 6px;margin:0 0 4px}
+.tr-bar{display:block;width:100%;height:22px;touch-action:none;cursor:ew-resize;border-radius:4px}
+.tr-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}
+.tr-ctl button{min-height:36px;padding:4px 10px;font-size:14px}.tr-ctl button.on{border-color:var(--y);color:var(--y)}
+.tr-grp{display:inline-flex;gap:2px}
+.tr-t{min-width:150px;font:600 15px ui-monospace,monospace;color:var(--y)}.tr-t small{color:var(--mute);font:12px ui-monospace,monospace}
+.tr-chart{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#0f1418}
+.tr-cv{display:block;touch-action:pan-y;cursor:crosshair}
+#tr-ladh{scroll-margin-top:120px}#tr-tchart{scroll-margin-top:120px}
+.tr-info{font-size:14px;margin:6px 0;min-height:4px}.tr-info small{font:12px ui-monospace,monospace;color:#8fb4cf}.tr-info button{min-height:34px;padding:3px 10px;font-size:13.5px;margin-left:6px}.tr-info button.link{min-height:0;padding:0 2px;margin:0;font-size:inherit}
+.tr-lad .rung{margin-bottom:8px}.lad-view .rh button{display:none}.lad-view .rh input{pointer-events:none}.lad-view .hit,.lad-view .lhit{pointer-events:none!important}
+.lad-view .rung.failrung{border-color:var(--r);box-shadow:0 0 0 1px var(--r)}
+.lad .tagmark rect,.lad .tagmark circle{stroke:var(--y)!important;stroke-width:3!important}.lad .ct.tagmark line,.lad .ct.tagmark path{stroke:var(--y)!important}
+.rung.flash{animation:flash 1.2s 2}
+.tr-pens{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.tr-pick{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.tr-pg{flex-basis:100%;font:700 12px Barlow,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin-top:6px}
+.pen{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:3px 10px;font-size:13.5px;border-radius:16px}
+.pen.on{border-color:var(--y);background:#2c2a1b}.pen i{display:inline-block;width:10px;height:10px;border-radius:50%}
 /* I/O */
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #2a353e}th{color:var(--mute);font-weight:600}
@@ -228,6 +255,8 @@ body.touch .misc{top:52px;right:8px;flex-direction:row;justify-content:flex-end;
 .termbar{padding:4px 8px;gap:4px 8px}.termbar b{font-size:16px}.termbar button,.termbar select{min-height:36px;padding:4px 10px;font-size:14px}
 .tabs{padding:4px 6px 0}.tab{min-height:36px;padding:4px 12px}
 .pane{padding:6px 8px 30px}
+.tr-head{top:-6px;padding:2px 0 4px}.tr-ctl .lg,.tr-t small{display:none}.tr-t{min-width:0}.tr-ctl button{min-width:34px}.tr-ctl{gap:4px 6px;margin-top:4px}.tr-ctl button,.tr-seg button,.tr-runs button{min-height:34px;padding:3px 8px;font-size:13px}.tr-t{min-width:120px;font-size:14px}
+.tr-fail,.tr-ok{padding:4px 8px;font-size:13.5px}
 .lad-bar{position:static;padding:2px 0;gap:4px}.lad-bar button{min-height:36px;padding:4px 10px;font-size:13.5px}
 .palette,.lad-gloss{position:static;max-height:none}.piece{min-height:40px}
 .lad-insp{padding:4px 8px;margin:4px 0 8px}.chip{min-height:36px;padding:3px 8px}
@@ -456,9 +485,11 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
     <button class="tab" data-tab="wo" aria-selected="true">Work orders</button>
     <button class="tab" data-tab="ladder" aria-selected="false">Ladder</button>
     <button class="tab" data-tab="io" aria-selected="false">I/O and data</button>
+    <button class="tab" data-tab="trends" aria-selected="false">Trends</button>
   </div>
   <div class="pane" id="pane-wo"><div id="wo-list"></div><div id="wo-body"></div></div>
   <div class="pane" id="pane-ladder" hidden><div id="ladder"></div></div>
+  <div class="pane" id="pane-trends" hidden></div>
   <div class="pane" id="pane-io" hidden>
     <h3 style="margin-top:4px">Scan cycle</h3>
     <ol class="scan"><li><b>1. Read inputs</b>Copy field terminals into the input image</li><li><b>2. Solve logic</b>Rungs top to bottom, left to right</li><li><b>3. Write outputs</b>Output image drives the terminals</li></ol>
@@ -477,6 +508,7 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 <script src="js/plants.js"></script>
 <script src="js/plc.js"></script>
 <script src="js/logix.js"></script>
+<script src="js/trace.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/workorders.js"></script>
 <script src="js/wiring.js"></script>
@@ -491,6 +523,7 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
   <script src="js/carparts.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/ladder.js"></script>
+<script src="js/trend.js"></script>
 <script src="js/main.js"></script>
 <script src="js/sound.js"></script>
 <script src="js/shift.js"></script>

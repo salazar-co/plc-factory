@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, logix, wiring, power, safety, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, logix, trace, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -19,7 +19,7 @@ const args = process.argv.slice(2);
 const opt = k => { const a = args.find(x => x.startsWith('--' + k + '=')); return a ? a.slice(k.length + 3) : null; };
 const ONLY = opt('only') ? opt('only').split(',') : null;
 const PLANT = opt('plant');
-const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring' || g === 'power' || g === 'safety')) && (g !== 'browser' || args.includes('--browser')));
+const want = g => (ONLY ? ONLY.includes(g) : !(args.includes('--quick') && (g === 'faults' || g === 'lines' || g === 'wiring' || g === 'power' || g === 'safety' || g === 'trace')) && (g !== 'browser' || args.includes('--browser')));
 const wantPlant = p => !PLANT || PLANT === p;
 const ALLC = args.includes('--all-circuits');
 const FAULT_IDS = opt('fault') ? opt('fault').split(',') : null;
@@ -338,6 +338,7 @@ if (want('wo')) time('work orders', () => {
 });
 if (want('build') && wantPlant('training')) time('build bay', buildJobs);
 if (want('logix')) time('studio 5000', () => require('./logix-checks.js')(P, check, wantPlant));
+if (want('trace')) time('test timeline', () => require('./trace-checks.js')(P, check, wantPlant));
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));
 if (want('safety')) time('safety', () => require('./safety-checks.js')(P, check, wantPlant));

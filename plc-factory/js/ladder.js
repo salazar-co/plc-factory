@@ -835,10 +835,49 @@
         if (t || cn) { el.textContent = online ? String(t ? Math.round(t.acc) : cn.acc) : '0'; return; }
         const name = el.dataset.name || '';
         el.textContent = online ? `${name} = ${valueOf(plc, a)}` : name;
+        // keep it inside the instruction box (the name alone was fitted when the rung was drawn)
+        if (el.dataset.fit === undefined) el.dataset.fit = el.getAttribute('textLength') || '';
+        if (el.textContent.length * 7.2 > 108) { el.setAttribute('textLength', 108); el.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
+        else if (el.dataset.fit) el.setAttribute('textLength', el.dataset.fit); else el.removeAttribute('textLength');
       });
       if (!this.tagEl.hidden) this.tagEl.querySelectorAll('[data-tv]').forEach(el => { el.textContent = online ? valueOf(plc, el.dataset.tv) : ''; });
     }
   }
 
-  root.PLCF = Object.assign(root.PLCF || {}, { LadderEditor });
+  // Read-only ladder for the test timeline (trend.js): the editor's own drawing, coloured from any PLC, such as one
+  // replayed to a moment of a recorded test (trace.plcAt). Uses the editor's view settings (zoom, paper or dark).
+  class LadderView {
+    constructor(host) {
+      this.host = host; this.sel = null; this.branchStart = null; this.tool = 'SELECT'; this.forces = {}; this.tagEl = { hidden: true };
+      host.innerHTML = '<div class="lad-rungs lad-view"></div>';
+      this.rungsEl = host.firstChild; this.prog = null;
+    }
+    show(prog) {
+      this.prog = prog;
+      let ui = {}; try { ui = JSON.parse(localStorage.getItem(P.profiles ? P.profiles.uiKey() : 'plcfactory.ui')) || {}; } catch (e) { ui = {}; }
+      this.rungsEl.style.setProperty('--lz', ui.zoom || 1);
+      this.rungsEl.classList.toggle('paper', ui.paper !== false);
+      this.rungsEl.innerHTML = prog.rungs.map((r, i) => this.rungHTML(P.clone(r), i)).join('') || '<p class="help pad">No rungs in this program.</p>';
+      this.rungsEl.querySelectorAll('.rh input').forEach(el => { el.readOnly = true; el.tabIndex = -1; });
+    }
+    // Outline every instruction that uses this tag (a timer's or counter's members count too)
+    markTag(id) {
+      this.rungsEl.querySelectorAll('.tagmark').forEach(el => el.classList.remove('tagmark'));
+      if (!id || !this.prog) return [];
+      const same = a => a === id || (typeof a === 'string' && a.replace(/[/.](DN|TT|EN|CU|CD|ACC|PRE)$/, '') === id);
+      const where = [];
+      this.prog.rungs.forEach((r, ri) => {
+        r.rows.forEach((row, k) => row.forEach((c, j) => { if (c && (same(c.addr) || same(c.k))) { where.push(ri); const el = this.rungsEl.querySelector(`[data-l="${ri},${k},${j},T"]`); if (el) el.classList.add('tagmark'); } }));
+        const o = r.out;
+        if (o && ([o.addr, o.src, o.srcB].some(same) || (o.op === 'CPT' && (P.compileExpr(o.expr).ids || []).some(same)))) {
+          where.push(ri); this.rungsEl.querySelectorAll(`[data-l="${ri},0,0,O"]`).forEach(el => { if (el.tagName !== 'line') el.classList.add('tagmark'); });
+        }
+      });
+      return [...new Set(where)];
+    }
+    rungEl(ri) { return this.rungsEl.querySelectorAll('.rung')[ri] || null; }
+  }
+  ['rungHTML', 'aliasText', 'fmark', 'live', 'canDrop'].forEach(k => { LadderView.prototype[k] = LadderEditor.prototype[k]; });
+
+  root.PLCF = Object.assign(root.PLCF || {}, { LadderEditor, LadderView });
 })(window);

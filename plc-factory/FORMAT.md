@@ -13,7 +13,9 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/meter.js` | The meter's buttons and readout in the panel close-up and on the prints | wiring.js |
 | `js/power.js` | The 480 V side behind each machine's power sheet: disconnect, branch fuses, contactors, overloads, motors, heaters, control transformer; AC meter readings, hints, repairs, power breakdowns | wiring.js |
 | `js/safety.js` | The hardwired safety circuit of every machine: E-stop, guard switch or light curtain, safety relay (Guardmaster GSR) or GuardLogix safety task, safety contactors KS1/KS2, the oven's flame safeguard, safety breakdowns, setup-job validation | wiring.js |
-| `js/ladder.js` | Ladder editor UI | plc.js |
+| `js/trace.js` | Test timeline recorder: every signal of a work order test, scan by scan, the replay of the PLC at any scan, where the failed check went wrong | plc.js |
+| `js/ladder.js` | Ladder editor UI, and the read-only `LadderView` the timeline uses | plc.js |
+| `js/trend.js` | The terminal's Trends tab: the test timeline (chart, time bar, ladder at a moment) and the live trend (pens) | trace.js, ladder.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
 `plc.js`, `sim.js` and `workorders.js` run in Node too (`node -e "require('./js/workorders.js')"`), so they can be tested without a browser.
@@ -155,6 +157,26 @@ A test is a list of steps run against a fresh PLC with 10 ms scans. Inputs start
 `set` changes input bits, `wait` scans for that many ms, `expect` checks output bits. The first failed check stops the test and shows its `fail` text.
 
 Run tests (`kind: "run"`, used by cells 3 and 4) run the program against the real machine model for a number of seconds, with a timed `script` (button presses, a person entering the light curtain, injected faults like a stuck level switch), then `checks(sim)` returns `[passed, passText, failText]` rows. A test may hold several `runs`.
+
+## The test timeline (step 5, part 5)
+
+`runSimTest(program, test, Sim, { trace: true })`, `runTest(program, steps, init, { trace: true })` and the build bay's `runJob(program, job, layout, { trace: true })` also return `r.trace = { runs: [run, ...] }`: one record per run that was played (a test stops at its first failed run). The game always asks for it; the Node tests only in `run-all --only=trace`. Results are the same with and without it.
+
+A run record (`trace.js`, `Recorder.end()`):
+
+| Field | What it holds |
+|---|---|
+| `n`, `dt` | scans recorded, ms per scan (10). Sample `i` is the state right after the scan at `i * 10 ms`. |
+| `program` | a copy of the tested program (the ladder view draws this one, not the editor's) |
+| `sigs[]` | one per timeline row: `{ id, kind: bool / timer / counter / num, group: in / out / ana / tag, name, unit, v, d, pre, min, max, range, changed }`. `v` holds one value per scan (Uint8Array for BOOLs, Float32Array for numbers, the ACC of timers and counters); `d` is the .DN bit of timers and counters. Rows: every input and output of the machine, each analog channel as raw mA (`IR:n`) and scaled REAL (`I:1.n`), analog outputs, then every BOOL, TIMER, COUNTER, DINT and REAL tag the program uses (`trace.signals()`). |
+| `field`, `ai` | what the PLC got from the field before each scan: input terminals packed in a Uint16Array, analog mA per channel in Float64Array |
+| `keys` | a copy of the whole PLC memory (every field of the PLC object except `program` and `state`) before scans 0, 100, 200... |
+| `fail` | `{ i, text, how }`: `broke` = the scan where the failed check last turned from passing to failing (the checks are evaluated every 0.1 s while the test runs), `end` = it never passed, so it is marked at the end of the run, `step` = a step test's failed expectation (with `addr`, the output it watched) |
+| `marks` | step tests: every expectation `{ i, pass, text, addr }` |
+
+`trace.plcAt(run, i)` returns a PLC exactly as it was right after scan `i`, power flow of every rung included: it restores the copy before `i` and runs the same program with the recorded field inputs (the PLC has no randomness and no clock of its own). It keeps its place, so stepping forward costs one scan. `run-all --only=trace` checks the replay against the recording for every work order test.
+
+The live trend (`trend.js`) samples up to 8 pens of the connected machine after every scan (`trendUI.sample(m)` in the game loop and in slow motion) into a 60 s buffer. Pens are saved per machine in `save.m[id].pens`.
 
 ## Build bay machine files (step 3, part 5)
 

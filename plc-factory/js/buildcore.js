@@ -363,23 +363,29 @@
   // Work-order view of a job (the terminal's Work orders tab shows these for the build bay)
   for (const j of JOBS) j.test.Sim = null;
 
-  // Run a job card's test against a program and a layout
-  function runJob(program, job, layout) {
-    const runs = [job.test], lines = [];
+  // Run a job card's test against a program and a layout (opts.trace: record it for the test timeline, see trace.js)
+  function runJob(program, job, layout, opts) {
+    const runs = [job.test], lines = [], T = opts && opts.trace && P.trace ? { runs: [] } : null;
     for (const run of runs) {
       const plc = new P.PLC(); plc.load(program);
       const sim = new BuildCell(layout, job, run.opts); const log = {};
       const script = (run.script || []).slice().sort((a, b) => a.t - b.t); let si = 0;
       const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' };
       const n = Math.round(run.seconds * 100);
+      const rec = T ? P.trace.recorder(plc, { name: run.name, seconds: run.seconds }) : null;
       for (let i = 0; i < n; i++) {
         const t = i / 100;
         while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) sim[keys[k]] = st.set[k]; }
-        plc.setInputs(sim.inputs()); plc.scan(10); sim.applyOutputs(plc.O); sim.step(0.01);
+        plc.setInputs(sim.inputs()); if (rec) rec.before(plc); plc.scan(10); if (rec) rec.after(plc);
+        sim.applyOutputs(plc.O); sim.step(0.01);
         if (run.watch) run.watch(sim, Math.round(t * 100) / 100, plc.O, log);
+        if (rec) rec.check(() => run.checks(sim, log));
       }
-      for (const [ok, yes, no] of run.checks(sim, log)) { lines.push({ pass: !!ok, text: ok ? yes : no }); if (!ok) return { pass: false, lines, sim }; }
-      return { pass: true, lines, sim };
+      const res = run.checks(sim, log); let failed = -1;
+      for (let k = 0; k < res.length; k++) { const [ok, yes, no] = res[k]; lines.push({ pass: !!ok, text: ok ? yes : no }); if (!ok) { failed = k; break; } }
+      if (rec) T.runs.push(rec.end(failed, failed >= 0 ? res[failed][2] : ''));
+      const r = { pass: failed < 0, lines, sim }; if (T) r.trace = T;
+      return r;
     }
     return { pass: true, lines };
   }
