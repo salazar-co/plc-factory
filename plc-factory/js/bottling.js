@@ -42,14 +42,15 @@
   const DEFS = {
     unscrambler: { first: true, air: true, refill: ['hopper', B.HOPPER, 'Hopper refilled with empty bottles.'],
       init(s) { s.hopper = B.HOPPER; s.feedT = 0; s.spills = 0; s.fed = 0; s.gap = 0; },
-      inputs(s, I) { I[2] = s.pe(4.5); I[3] = s.hopper > 0 && !s.flt.hopperEye; },
+      inputs(s, I) { I[2] = s.job('PE_BACKUP', 4.5); I[3] = s.hopper > 0 && !s.flt.hopperEye; },
       step(s, dt, O, air, L) {
         if (O[1] && air) s.feedT += dt;
-        const clear = !L.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(0.6)) < B.L + 0.02);
+        const drop = s.hx(0.6); // where the unscrambler puts the bottles on the belt
+        const clear = !L.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(drop)) < B.L + 0.02);
         if (O[1] && air && s.hopper > 0 && s.feedT >= 0.75 && (clear || !s.v)) { // the star wheel waits for a gap on a moving belt
           s.feedT = 0;
           s.hopper--;
-          if (clear && s.v > 0) { L.newItem(s.lx(0.6), { kind: 'bottle', L: B.L, size: L.size || 1000, fill: 0, rinsed: false, capped: false, capTight: false, label: null }); s.fed++; }
+          if (clear && s.v > 0) { L.newItem(s.lx(drop), { kind: 'bottle', L: B.L, size: L.size || 1000, fill: 0, rinsed: false, capped: false, capTight: false, label: null }); s.fed++; }
           else { s.spills++; s.once('spill', true, 'Bottles are spilling out of the unscrambler onto the floor: it kept feeding with nowhere for them to go.'); }
         }
         if (!O[1]) s._ev.spill = false;
@@ -58,44 +59,45 @@
       sound: hiss },
     rinser: { air: true,
       init(s) { s.airT = 0; s.runT = 0; },
-      inputs(s, I) { I[2] = s.pe(2.5); I[3] = !s.dumped; },
+      inputs(s, I) { I[2] = s.job('PE_RINSE', 2.5); I[3] = !s.dumped; },
       step(s, dt, O, air, L) {
         if (O[0]) s.runT += dt;
         const blow = O[1] && air && !s.flt.nozzle;
         if (O[1] && air) s.airT += dt;
-        if (blow) for (const b of bottlesIn(s)) if (Math.abs(b.x - s.lx(2.5)) < 0.06) { b.rinseT = (b.rinseT || 0) + dt; if (b.rinseT > 0.08) b.rinsed = true; }
+        const knife = s.hx(2.5);
+        if (blow) for (const b of bottlesIn(s)) if (Math.abs(b.x - s.lx(knife)) < 0.06) { b.rinseT = (b.rinseT || 0) + dt; if (b.rinseT > 0.08) b.rinsed = true; }
       },
       sound: hiss },
     filler: { air: true,
       init(s) { s.sizeSel = 1000; s.spilled = 0; s.gap = 0.12; },
-      inputs(s, I) { I[2] = s.pe(2.545); I[3] = s.sizeSel === 1000; },
-      analog(s) { const b = atX(s, 2.5, 0.03); return [b ? Math.round(B.TARE + b.fill + (s.flt.drift ? 40 : 0)) : (s.flt.drift ? 40 : 0)]; },
+      inputs(s, I) { I[2] = s.job('PE_FILL', 2.545); I[3] = s.sizeSel === 1000; },
+      analog(s) { const b = atX(s, s.hx(2.5), 0.03); return [b ? Math.round(B.TARE + b.fill + (s.flt.drift ? 40 : 0)) : (s.flt.drift ? 40 : 0)]; },
       step(s, dt, O, air, L) {
-        const b = atX(s, 2.5, 0.03), open = O[1] && air;
+        const vx = s.hx(2.5), b = atX(s, vx, 0.03), open = O[1] && air; // vx: the fill valve, over the load cell
         if (open && b) { b.fill += B.FLOW * dt; b.filling = true; }
         else if (open && !b) { s.spilled += B.FLOW * dt; s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
         if (!open) s._ev.spill = false;
         if (!open && b && b.filling) { b.filling = false; if (s.flt.drip) b.fill += 60; } // a sticky valve keeps dripping after it closes
-        for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(3.0)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
+        for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0 }) },
     capper: { air: true, refill: ['caps', B.CAPS, 'Cap chute refilled.'],
       init(s) { s.caps = B.CAPS; s.gap = 0.12; },
-      inputs(s, I) { const b = atX(s, 2.5, 0.03); I[2] = s.pe(2.545); I[3] = s.caps > 0 && !s.flt.chute; I[4] = !!b && b.capped && b.capTight; },
+      inputs(s, I) { const b = atX(s, s.hx(2.5), 0.03); I[2] = s.job('PE_CAP', 2.545); I[3] = s.caps > 0 && !s.flt.chute; I[4] = !!b && b.capped && b.capTight; },
       step(s, dt, O, air, L) {
-        const b = atX(s, 2.5, 0.03);
+        const cx = s.hx(2.5), b = atX(s, cx, 0.03); // cx: the capping chuck
         if (O[1] && air && b && !b.capped) {
           if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
           if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !s.flt.clutch; } }
         }
-        for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(3.0)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
+        for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(cx + 0.5)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
         s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, whine: s.out[1] ? 0.05 : 0, wfreq: 520 }) },
     blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
       init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
       inputs(s, I) {
-        const b = atX(s, 2.0, 0.03);
+        const cam = s.devOf('CAMERA', 2.0), b = cam && atX(s, cam.x, 0.03); // the camera triggers itself on the bottle in front of it
         I[2] = !!b; I[3] = !!b && camBad(b);
         I[4] = !s.flt.pulse && (s.beltPos % B.PITCH) < B.PITCH / 2;
       },
@@ -105,11 +107,12 @@
         for (const b of bottlesIn(s)) {
           if (!b.pocket && b.x - s.x0 < 0.4) { const k = Math.round((b.x - s.x0 - ph) / B.PITCH); b.x = s.x0 + ph + k * B.PITCH; b.pocket = true; }
           const lx = b.x - s.x0;
-          if (!b.label && lx >= 1.25) { if (s.labels > 0) { s.labels--; s.n++; b.label = s.flt.splice ? (s.n % 3 ? 'bad' : 'good') : (s.n % 23 === 0 ? 'bad' : 'good'); } else b.label = 'none'; }
+          if (!b.label && lx >= s.hx(1.25)) { if (s.labels > 0) { s.labels--; s.n++; b.label = s.flt.splice ? (s.n % 3 ? 'bad' : 'good') : (s.n % 23 === 0 ? 'bad' : 'good'); } else b.label = 'none'; }
         }
-        const was = s.pusher; s.pusher = Math.max(0, Math.min(1, s.pusher + (O[1] && air ? 1 : -1) * dt / 0.08));
-        if (was < 0.5 && s.pusher >= 0.5) {
-          const b = atX(s, 3.0, 0.06);
+        const pu = s.devOf('REJECT', 3.0); // the reject pusher (a REJECT output with no pusher on it does nothing)
+        const was = s.pusher; s.pusher = Math.max(0, Math.min(1, s.pusher + (O[1] && air && pu ? 1 : -1) * dt / 0.08));
+        if (pu && was < 0.5 && s.pusher >= 0.5) {
+          const b = atX(s, pu.x, 0.06);
           if (b) { b.state = 'rej'; b.t = 0; L.stats.rejected++; if (camBad(b)) s.rejBad++; else { s.rejGood++; L.stats.falseRej++; } }
         }
         s.once('labels', s.labels === 0, 'The label roll has run out. Load a new one.');
@@ -119,25 +122,29 @@
       init(s) { s.cases = B.CASES; s.gap = 0.08; s.packT = 0; s.placedT = 0; s.packedCases = []; s.robot = 0; },
       hold(s, b) {
         if (b.kind !== 'bottle') return false;
-        const lx = b.x - s.x0;
-        if (lx + b.L / 2 >= 3.4 - 0.005) return true;                     // end stop of the pick zone
-        if (s.out[2] && lx <= 1.5 && lx > 1.42) return true;               // stop gate closed
+        const lx = b.x - s.x0, bd = s.build;
+        if (lx + b.L / 2 >= (bd ? bd.hx : 3.4) - 0.005) return true;     // end stop of the pick zone (the robot's)
+        const g = bd ? bd.devOf('GATE') : null;                           // stop gate closed: its pin holds the next bottle
+        if (s.out[2] && (bd ? g && lx <= g.x - 0.045 && lx > g.x - 0.125 : lx <= 1.5 && lx > 1.42)) return true;
         return false;
       },
-      inputs(s, I) { I[2] = s.pe(1.7); I[3] = s.placedT > 0; I[4] = s.cases > 0; I[5] = s.pe(2.48); },
+      inputs(s, I) { I[2] = s.job('PE_COUNT', 1.7); I[3] = s.placedT > 0; I[4] = s.cases > 0; I[5] = s.job('ZONE_FULL', 2.48); },
       step(s, dt, O, air, L) {
         s.placedT = Math.max(0, s.placedT - dt);
         if (O[1] && !s.done) {
           s.packT += dt; s.robot = Math.min(1, s.packT / 1.5);
+          // a machine you built (step 6): the gripper takes the bottles that are in the zone when it comes down, halfway
+          // through the pick; a bottle that gets there later is left for the next case
+          if (s.build && !s.grab && s.packT >= 0.75) s.grab = bottlesIn(s).filter(b => b.x - s.x0 >= s.build.hx - 1.1);
           if (s.packT >= 1.5) {
-            const zone = bottlesIn(s).filter(b => b.x - s.x0 >= 2.3);
+            const zone = s.grab ? s.grab.filter(b => b.state === 'belt') : bottlesIn(s).filter(b => b.x - s.x0 >= 2.3); // the gripper's 6 cups reach 1.1 m back from the end stop
             const take = s.flt.vac ? zone.slice(0, 4) : zone;
             if (s.flt.vac && zone.length > 4) { zone.slice(4).forEach(b => { b.state = 'drop'; b.t = 0; }); s.events.push('The robot dropped bottles on the way to the case. The vacuum on the gripper is weak.'); }
             if (s.cases > 0 && take.length) {
               s.cases--;
               take.forEach(b => { b.state = 'packed'; });
               const n = take.length, ok = take.every(goodBottle);
-              L.newItem(s.lx(4.25), { kind: 'case', L: 0.5, n, good: n === B.CASE && ok, size: take[0].size, bottles: take.map(b => ({ size: b.size, label: b.label })) });
+              L.newItem(s.lx(s.build ? s.build.hx + 0.85 : 4.25), { kind: 'case', L: 0.5, n, good: n === B.CASE && ok, size: take[0].size, bottles: take.map(b => ({ size: b.size, label: b.label })) });
               L.stats.made--; // cases are not new products
               if (n !== B.CASE) s.events.push(`A case was packed with ${n} bottles instead of ${B.CASE}.`);
             }
@@ -145,7 +152,7 @@
             s.done = true; s.placedT = 0.05;
           }
         }
-        if (!O[1]) { s.done = false; s.packT = 0; s.robot = Math.max(0, s.robot - dt / 0.6); }
+        if (!O[1]) { s.done = false; s.packT = 0; s.grab = null; s.robot = Math.max(0, s.robot - dt / 0.6); }
         s.once('cases', s.cases === 0, 'The case magazine is empty. Refill it.');
       },
       sound: hiss }
@@ -200,8 +207,9 @@
       R.push(ready());
       if (o.direct) R.push(ote('Reject when the camera says bad', [[c('XIC', 'I:0/3')]], 'O:0/1'));
       else {
-        R.push(rung('Every pocket: shift the camera result in', [[c('XIC', 'I:0/4')]], { op: 'BSL', addr: 'B3:1', src: 'I:0/3', pre: 8 }));
-        R.push(ote('Bad bottle has reached the pusher (4 pockets on)', [[c('XIC', 'B3:1/4'), c('XIC', 'I:0/4')]], 'O:0/1'));
+        const k = o.bit || 4; // pockets from the camera to the pusher (a machine you build sets it, step 6)
+        R.push(rung('Every pocket: shift the camera result in', [[c('XIC', 'I:0/4')]], { op: 'BSL', addr: 'B3:1', src: 'I:0/3', pre: k > 7 ? 16 : 8 }));
+        R.push(ote(`Bad bottle has reached the pusher (${k} pockets on)`, [[c('XIC', 'B3:1/' + k), c('XIC', 'I:0/4')]], 'O:0/1'));
       }
       R.push(...lights(false));
     }

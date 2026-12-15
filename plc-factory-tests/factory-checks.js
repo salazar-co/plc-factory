@@ -10,6 +10,12 @@
 //  - Part 1, the layout planner: link conveyor routes (straight, jog, U-turn, loop) start and end where they should and only
 //    turn 90 degrees; the suggested layout passes every check; overlaps, the line area and enclosed machines are caught; a saved
 //    layout is cleaned up; the built line is the bottling machines on your floor plan, products stay on the belts, and it runs
+//  - Part 2, machines you build from parts (machinekit.js): the parts catalog; a saved build is cleaned up; the machine maker's
+//    drawing of each machine passes its commissioning test for both bottle sizes; 28 beginner builds (the wrong sensor, an eye
+//    in the wrong place, a missing gate...) pass or fail as they should, each with the right reason; the drawing's measures and
+//    the labeler's program follow the parts; Install it needs a passed test of the same build; your machine stands on the line
+//    with its devices, I/O texts and program, and comes off again; a line of the maker's builds runs exactly like the stand-ins,
+//    and a line of moved and changed builds makes good cases
 'use strict';
 
 module.exports = function factoryChecks(P, check) {
@@ -196,4 +202,143 @@ module.exports = function factoryChecks(P, check) {
   }
   const cnt = BT2.counters(MS[6]), inc = MS.reduce((a, x) => a + (x.sim.incidents || 0), 0);
   check(G, 'built line runs', cnt.a >= 8 && !cnt.bad && !inc, `${cnt.a} good cases in 300 s, ${cnt.bad} bad, ${inc} incidents, OEE ${Math.round(LN.oee().oee * 100)}%`);
+  // ---------- Part 2: machines you build from parts (machinekit.js) ----------
+  const MK = P.MK;
+  if (!MK) { check(G, 'machinekit.js loaded', false, 'P.MK is missing'); return; }
+  const K = MK.DEVS, dKinds = Object.keys(K);
+  // the catalog: a head for every machine of the line, a price on everything, a device kind for every job
+  const headBad = MK.TYPES.filter(t => { const h = MK.HEADS[t]; return !(h.min <= h.x && h.x <= h.max && h.price > 0 && h.does && h.does.length && h.comes && h.comes.length); });
+  const jobBad = MK.TYPES.flatMap(t => MK.JOBS[t].filter(j => !dKinds.some(k => (j.dev === 'sense' ? K[k].sense : j.dev === k))).map(j => t + ' ' + j.tag));
+  const makerBad = MK.TYPES.filter(t => !eq(MK.normBuild(MK.makerBuild(t)), MK.makerBuild(t)));
+  const pr = MK.price(MK.makerBuild('filler'));
+  check(G, 'Part 2: parts catalog', MK.TYPES.join() === BT2.TYPES.join() && !headBad.length && dKinds.length === 9 && dKinds.every(k => K[k].price > 0 && K[k].blurb && K[k].sees) && !jobBad.length && !makerBad.length
+    && pr.total === MK.FRAME.price + MK.HEADS.filler.price + K.pe_clear.price,
+    `${MK.TYPES.length} heads, ${dKinds.length} device kinds; maker's filler ${MK.money ? MK.money(pr.total) : pr.total}${headBad.length ? '; bad heads ' + headBad : ''}${jobBad.length ? '; no device for ' + jobBad : ''}${makerBad.length ? '; maker builds not clean ' + makerBad : ''}`);
+  // a saved build is cleaned up: numbers clamped, unknown parts dropped, a job only on a device that can do it, one device per job
+  const nb = MK.normBuild({ type: 'filler', head: { x: 9 }, dev: [{ id: 1, kind: 'gate', job: 'PE_FILL', x: 2, h: 0.1 }, { id: 2, kind: 'pe_clear', job: 'PE_FILL', x: -3, h: 5 },
+    { id: 3, kind: 'pe_clear', job: 'PE_FILL', x: 2.6, h: 0.1 }, { id: 3, kind: 'laser', x: 1 }, { id: 'z', kind: 'ultra', job: 'BOGUS', x: '2', h: null }] });
+  const nbWant = { v: 1, type: 'filler', head: { x: 4.2 }, dev: [{ id: 1, kind: 'gate', job: null, x: 2, h: 0 }, { id: 2, kind: 'pe_clear', job: 'PE_FILL', x: 0.05, h: 0.6 },
+    { id: 3, kind: 'pe_clear', job: null, x: 2.6, h: 0.1 }, { id: 4, kind: 'ultra', job: null, x: 2.5, h: 0.125 }] };
+  const many = MK.normBuild({ type: 'rinser', dev: Array.from({ length: 20 }, (_, i) => ({ id: i + 1, kind: 'pe_diffuse', x: 1 + i * 0.1, h: 0.1 })) });
+  check(G, 'Part 2: saved build clean-up', eq(nb, nbWant) && many.dev.length === 16 && MK.normBuild(null) === null && MK.normBuild({ type: 'nope' }) === null && MK.normBuild({ type: 'filler' }, 'capper') === null
+    && MK.draft({ builds: { capper: { type: 'filler' } } }, 'capper').type === 'capper', eq(nb, nbWant) ? 'head and parts clamped, a laser dropped, jobs only where they fit, at most 16 parts, a filler build is not a capper' : JSON.stringify(nb));
+
+  // the machine maker's drawing of each machine passes its commissioning test, for both bottle sizes, at least as fast as the line needs
+  const fb = F.norm({ product: 'bottles', size: 'both', rate: 480 });
+  const mk = MK.TYPES.map(t => ({ t, r: MK.commission(MK.makerBuild(t), fb, {}) }));
+  const mkBad = mk.filter(x => !x.r.pass || !(x.r.perMin >= x.r.need) || x.r.runs.length !== (x.t === 'palletizer' ? 1 : 2));
+  check(G, 'Part 2: maker\'s builds pass', !mkBad.length, mkBad.length ? mkBad.map(x => x.t + ': ' + x.r.runs.map(r => r.name + ' ' + (r.pass ? 'pass' : 'fail')).join(', ')).join('; ')
+    : mk.map(x => `${x.t} ${x.r.perMin.toFixed(0)}/min`).join(', ') + ` (the line needs ${mk[0].r.need.toFixed(0)}/min)`);
+
+  // the lessons: builds that a beginner would make, and whether they pass, with the reason the test gives
+  const BB = (t, fn) => { const b = MK.makerBuild(t); fn(b); return b; }, dv = (b, j) => b.dev.find(d => d.job === j);
+  const lessons = [
+    ['filler eye at the valve', BB('filler', b => { dv(b, 'PE_FILL').x = 2.5; }), false, /centre was 5\.5 cm before it/],
+    ['filler diffuse eye', BB('filler', b => { dv(b, 'PE_FILL').kind = 'pe_diffuse'; }), false, /straight through a clear bottle/],
+    ['filler retro eye', BB('filler', b => { dv(b, 'PE_FILL').kind = 'pe_retro'; }), false, /two edges/],
+    ['filler capacitive prox', BB('filler', b => { dv(b, 'PE_FILL').kind = 'prox_cap'; }), false, /ignores an empty bottle/],
+    ['filler inductive prox', BB('filler', b => { dv(b, 'PE_FILL').kind = 'prox_ind'; }), false, /only sees metal/],
+    ['filler ultrasonic at 2.545', BB('filler', b => { dv(b, 'PE_FILL').kind = 'ultra'; }), true],
+    ['filler ultrasonic at 2.58', BB('filler', b => { Object.assign(dv(b, 'PE_FILL'), { kind: 'ultra', x: 2.58 }); }), false, /past it/],
+    ['filler eye 25 cm up', BB('filler', b => { dv(b, 'PE_FILL').h = 0.25; }), false, /higher than a 500 mL bottle/],
+    ['filler eye on the neck', BB('filler', b => { dv(b, 'PE_FILL').h = 0.18; }), true],
+    ['filler with no eye', BB('filler', b => { b.dev = []; }), false, /Nothing does PE_FILL/],
+    ['filler head moved to 1.5 m', BB('filler', b => { b.head.x = 1.5; dv(b, 'PE_FILL').x = 1.545; }), true],
+    ['capper capacitive 10 cm up', BB('capper', b => { Object.assign(dv(b, 'PE_CAP'), { kind: 'prox_cap', h: 0.1 }); }), true],
+    ['capper capacitive 17 cm up', BB('capper', b => { Object.assign(dv(b, 'PE_CAP'), { kind: 'prox_cap', h: 0.17 }); }), false, /above the drink in a 500 mL bottle/],
+    ['rinser eye 20 cm early', BB('rinser', b => { dv(b, 'PE_RINSE').x = 2.3; }), false, /20 cm before the air knife/],
+    ['labeler pusher off a pocket', BB('blabeler', b => { dv(b, 'REJECT').x = 2.9; }), false, /short of a pocket line/],
+    ['labeler pusher 5 pockets on', BB('blabeler', b => { dv(b, 'REJECT').x = 3.25; }), true],
+    ['labeler camera off a pocket', BB('blabeler', b => { dv(b, 'CAMERA').x = 2.1; dv(b, 'REJECT').x = 3.1; }), false, /off a pocket line/],
+    ['labeler camera before the label', BB('blabeler', b => { dv(b, 'CAMERA').x = 1.0; dv(b, 'REJECT').x = 2.0; }), false, /before the label head/],
+    ['labeler with no pusher', BB('blabeler', b => { b.dev = b.dev.filter(d => d.job !== 'REJECT'); }), false, /Nothing does REJECT/],
+    ['packer count on a retro eye', BB('casepacker', b => { dv(b, 'PE_COUNT').kind = 'pe_retro'; }), false, /twice per bottle/],
+    ['packer diffuse eyes on the label', BB('casepacker', b => { Object.assign(dv(b, 'PE_COUNT'), { kind: 'pe_diffuse', h: 0.09 }); Object.assign(dv(b, 'ZONE_FULL'), { kind: 'pe_diffuse', h: 0.09 }); }), true],
+    ['packer zone eye behind the 6th', BB('casepacker', b => { dv(b, 'ZONE_FULL').x = 2.2; }), false, /behind the 6th bottle/],
+    ['packer with no gate', BB('casepacker', b => { b.dev = b.dev.filter(d => d.job !== 'GATE'); }), false, /7 bottles instead of 6/],
+    ['packer gate after the count eye', BB('casepacker', b => { dv(b, 'GATE').x = 1.8; }), false, /not before the count eye/],
+    ['packer gate far before the eye', BB('casepacker', b => { dv(b, 'GATE').x = 1.3; }), false, /more than one bottle/],
+    ['palletizer inductive prox', BB('palletizer', b => { dv(b, 'PE_PICK').kind = 'prox_ind'; }), false, /cardboard case is invisible/],
+    ['palletizer diffuse eye', BB('palletizer', b => { dv(b, 'PE_PICK').kind = 'pe_diffuse'; }), true],
+    ['unscrambler with no eye', BB('unscrambler', b => { b.dev = []; }), true]
+  ];
+  const lessonBad = [];
+  for (const [name, b, pass, why] of lessons) {
+    const r = MK.commission(b, fb, {}), text = r.runs.map(x => x.why.join(' ')).join(' ');
+    if (r.pass !== pass || (why && !why.test(text))) lessonBad.push(`${name}: ${r.pass ? 'passed' : 'failed'} (${text.slice(0, 160)})`);
+  }
+  check(G, 'Part 2: the lessons', !lessonBad.length, lessonBad.length ? lessonBad.join('; ') : `${lessons.length} builds pass or fail as they should, each with the right reason`);
+
+  // the drawing measures: a stop offset under the valve, the 6th bottle, the pocket lines; the labeler program follows the pusher
+  const ms = (t, fn) => { const b = BB(t, fn); return { b, m: MK.measure(b, fb) }; };
+  const m0 = ms('filler', () => {}), m1 = ms('filler', b => { dv(b, 'PE_FILL').x = 2.5; }), m2 = ms('casepacker', b => { dv(b, 'ZONE_FULL').x = 2.8; }), m3 = ms('casepacker', b => { dv(b, 'ZONE_FULL').x = 2.2; });
+  const at = (x, j) => x.m.dev[dv(x.b, j).id] || {};
+  const prog = b => JSON.stringify(MK.vendorProgram(b));
+  const p4 = prog(MK.makerBuild('blabeler')), p5 = prog(BB('blabeler', b => { dv(b, 'REJECT').x = 3.25; }));
+  const sameProg = MK.TYPES.filter(t => t !== 'blabeler').every(t => prog(MK.makerBuild(t)) === JSON.stringify(BT2.program(t)));
+  check(G, 'Part 2: measures and programs', at(m0, 'PE_FILL').ok === true && at(m1, 'PE_FILL').ok === false && at(m2, 'ZONE_FULL').ok === null && at(m3, 'ZONE_FULL').ok === false
+    && MK.rejectBit(MK.makerBuild('blabeler')) === 4 && /B3:1\/4"/.test(p4) && /B3:1\/5"/.test(p5) && !/B3:1\/5"/.test(p4) && sameProg,
+    `filler eye at the valve: ${at(m1, 'PE_FILL').text}; labeler program shifts to bit ${MK.rejectBit(BB('blabeler', b => { dv(b, 'REJECT').x = 3.25; }))} for a pusher 5 pockets on`);
+
+  // the save: a draft, its test, Install it, a changed draft needs a new test, the factory job keeps it all
+  const sj2 = F.norm({ product: 'bottles', size: '1000', rate: 480, layout: sug });
+  const fill2 = BB('filler', b => { b.head.x = 1.5; dv(b, 'PE_FILL').x = 1.545; });
+  MK.setDraft(sj2, 'filler', fill2);
+  const e1 = MK.install(sj2, 'filler');
+  MK.saveTest(sj2, 'filler', MK.commission(MK.draft(sj2, 'filler'), sj2, {}));
+  const e2 = MK.install(sj2, 'filler');
+  const stepF = MK.stepOf(sj2, 'filler');
+  const afterInstall = MK.installed(sj2, 'filler') && eq(sj2.installed.filler, MK.normBuild(fill2)) && sj2.built[stepF] === true;
+  MK.setDraft(sj2, 'filler', BB('filler', b => { b.head.x = 1.6; dv(b, 'PE_FILL').x = 1.645; }));
+  const stale = MK.testOf(sj2, 'filler') === null && !!MK.install(sj2, 'filler') && sj2.installed.filler.head.x === 1.5;
+  // a test on 1 L bottles does not count once the job makes both sizes
+  const sizeJob = F.norm({ product: 'bottles', size: '1000', rate: 480 }); MK.setDraft(sizeJob, 'capper', MK.makerBuild('capper'));
+  MK.saveTest(sizeJob, 'capper', MK.commission(MK.draft(sizeJob, 'capper'), sizeJob, {}));
+  const t1L = !!MK.testOf(sizeJob, 'capper'); sizeJob.size = 'both'; const tBoth = MK.testOf(sizeJob, 'capper');
+  const rt = F.norm(JSON.parse(JSON.stringify(Object.assign({}, sj2, { installed: Object.assign({}, sj2.installed, { nope: {}, capper: { type: 'filler' } }), tests: Object.assign({}, sj2.tests, { rinser: { pass: true } }) }))));
+  const kept2 = eq(rt.installed, sj2.installed) && eq(rt.builds, sj2.builds) && eq(rt.tests, sj2.tests) && rt.built[stepF] === true;
+  check(G, 'Part 2: save and Install it', !!e1 && !e2 && afterInstall && stale && kept2 && t1L && tBoth === null,
+    `untested: "${e1}"; tested: installed, step "${stepF}" built; a changed draft or other bottle sizes need a new test; the job keeps builds, tests and installs and drops junk`);
+
+  // on the line: your filler stands as machine 3 with its devices, I/O descriptions and the maker's program
+  const MS2 = F.machines(sj2), m3f = MS2[2];
+  const ioPE = m3f && Object.values(m3f.io).find(x => x.tag === 'PE_FILL');
+  check(G, 'Part 2: your machine on the line', MS2.length === 7 && m3f.yours && m3f.sim.build && m3f.sim.build.hx === 1.5 && MS2.filter(m => m.yours).length === 1 && prog(m3f.build) === JSON.stringify(m3f.good)
+    && ioPE && /Clear-object photo-eye at 1\.545 m, 13 cm up/.test(ioPE.desc) && m3f.sim.hx(2.5) === 1.5,
+    m3f ? `${m3f.id} yours, head at ${m3f.sim.build && m3f.sim.build.hx} m, PE_FILL: ${ioPE && ioPE.desc}` : 'no machines');
+  MK.uninstall(sj2, 'filler');
+  const back = F.machines(sj2)[2];
+  check(G, 'Part 2: take it off the line', !MK.installed(sj2, 'filler') && !sj2.built[stepF] && !back.yours && !back.sim.build, 'the stand-in is back as machine 3');
+
+  // a line of the maker's builds runs exactly like the stand-in line; a line of moved and changed builds makes good cases too
+  const runLine = (f, secs) => {
+    P.seed(11);
+    const M = F.machines(f);
+    for (const m of M) { m.plc = new P.PLC(); m.plc.load(m.good); m.loto = { power: true }; }
+    for (let i = 0; i < secs * 100; i++) {
+      const t = i / 100;
+      for (const x of M) { x.sim.startHeld = t > 0.5 && t < 0.8; x.sim.resetHeld = false; }
+      for (const x of M) { x.plc.setInputs(FL.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(P.lx.ai(x.sim)); x.plc.scan(10); x.sim.applyOutputs(FL.elecOut(x, x.plc.out())); x.sim.setAO(x.plc.AO); x.sim.step(0.01); }
+      for (const x of M) x.sim.events.length = 0;
+    }
+    return { M, stats: JSON.stringify(M[0].line.stats), cnt: BT2.counters(M[6]), inc: M.reduce((a, x) => a + (x.sim.incidents || 0), 0) };
+  };
+  const lf = F.norm({ product: 'bottles', size: '1000', rate: 480, layout: sug });
+  const a1 = runLine(lf, 300);
+  const lm = JSON.parse(JSON.stringify(lf)); lm.installed = {}; for (const t of MK.TYPES) lm.installed[t] = MK.makerBuild(t);
+  const a2 = runLine(F.norm(lm), 300);
+  check(G, 'Part 2: maker\'s builds = stand-ins', a1.stats === a2.stats && a2.M.every(m => m.yours) && !a1.M.some(m => m.yours), `the same ${a2.cnt.a} good cases, ${JSON.parse(a2.stats).made} bottles made, all 7 yours`);
+  const lc = JSON.parse(JSON.stringify(lf)); lc.installed = {
+    unscrambler: BB('unscrambler', b => { b.head.x = 1.0; }),
+    rinser: BB('rinser', b => { dv(b, 'PE_RINSE').kind = 'ultra'; }),
+    filler: BB('filler', b => { b.head.x = 1.5; dv(b, 'PE_FILL').x = 1.545; b.dev.push({ id: 9, kind: 'pe_diffuse', job: null, x: 3.6, h: 0.15 }); }),
+    capper: BB('capper', b => { Object.assign(dv(b, 'PE_CAP'), { kind: 'prox_cap', h: 0.1 }); }),
+    blabeler: BB('blabeler', b => { dv(b, 'REJECT').x = 3.25; }),
+    casepacker: BB('casepacker', b => { b.head.x = 3.0; dv(b, 'GATE').x = 1.145; dv(b, 'PE_COUNT').x = 1.3; dv(b, 'ZONE_FULL').x = 2.08; }),
+    palletizer: BB('palletizer', b => { dv(b, 'PE_PICK').kind = 'pe_diffuse'; })
+  };
+  const passAll = MK.TYPES.every(t => MK.commission(lc.installed[t], lc, {}).pass);
+  const a3 = runLine(F.norm(lc), 300);
+  check(G, 'Part 2: a line of your builds runs', passAll && a3.cnt.a >= 8 && !a3.cnt.bad && !a3.inc,
+    `heads moved, an ultrasonic, a capacitive prox, a diffuse eye, the pusher 5 pockets on: ${passAll ? 'each passes its test' : 'NOT all pass their tests'}; ${a3.cnt.a} good cases in 300 s, ${a3.cnt.bad} bad, ${a3.inc} incidents`);
 };

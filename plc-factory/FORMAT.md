@@ -21,6 +21,8 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/factoryhall.js` | The factory hall in 3D (walls, line area grid, MSB-1, compressor room, docks, job board), and a planned line as see-through ghosts | scene.js, factory.js |
 | `js/factoryui.js` | The factory's panels: the job, MSB-1 (meter, single-line drawing, feeders, arc flash label), the compressor room | factory.js |
 | `js/factoryplan.js` | The layout planner: the top-down plan of the hall, placing, moving, turning and linking the line's machines, the checks, Build it; the plan as ghosts in the 3D hall | factory.js, factoryhall.js |
+| `js/machinekit.js` | Step 6 Part 2, DOM-free: the parts catalog (frame, one head per machine type, nine devices with prices), builds and their clean-up, what each sensor sees, the measures on the drawing, the machine maker's program and I/O texts, the commissioning bench test with its explanations, and the save helpers (draft, test, install) | bottling.js, packaging.js, plc.js |
+| `js/machinebuilder.js` | The machine builder screen: the side view and close-up of a machine, adding, moving and swapping parts, the jobs, Test it with a replay of the run, Install it, Take it off the line | machinekit.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
 `plc.js`, `sim.js` and `workorders.js` run in Node too (`node -e "require('./js/workorders.js')"`), so they can be tested without a browser.
@@ -74,12 +76,58 @@ Two layouts are saved in `save.factory`: `plan` (what the planner is working on,
   plan for the line engine: `{ place: [[x, z, rot]], ext: { i: link length }, turns: { i: [[x, z] waypoints] } }`, the
   same shape as a plant's `PLAN`. `FACTORY.normLayout()` cleans a saved layout; `FACTORY.suggest(job)` is a layout in an
   S that passes every check.
-- Until you build your own machines (Part 2), the bottling plant's machines stand in, with their known-good programs:
+- Until you build your own machines (Part 2, below), the bottling plant's machines stand in, with their known-good programs:
   `FACTORY.machines(job)` calls `BOTTLE.machines({ plan, prefix: 'f', size, lineName })`, so the ids are f1..f7 and their
   saves never touch the bottling plant's. `PK.Line` takes `opts.plan` and `lineToWorld()` follows it, so products ride
   your conveyors. The control desk with the central HMI stands at `HALL.desk` (x -6.6, z 15) once the line is built.
 - "Build it" writes `layout`, then the game reloads (`sessionStorage plcfactory.boot = play`) and main.js puts the
   machines into `MACHINES`, as a plant module does.
+
+### Your machines (Part 2)
+
+`js/machinebuilder.js` is the builder (`PLCF.machineBuilder.open(type)`, from the HUD's "Build machines", the job
+panel's "Build the machines", or `press('factory', 'build')`). Each machine of the line is built on the same frame as
+its stand-in (5 m table-top chain, motor, panel, buttons, stack light): you move its process head along the belt and
+put devices where you want them. The machine maker's program is already in the PLC and reads each job's tag; your build
+decides what those tags really see. Wiring the panel and writing the program come in later parts.
+
+A build, saved per machine type in `save.factory.builds[type]` (the draft) and `save.factory.installed[type]` (the one
+on the line):
+
+    { "v": 1, "type": "filler", "head": { "x": 2.5 },
+      "dev": [{ "id": 1, "kind": "pe_clear", "job": "PE_FILL", "x": 2.545, "h": 0.125 }] }
+
+- `head.x` is the head's working point in the machine's own metres (the fill valve, the chuck, the air knife, the label
+  head, the case packer's end stop, the unscrambler's drop point; the palletizer's is fixed), inside `HEADS[type].min`
+  to `max`.
+- `dev[]`: at most 16 devices. `kind` is one of `pe_diffuse`, `pe_retro`, `pe_clear`, `ultra`, `prox_ind`, `prox_cap`
+  (sensors, at `x` along the belt and `h` above the belt top), `gate`, `pusher`, `camera` (actuators, `h` 0). `job` is
+  the tag the device does (`JOBS[type]`), or null for a spare part. A job can only go on a device that can do it, and
+  only one device does each job.
+- `MK.normBuild(b, type)` cleans a saved build (numbers clamped, unknown parts dropped, a build for another machine
+  refused); `MK.makerBuild(type)` is the machine maker's drawing, the stand-in's own devices.
+
+What a sensor sees (`MK.seesItem`, `MK.verdict` for the plain-words datasheet answer): a clear-object eye and an
+ultrasonic sensor see everything (the ultrasonic switches 40 ms late); a diffuse eye only sees a bottle's label band; a
+retro-reflective eye sees the label band, and elsewhere only the two edges of a clear bottle (two pulses per bottle);
+an inductive prox never sees the product; a capacitive prox sees the drink below its level (10 ms late). Cases are
+seen by every kind but the inductive prox, up to 34 cm high.
+
+At run time `MK.apply(m, build)` puts an installed build on the line: `m.sim.build = MK.runtime(build)`, the machine's
+program is `MK.vendorProgram(build)` (the bottling program; the labeler's shift register is tapped at the pusher's
+pocket), and `m.io` describes each job's device. The line engine asks the build through three Station helpers in
+packaging.js: `job(tag, x)` (the device doing that job, or the stand-in's eye at x), `hx(x)` (the head's point) and
+`devOf(tag, x)`. A line of the maker's builds runs exactly like the stand-in line.
+
+Test it (`MK.commission(build, job, { record })`) runs the machine alone on a bench for each bottle size the job
+makes: its own infeed, the maker's program scanning every 10 ms, the machine's checks (bottles through, fill within
+3 %, caps on and tight, bad bottles out, six to a case, a full pallet), its rate against the line's need, and, when a
+run fails, why in plain words (which sensor, what it saw or missed, how far off the bottle stopped). With `record` each
+run keeps frames for the replay. `save.factory.tests[type]` keeps `{ pass, at, key, perMin }`; the test only counts
+while `key` matches the draft (`MK.keyOf`). Install it (`MK.install`) needs a passed test of the same draft, copies it
+to `installed`, marks the line step built (`save.factory.built[step]`), writes the maker's program into the machine's
+save (the old one kept in `.prev`) and reloads with the machine on the line; the 3D view draws the head where you put
+it and your devices with their live state.
 
 ## Game loop
 

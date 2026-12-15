@@ -119,6 +119,12 @@
     prev() { return this.line.stations[this.idx - 1] || null; }
     dsReady() { const n = this.next(); return n ? n.readyOut : !this.dsHold; }
     pe(x) { const a = this.lx(x); return this.line.items.some(b => b.state === 'belt' && b.x - b.L / 2 <= a + 0.01 && b.x + b.L / 2 >= a - 0.01); }
+    // A machine you built (step 6, machinekit.js) reads its own head position and devices from this.build:
+    // job(tag, x) is the sensor that has that job (the plant's ideal eye at x without a build), hx(x) the head's working
+    // point (x without a build), devOf(tag, x) the device that has that job ({ x } without a build, null if none).
+    job(tag, x) { return this.build ? this.build.sense(this, tag) : this.pe(x); }
+    hx(x) { return this.build ? this.build.hx : x; }
+    devOf(tag, x) { return this.build ? this.build.devOf(tag) : { x }; }
     at(x, tol) { const a = this.lx(x); return this.line.items.find(b => b.state === 'belt' && Math.abs(b.x - a) <= tol); }
     hold(b) { return this.def && this.def.hold ? this.def.hold(this, b) : false; }
     inputs() {
@@ -132,7 +138,7 @@
       if (T === 'labeler') { I[2] = this.pe(2.0); I[3] = this.labels > 0; }
       if (T === 'wrapper') { I[2] = this.pe(1.85); I[3] = this.bar < 0.03 && !this.flt.barSw; }
       if (this.def && this.def.inputs) this.def.inputs(this, I);
-      if (T === 'palletizer') { I[2] = this.pe(4.6); I[3] = this.placedT > 0; I[4] = this.pallet.state === 'in' && this.pallet.cases < K.PER_PALLET + 1 && !this.flt.palEye; }
+      if (T === 'palletizer') { I[2] = this.job('PE_PICK', 4.6); I[3] = this.placedT > 0; I[4] = this.pallet.state === 'in' && this.pallet.cases < K.PER_PALLET + 1 && !this.flt.palEye; }
       return I;
     }
     analog() {

@@ -128,6 +128,8 @@
     // Part 1: the layout being planned and the one that is built (dropped when they don't fit the product's line)
     const n = catalog(out).length;
     for (const k of ['plan', 'layout']) { const L = n ? normLayout(f[k], n) : null; if (L) out[k] = L; else delete out[k]; }
+    // Part 2: the machines you build (drafts, the ones installed on the line, their last commissioning tests)
+    if (P.MK) P.MK.normSave(out);
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -369,7 +371,7 @@
     if (m[0]) notes.push(`Forklift from the receiving dock to the ${cat[0].name}: about ${Math.round(Math.abs(m[0].x - HALL.x0) + Math.abs(m[0].z - HALL.recv.z))} m`);
     if (m[n - 1]) { const [ex, ez] = outfeed(m[n - 1]); notes.push(`Forklift from the ${cat[n - 1].name} to the shipping dock: about ${Math.round(Math.abs(HALL.x1 - ex) + Math.abs(HALL.ship.z - ez))} m`); }
     const top = product('bottles').ideal;
-    if (f && f.rate) notes.push(f.rate > top ? `The stand-in machines make about ${top} bottles a shift at most, less than your target of ${f.rate}. To hit it you will build faster machines (Part 2).` : `The stand-in machines make about ${top} bottles a shift at most, enough for your target of ${f.rate}.`);
+    if (f && f.rate) notes.push(f.rate > top ? `This line's machines make about ${top} bottles a shift at most, less than your target of ${f.rate}. Faster machines (more fill valves, twin cappers) come to the machine builder in a later update.` : `This line's machines make about ${top} bottles a shift at most, enough for your target of ${f.rate}.`);
     const conv = links.reduce((s, k) => s + (k ? k.len : 0), 0);
     if (placed > 1) notes.push(`Conveyor between the machines: ${Math.round(conv)} m in all`);
     const ok = checks.every(c => c.ok);
@@ -391,6 +393,8 @@
     const v = validate(f, f.layout); if (!v.ok || !v.plan) return [];
     const M = B.machines({ prefix: 'f', plan: v.plan, size: f.size === '500' ? 500 : 1000, lineName: f.name });
     M.forEach((m, i) => {
+      // Part 2: a machine you built and installed takes the stand-in's place (same frame, panel and I/O addresses)
+      if (P.MK && f.installed && f.installed[m.st]) P.MK.apply(m, f.installed[m.st]);
       const k = v.links[i];
       if (k) { let best = 0; segs(k.pts).forEach(([a, b], s) => { if (plen([a, b]) > plen(segs(k.pts)[best])) best = s; }); m.turnLabel = ['Link conveyor', `${fmtM(k.len)}, holds about ${k.holds} bottles`, best]; }
       if (P.faults && P.faults.PARTS && B.PARTS['b' + (i + 1)]) P.faults.PARTS[m.id] = B.PARTS['b' + (i + 1)];

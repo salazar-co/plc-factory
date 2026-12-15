@@ -238,6 +238,7 @@
   const NAMES = {};
   function press(machineId, action, down) {
     if (P.factoryPlan && P.factoryPlan.isOpen()) return; // nothing in the hall works while you plan the line
+    if (P.machineBuilder && P.machineBuilder.isOpen()) return; // or while you build a machine
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -355,6 +356,7 @@
   addEventListener('keydown', e => {
     if (P.menuOpen) return;
     if (P.factoryPlan && P.factoryPlan.isOpen()) { P.factoryPlan.key(e); return; } // the planner has its own keys
+    if (P.machineBuilder && P.machineBuilder.isOpen()) { P.machineBuilder.key(e); return; } // and so does the machine builder
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -679,7 +681,7 @@
       const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers());
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -714,6 +716,7 @@
   document.body.classList.toggle('nomach', !MACHINES.length); // an empty factory has no PLC to open a terminal on
   document.body.classList.toggle('facplant', !!FAC);
   if ($('#plan-line')) $('#plan-line').onclick = () => { if (P.factoryPlan) P.factoryPlan.open(); };
+  if ($('#build-mach')) $('#build-mach').onclick = () => { if (P.machineBuilder) P.machineBuilder.open(); };
   if (active) connect(active);
   P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC };
   requestAnimationFrame(frame);
@@ -721,7 +724,10 @@
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
       let built = false; try { built = sessionStorage.getItem('plcfactory.facbuilt') === '1'; sessionStorage.removeItem('plcfactory.facbuilt'); } catch (e) { /* ignore */ }
+      let inst = null; try { inst = sessionStorage.getItem('plcfactory.facinst'); sessionStorage.removeItem('plcfactory.facinst'); } catch (e) { /* ignore */ }
+      const mine = inst && MACHINES.find(m => m.st === inst && m.yours);
       if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
+      else if (mine) setTimeout(() => toast(`Your ${mine.short.toLowerCase()} is on the line as ${mine.name}, with the machine maker's program in its PLC. Start the line from the central HMI on the control desk.`, 'ok'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
       else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);

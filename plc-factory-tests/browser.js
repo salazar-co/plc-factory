@@ -5,7 +5,8 @@
 // (a failing starter program), and the programming terminal; press the
 // E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Then your own factory
 // (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload; the layout planner (plan,
-// drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing). Then the player's technician
+// drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing); the machine builder
+// (build the filler from parts, a failed test and its replay, a passed one, Install it, the line runs with it, take it off). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -18,7 +19,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -332,13 +333,124 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     // clearing the job takes the line off the floor
     await step('clear the job', async () => {
       await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
-      await p.click('#fc-clear'); await p.click('#fc-clear'); await p.waitForTimeout(3500);
+      // both taps at once: with the line drawn, the headless page can be slow enough that the 3 s between taps runs out
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
       const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, ghosts: !!PLCF.game.scene.planG }));
       if (c.n || c.job || c.ghosts) notes.push('after clearing the job: ' + JSON.stringify(c));
     });
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  plan       planned, dragged, built ${built.ids}, ${made ? `made ${made.made}, ${made.onLine} on the line, ${made.recipe} mL` : 'not run'}${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // Part 2, the machine builder (machinebuilder.js): build the filler from parts, test it with the eye in the wrong place, watch
+  // the replay, move the eye, pass, install it; the line reloads with your filler (its eye in 3D where you put it) and runs; then
+  // take it off again. Phone size too.
+  if (part('build')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.evaluate(() => { const r = document.querySelector('input[name=fc-size][value=both]'); if (r) r.click(); }); await p.click('#fc-save'); await p.waitForTimeout(400); }
+    // a line to put it on
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const B = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { open: PLCF.machineBuilder.isOpen(), T: s.type, dev: JSON.parse(JSON.stringify(s.build.dev)), head: s.build.head.x, sel: s.sel, last: s.last ? { pass: s.last.pass, why: s.last.runs.map(r => r.why.join(' ')).join(' ') } : null, play: !!(s.play && s.play.on), testing: !!s.testing }; });
+    const waitTest = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); const b = await B(); if (!b.testing && b.last) return b; } return B(); };
+    let failed = null, passed = null, tabs = 0;
+    await step('builder', async () => {
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      tabs = await p.evaluate(() => document.querySelectorAll('#mbld [data-type]').length);
+      await p.click('[data-type=filler]'); await p.waitForTimeout(200);
+      const b0 = await B();
+      if (!b0.open || b0.T !== 'filler' || b0.dev.length) notes.push('the filler did not start as an empty frame: ' + JSON.stringify(b0));
+      await p.click('[data-add=pe_clear]'); await p.waitForTimeout(200);
+      // to the fill valve itself (a beginner's guess): 30 cm back
+      for (let k = 0; k < 6; k++) await p.keyboard.press('Shift+ArrowLeft');
+      await p.waitForTimeout(150);
+      const b1 = await B();
+      if (b1.dev.length !== 1 || b1.dev[0].job !== 'PE_FILL' || Math.abs(b1.dev[0].x - 2.5) > 1e-9) notes.push('the new eye: ' + JSON.stringify(b1.dev));
+      await p.screenshot({ path: path.join(OUT, 'build-filler.png') });
+      await p.click('#mb-test'); failed = await waitTest(); await p.waitForTimeout(1200);
+      const replay = await p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { on: !!(s.play && s.play.on), t: s.play ? s.play.t : 0, bar: !document.querySelector('#mb-play').hidden }; });
+      await p.screenshot({ path: path.join(OUT, 'build-test-failed.png') });
+      if (!replay.on || !(replay.t > 0) || !replay.bar) notes.push('the replay of the failed run: ' + JSON.stringify(replay));
+      await p.click('#mb-stopw'); await p.waitForTimeout(150);
+      // 4.5 cm past the valve, 5 mm a press
+      await p.click('.mb-dev[data-dev="1"] .mb-hit', { force: true }); await p.waitForTimeout(100);
+      for (let k = 0; k < 9; k++) await p.keyboard.press('ArrowRight');
+      await p.click('#mb-test'); passed = await waitTest(); await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'build-test-passed.png') });
+      if (await p.evaluate(() => !!PLCF.machineBuilder.state().play && PLCF.machineBuilder.state().play.on)) await p.click('#mb-stopw');
+    });
+    if (tabs !== 7) notes.push(tabs + ' machine tabs');
+    if (!failed || !failed.last || failed.last.pass || !/before it/.test(failed.last.why)) notes.push('the test with the eye at the valve: ' + JSON.stringify(failed && failed.last));
+    if (!passed || !passed.last || !passed.last.pass || Math.abs(passed.dev[0].x - 2.545) > 1e-9) notes.push('the test at 2.545 m: ' + JSON.stringify(passed && { last: passed.last, dev: passed.dev }));
+    // phone size, while it is open
+    await step('builder phone', async () => {
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
+      await p.screenshot({ path: path.join(OUT, 'build-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    // Install it: the game reloads with your filler on the line
+    await p.click('#mb-install');
+    const seen = new Set();
+    for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /Your filler is on the line/.test(t))) break; }
+    await p.waitForTimeout(800);
+    const inst = await p.evaluate(() => {
+      const G = PLCF.game, m = G.byId('f3'), v = G.scene.views.find(x => x.m === m), io = Object.values(m.io).find(x => x.tag === 'PE_FILL');
+      return { yours: G.MACHINES.filter(x => x.yours).map(x => x.id).join(), x: m.sim.build && m.sim.build.dev[0].x, kit: v && v.kit ? v.kit.length : -1, io: io && io.desc, menu: !!PLCF.menuOpen,
+        prog: JSON.stringify(G.save.m.f3.plcProg) === JSON.stringify(PLCF.MK.vendorProgram(m.build)) };
+    });
+    if (inst.yours !== 'f3' || inst.x !== 2.545 || inst.kit !== 1 || !/Clear-object photo-eye at 2\.545 m/.test(inst.io || '') || inst.menu || !inst.prog) notes.push('after Install it: ' + JSON.stringify(inst));
+    if (![...seen].some(t => /Your filler is on the line/.test(t))) notes.push('no toast after installing: ' + [...seen].join(' | '));
+    // the line runs with your filler: 2 game minutes from the central HMI
+    let made = null;
+    await step('run with your filler', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults;
+        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        for (const m of M) m.sim.events.length = 0;
+        const s = PLCF.game.LINE.stats, f3 = PLCF.game.byId('f3').sim; return { made: s.made, bad: s.bad, onLine: PLCF.game.LINE.items.length, filled: f3.events ? f3.events.length : 0, spill: (f3.spills || 0) };
+      });
+      if (!(made.made > 40) || made.bad || !(made.onLine > 20)) notes.push('the line run: ' + JSON.stringify(made));
+      await p.evaluate(() => { const G = PLCF.game, S = G.scene, v = S.views.find(x => x.m.id === 'f3'); G.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.5, 0, 0)); Object.assign(S.orbit, { theta: 0.3 + v.g.rotation.y, phi: 1.2, radius: 3.6 }); S.orbit.target.set(c.x, 1.0, c.z); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'build-3d.png') });
+    });
+    // take it off the line: the stand-in comes back
+    await step('take it off', async () => {
+      await p.click('#build-mach'); await p.waitForTimeout(400);
+      await p.click('[data-type=filler]'); await p.waitForTimeout(150);
+      await p.click('#mb-uninst'); await p.click('#mb-uninst');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.byId('f3').yours))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      const c = await p.evaluate(() => ({ yours: PLCF.game.MACHINES.filter(x => x.yours).length, inst: PLCF.MK.installed(PLCF.game.save.factory, 'filler'), draft: PLCF.MK.draft(PLCF.game.save.factory, 'filler').dev.length }));
+      if (c.yours || c.inst || c.draft !== 1) notes.push('after taking it off: ' + JSON.stringify(c));
+    });
+    // leave an empty hall for the next part: clearing the job takes the line and your builds with it (both taps at once:
+    // with the whole line drawn the headless page is slow enough that the 3 s between the taps can run out)
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.machineBuilder.isOpen() }));
+      if (c.n || c.job || c.open) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  build      filler: eye at the valve ${failed && failed.last && !failed.last.pass ? 'failed' : '?'}, at 2.545 m ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, installed (${inst.kit} device in 3D), ${made ? `made ${made.made}, ${made.onLine} on the line` : 'not run'}, taken off${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

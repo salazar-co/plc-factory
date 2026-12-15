@@ -1,0 +1,543 @@
+/* PLC Factory - step 6 part 2: build your own machines (the machine kit). DOM-free: runs in the browser
+ * (window.PLCF.MK) and in Node.
+ * A machine you build keeps the stand-in's 5 m frame, panel and I/O addresses. You choose where its head works, which
+ * devices it has, where each one is mounted and what job (tag) it does for the machine maker's program. The line engine
+ * reads the build through s.build (packaging.js Station.job / hx / devOf): runtime() below gives it the head position,
+ * the devices and sense(), which decides what each kind of sensor really sees. The commissioning test runs your build on
+ * a bench; when it passes, Install it puts your machine on your line in place of the stand-in.
+ * save.factory.builds[type] = the draft, .installed[type] = the machine on the line, .tests[type] = the last test.
+ */
+(function (root) {
+  'use strict';
+  const P = root.PLCF || {};
+  const BT = () => P.BOTTLE, PK = () => P.PACK;
+
+  // ---------- The products, as the sensors see them ----------
+  // Heights above the belt top, metres (they match the 3D bottle): the body, the neck above it, the label band, the
+  // drink when full. 500 mL is the same bottle scaled to 0.8. Cases are 0.34 m tall cardboard with bottles inside.
+  const SHAPE = {
+    1000: { H: 0.28, body: 0.2, lbl: [0.065, 0.135], drink: 0.19 },
+    500: { H: 0.225, body: 0.16, lbl: [0.052, 0.108], drink: 0.152 }
+  };
+  const CASE_H = 0.34, NECK = 0.015, EDGE = 0.012, PITCH = 0.25, V = 0.8;
+  const shape = b => SHAPE[b.size === 500 ? 500 : 1000];
+  const SZ = { 1000: '1 L', 500: '500 mL' };
+
+  // ---------- The parts catalog ----------
+  // Devices you place. sense: a sensor (gives a job's input), act: an actuator on an output, cam: the inspection camera.
+  // resp: how late the output switches (seconds). Prices are rough US list prices, for interest only (no budget).
+  const DEVS = {
+    pe_diffuse: { name: 'Diffuse photo-eye', short: 'Diffuse eye', sense: true, price: 85, resp: 0,
+      blurb: 'Sends out light and sees it bounce back off the product. One device, no reflector.',
+      sees: 'Sees cases and labels. Light goes straight through a clear bottle, so it misses clear plastic.' },
+    pe_retro: { name: 'Retro-reflective photo-eye', short: 'Retro eye', sense: true, price: 120, resp: 0,
+      blurb: 'Shines across the belt at a reflector and switches when something breaks the beam.',
+      sees: 'Sees cases and labels. A clear bottle hardly dims the beam: it only switches at the bottle\'s two edges.' },
+    pe_clear: { name: 'Clear-object photo-eye', short: 'Clear-object eye', sense: true, price: 240, resp: 0,
+      blurb: 'A retro-reflective eye with a polarizing filter and a very low switching point, made for clear bottles.',
+      sees: 'Sees clear bottles, full or empty, and everything else.' },
+    ultra: { name: 'Ultrasonic sensor', short: 'Ultrasonic', sense: true, price: 290, resp: 0.04,
+      blurb: 'Sends out a sound pulse and listens for the echo. Colour and clear plastic make no difference.',
+      sees: 'Sees anything solid, clear bottles too, but switches about 40 ms late.' },
+    prox_ind: { name: 'Inductive prox', short: 'Inductive prox', sense: true, price: 45, resp: 0,
+      blurb: 'A magnetic field that metal close to its face disturbs. Tough and cheap.',
+      sees: 'Only sees metal, a few millimetres from its face.' },
+    prox_cap: { name: 'Capacitive prox', short: 'Capacitive prox', sense: true, price: 110, resp: 0.01,
+      blurb: 'Senses through a plastic wall. Set up here to see liquid, so it ignores the bottle itself.',
+      sees: 'Sees the drink in a bottle, below the drink level. An empty bottle is invisible to it.' },
+    gate: { name: 'Stop gate', short: 'Stop gate', act: true, price: 210,
+      blurb: 'An air-driven pin that comes up into the belt and holds the next bottle back while its output is on.',
+      sees: 'Holds the bottle whose front edge reaches the pin.' },
+    pusher: { name: 'Reject pusher', short: 'Reject pusher', act: true, price: 380,
+      blurb: 'An air cylinder and a reject bin. It pushes the bottle in front of it off the belt.',
+      sees: 'Hits a bottle within 6 cm of it, 0.04 s after its output comes on.' },
+    camera: { name: 'Inspection camera', short: 'Camera', cam: true, price: 3200,
+      blurb: 'A smart camera with its own light and trigger. It checks the fill level, the cap and the label of the bottle in front of it.',
+      sees: 'Looks at the bottle within 3 cm of it: PE_CAM is on while one is there, BAD when that bottle is bad.' }
+  };
+  const SENSORS = Object.keys(DEVS).filter(k => DEVS[k].sense);
+  const FRAME = { name: 'Frame, 5 m table-top chain conveyor and motor, control panel, buttons, stack light', price: 7500 };
+
+  // One head per machine type for now. x: its working point on the frame (metres from the infeed end) and how far you
+  // can move it. comes: what is part of the head (with the tags of its I/O).
+  const HEADS = {
+    unscrambler: { name: 'Rotary bottle unscrambler', price: 68000, x: 0.6, min: 0.45, max: 1.5, point: 'drop point',
+      does: 'Stands bottles up from the hopper and sets them on the belt one at a time, at its drop point.',
+      comes: ['Bottle hopper with its level sensor (HOPPER_OK)', 'Feed drive (FEED)'] },
+    rinser: { name: 'Ionised air knife', price: 9500, x: 2.5, min: 0.8, max: 4.2, point: 'air knife',
+      does: 'Blows each bottle out with ionised air while its valve is open. It only rinses a bottle within 6 cm of it.',
+      comes: ['Air knife valve (RINSE)', 'Air pressure switch on its supply (AIR_OK)'] },
+    filler: { name: 'Net-weight filler, one valve', price: 24000, x: 2.5, min: 0.8, max: 4.2, point: 'fill valve',
+      does: 'Fills the bottle under the valve. A load cell under it weighs bottle and drink. It only fills a bottle within 3 cm of the valve.',
+      comes: ['Fill valve (FILL)', 'Load cell and weight transmitter (WEIGHT, 4-20 mA)', 'Recipe selector on the HMI (SIZE_1L)'] },
+    capper: { name: 'Chuck capper, one head', price: 18500, x: 2.5, min: 0.8, max: 4.2, point: 'chuck',
+      does: 'Picks a cap from the chute and screws it on. It only caps a bottle within 3 cm of the chuck.',
+      comes: ['Capping chuck (CHUCK)', 'Cap hopper and chute sensor (CAP_OK)', 'Clutch torque switch (TORQUE_OK)'] },
+    blabeler: { name: 'Pressure-sensitive label head', price: 21000, x: 1.25, min: 0.6, max: 3.4, point: 'label head',
+      does: 'Wraps a label round each bottle as it passes. The timing screw at the infeed spaces the bottles one per pocket, 25 cm apart.',
+      comes: ['Label head and roll', 'Timing screw on the infeed with its pulse prox (SCREW_PULSE)'] },
+    casepacker: { name: 'Pick-and-place case packer', price: 85000, x: 3.4, min: 2.4, max: 3.9, point: 'end stop',
+      does: 'Bottles queue against the end stop, 8 cm apart. A robot with six vacuum cups lifts the ones within 1.1 m of the stop into a case.',
+      comes: ['Robot and gripper (PACK, PACKED)', 'Case magazine and its sensor (CASES_OK)', 'End stop of the pick zone'] },
+    palletizer: { name: 'Palletizing robot cell', price: 120000, x: 4.6, min: 4.6, max: 4.6, point: 'pick point', fixed: true,
+      does: 'Picks each case at the end of the belt and stacks 8 on a pallet; the pallet conveyor changes full pallets.',
+      comes: ['Robot (PICK, PLACED)', 'Pallet conveyor (PAL_CONV)', 'Pallet eye on the pallet conveyor (PAL_PRESENT)'] }
+  };
+  // The jobs (tags) of the machine maker's program that a device you place does. dev: what kind of device can do it.
+  // what: the product the sensor looks at there. need: without it the machine can't do its job.
+  const JOBS = {
+    unscrambler: [{ tag: 'PE_BACKUP', dev: 'sense', what: 'empty', on: 'bottles have backed up to it', where: 'near the outfeed, where a queue would back up to', need: false,
+      missing: 'the program can\'t tell when bottles back up at the outfeed (it still stops feeding when the belt stops).' }],
+    rinser: [{ tag: 'PE_RINSE', dev: 'sense', what: 'empty', on: 'a bottle is in front of the air knife', where: 'at the air knife', need: true,
+      missing: 'the air knife only blows while PE_RINSE sees a bottle, so it never blows.' }],
+    filler: [{ tag: 'PE_FILL', dev: 'sense', what: 'empty', on: 'a bottle is in place under the fill valve', where: 'so a bottle stops centred under the valve', need: true,
+      missing: 'the program never knows a bottle is under the valve, so it never fills.' }],
+    capper: [{ tag: 'PE_CAP', dev: 'sense', what: 'full', on: 'a bottle is in place under the chuck', where: 'so a bottle stops centred under the chuck', need: true,
+      missing: 'the program never knows a bottle is under the chuck, so it never caps.' }],
+    blabeler: [{ tag: 'CAMERA', tags: ['PE_CAM', 'BAD'], dev: 'camera', on: 'checks the bottle in front of it', where: 'after the label head, on a pocket line', need: true,
+      missing: 'nothing checks the bottles, so the bad ones go through.' },
+    { tag: 'REJECT', dev: 'pusher', on: 'pushes a bad bottle off the belt', where: 'a whole number of pockets after the camera', need: true,
+      missing: 'the REJECT output has no pusher on it, so bad bottles stay on the belt.' }],
+    casepacker: [{ tag: 'GATE', dev: 'gate', on: 'holds the next bottle back once six have gone past', where: 'just before the count eye', need: true,
+      missing: 'nothing holds the 7th bottle back while the robot packs six.' },
+    { tag: 'PE_COUNT', dev: 'sense', what: 'labeled', on: 'a bottle goes past the gate', where: 'just after the gate', need: true,
+      missing: 'nothing counts the bottles, so the gate never closes and the robot is never called.' },
+    { tag: 'ZONE_FULL', dev: 'sense', what: 'labeled', on: 'the bottles have queued up to it', where: 'over the sixth bottle queued from the end stop', need: true,
+      missing: 'the robot is only called when ZONE_FULL sees the queue, so it never packs.' }],
+    palletizer: [{ tag: 'PE_PICK', dev: 'sense', what: 'case', on: 'a case is at the pick point', where: 'near the end of the belt', need: true,
+      missing: 'the robot is only asked to pick when PE_PICK sees a case.' }]
+  };
+  // The machine maker's drawing: the stand-in's own devices (a line of these runs exactly like the bottling plant)
+  const MAKER = {
+    unscrambler: [['pe_clear', 'PE_BACKUP', 4.5]], rinser: [['pe_clear', 'PE_RINSE', 2.5]], filler: [['pe_clear', 'PE_FILL', 2.545]],
+    capper: [['pe_clear', 'PE_CAP', 2.545]], blabeler: [['camera', 'CAMERA', 2.0], ['pusher', 'REJECT', 3.0]],
+    casepacker: [['gate', 'GATE', 1.545], ['pe_clear', 'PE_COUNT', 1.7], ['pe_clear', 'ZONE_FULL', 2.48]], palletizer: [['pe_clear', 'PE_PICK', 4.6]]
+  };
+  const H0 = 0.125; // where a new sensor goes: 12.5 cm above the belt, on the body of both bottle sizes
+  const TYPES = Object.keys(HEADS);
+  const fitsJob = (kind, j) => !!(DEVS[kind] && (j.dev === 'sense' ? DEVS[kind].sense : j.dev === kind));
+  const r3 = v => Math.round(v * 1000) / 1000;
+  const clamp = (v, lo, hi, d) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
+  const X0 = 0.05, X1 = 4.95, HMIN = 0.02, HMAX = 0.6;
+
+  // ---------- Builds ----------
+  function startBuild(type) { const H = HEADS[type]; return H ? { v: 1, type, head: { x: H.x }, dev: [] } : null; }
+  function makerBuild(type) {
+    const b = startBuild(type); if (!b) return null;
+    b.dev = MAKER[type].map(([kind, job, x], i) => ({ id: i + 1, kind, job, x, h: DEVS[kind].sense ? H0 : 0 }));
+    return b;
+  }
+  // A saved build, cleaned up: known kinds only, jobs only on a device that can do them (one device per job), inside the
+  // frame (x 0.05..4.95 m, h 0.02..0.6 m above the belt), at most 16 devices, ids kept when they are good.
+  function normBuild(b, type) {
+    if (b && b.type && type && b.type !== type) return null; // a build for another machine
+    type = (b && HEADS[b.type] ? b.type : null) || type;
+    const H = HEADS[type]; if (!H) return null;
+    const num = v => (typeof v === 'number' ? v : NaN); // anything else in a save is missing
+    const hx = b && b.head ? num(b.head.x) : NaN;
+    const out = { v: 1, type, head: { x: r3(clamp(hx, H.min, H.max, H.x)) }, dev: [] };
+    const used = {}, ids = new Set(), list = b && Array.isArray(b.dev) ? b.dev.slice(0, 16) : [];
+    let next = 1; list.forEach(d => { if (d && Number.isInteger(d.id) && d.id > 0) next = Math.max(next, d.id + 1); });
+    for (const d of list) {
+      const K = d && DEVS[d.kind]; if (!K) continue;
+      const j = JOBS[type].find(q => q.tag === d.job && fitsJob(d.kind, q));
+      let job = j && !used[j.tag] ? j.tag : null; if (job) used[job] = 1;
+      const id = Number.isInteger(d.id) && d.id > 0 && !ids.has(d.id) ? d.id : next++; ids.add(id);
+      out.dev.push({ id, kind: d.kind, job, x: r3(clamp(num(d.x), X0, X1, H.x)), h: K.sense ? r3(clamp(num(d.h), HMIN, HMAX, H0)) : 0 });
+    }
+    return out;
+  }
+  const keyOf = b => JSON.stringify(normBuild(b));
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  // ---------- What a sensor sees ----------
+  // Does a sensor of this kind, mounted h above the belt with its beam (or face) at line position a, see item b?
+  function seesItem(kind, a, h, b) {
+    if (b.kind === 'bottle') {
+      const S = shape(b); if (h > S.H) return false;                    // mounted higher than the bottle
+      const hw = h > S.body ? NECK : b.L / 2;                           // above the body it only sees the neck
+      if (b.x - hw > a + 0.01 || b.x + hw < a - 0.01) return false;
+      const labeled = b.label === 'good' || b.label === 'bad', onLabel = labeled && h >= S.lbl[0] && h <= S.lbl[1];
+      if (kind === 'pe_clear' || kind === 'ultra') return true;
+      if (kind === 'pe_diffuse') return onLabel;                        // light goes through clear plastic
+      if (kind === 'pe_retro') return onLabel || Math.abs(a - (b.x - hw)) <= EDGE || Math.abs(a - (b.x + hw)) <= EDGE; // switches at the edges
+      if (kind === 'prox_cap') return S.drink * Math.min(1, (b.fill || 0) / (b.size || 1000)) >= h + 0.01; // the drink, below its level
+      return false;                                                    // inductive: no metal in a bottle
+    }
+    if (h > (b.H || CASE_H)) return false;
+    if (b.x - b.L / 2 > a + 0.01 || b.x + b.L / 2 < a - 0.01) return false;
+    return kind !== 'prox_ind';                                         // cardboard (and the drink inside) but no metal
+  }
+  function rawSees(s, d) {
+    const a = s.lx(d.x);
+    for (const b of s.line.items) if (b.state === 'belt' && seesItem(d.kind, a, d.h, b)) return true;
+    return false;
+  }
+  // The build as the line engine uses it (one per station; slow sensors keep a little history)
+  function runtime(build) {
+    const b = normBuild(build); if (!b) return null;
+    const dev = b.dev.map(d => Object.assign({}, d));
+    return {
+      type: b.type, hx: b.head.x, dev, build: b,
+      devOf(job) { return dev.find(d => d.job === job) || null; },
+      sense(s, job) { const d = this.devOf(job); return d ? this.state(s, d) : false; },
+      // a device's output now: sensors by what they see (late ones lag), the camera while a bottle is in front of it,
+      // the gate and pusher by their outputs
+      state(s, d) {
+        const K = DEVS[d.kind];
+        if (d.kind === 'gate') return !!s.out[2];
+        if (d.kind === 'pusher') return (s.pusher || 0) > 0.05;
+        if (d.kind === 'camera') { const a = s.lx(d.x); return s.line.items.some(b => b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - a) <= 0.03); }
+        const raw = rawSees(s, d), lag = K.resp || 0;
+        if (!lag) return raw;
+        const t = s.line.t, q = (d.q = d.q || [[-1e9, false]]);
+        if (q[q.length - 1][1] !== raw) q.push([t, raw]);
+        let k = q.length - 1; while (k > 0 && q[k][0] > t - lag + 1e-9) k--;
+        if (k > 0) q.splice(0, k);
+        return q[0][1];
+      }
+    };
+  }
+
+  // ---------- Can this sensor see the product at its job? (the datasheet's answer, for hints and test results) ----------
+  const cm = v => { const c = Math.abs(v) * 100; return (c < 10 && Math.round(c * 10) % 10 ? c.toFixed(1) : Math.round(c)) + ' cm'; };
+  const fmtM = v => (Math.round(v * 1000) % 10 ? v.toFixed(3) : v.toFixed(2)) + ' m'; // 2.545 m stays 2.545 m
+  function verdict(kind, h, what, sizes) {
+    const no = why => ({ ok: false, why }), yes = why => ({ ok: true, why: why || '' });
+    if (!DEVS[kind] || !DEVS[kind].sense) return yes();
+    if (what === 'case') {
+      if (kind === 'prox_ind') return no('An inductive prox only sees metal; a cardboard case is invisible to it.');
+      if (h > CASE_H) return no(`It is ${cm(h)} up, higher than a case (34 cm): the beam goes over it.`);
+      return kind === 'ultra' ? yes('It switches about 40 ms late.') : yes();
+    }
+    for (const sz of sizes) { const S = SHAPE[sz]; if (h > S.H) return no(`It is ${cm(h)} up, higher than a ${SZ[sz]} bottle (${cm(S.H)} tall): the beam goes over it.`); }
+    if (kind === 'prox_ind') return no('An inductive prox only sees metal. A plastic bottle is invisible to it.');
+    if (kind === 'pe_clear') return yes();
+    if (kind === 'ultra') return yes('It sees every bottle, but switches about 40 ms late: at 0.8 m/s a bottle moves 3.2 cm first.');
+    if (kind === 'prox_cap') {
+      if (what === 'empty') return no('A capacitive prox set for liquid ignores an empty bottle: there is no drink in it yet.');
+      const low = Math.min(...sizes.map(sz => SHAPE[sz].drink)), lz = sizes.find(sz => SHAPE[sz].drink === low);
+      return h > low - 0.01 ? no(`It is ${cm(h)} up, above the drink in a ${SZ[lz]} bottle (${cm(low)} deep).`) : yes();
+    }
+    if (what === 'labeled') {
+      const bad = sizes.find(sz => h < SHAPE[sz].lbl[0] || h > SHAPE[sz].lbl[1]);
+      if (bad === undefined) return yes();
+      const L = SHAPE[bad].lbl, where = `${h < L[0] ? 'below' : 'above'} the label of a ${SZ[bad]} bottle (${cm(L[0])} to ${cm(L[1])} up)`;
+      return kind === 'pe_diffuse' ? no(`It is aimed ${where}, where the clear plastic lets its light through.`)
+        : no(`It is aimed ${where}: off the label it only switches at the two edges of the clear bottle, twice per bottle.`);
+    }
+    if (kind === 'pe_diffuse') return no('A diffuse eye waits for its light to bounce back. Light goes straight through a clear bottle.');
+    return no('A clear bottle hardly dims the beam of a standard retro-reflective eye: it only switches at the two edges of the bottle, twice per bottle.');
+  }
+  // the sizes the job runs, 1 L first
+  function sizesOf(f) { return !f || f.size === 'both' ? [1000, 500] : [f.size === '500' ? 500 : 1000]; }
+
+  // ---------- Measurements on the drawing (live in the builder) ----------
+  // Where a bottle's centre stops when the belt stops on this eye: its front edge (or its neck, if the eye is above the
+  // body) trips the beam about 1 cm early; the bottle then moves on for about half a 10 ms scan, and for the sensor's
+  // lag if it is a slow one.
+  function stopAt(d, size) {
+    const S = SHAPE[size], hw = d.h > S.body ? NECK : 0.045;
+    return d.x - hw - 0.01 + 0.004 + (DEVS[d.kind].resp || 0) * V;
+  }
+  // The bottles queued against the case packer's end stop: centres, the first one nearest the stop
+  const queue = hx => [0, 1, 2, 3, 4, 5, 6].map(k => hx - 0.005 - 0.045 - k * 0.17);
+  const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
+  // Notes per device: { [id]: { ok: true|false|null, text } }, plus the job list
+  function measure(build, f) {
+    const b = normBuild(build), T = b.type, H = HEADS[T], out = {}, sizes = sizesOf(f);
+    const by = tag => b.dev.find(d => d.job === tag);
+    for (const d of b.dev) {
+      if (!d.job) { out[d.id] = { ok: null, text: 'Spare: no job, so it is not wired to the PLC.' }; continue; }
+      if ((T === 'filler' || T === 'capper') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
+        const offs = sizes.map(sz => stopAt(d, sz) - b.head.x), worst = offs.reduce((m, o) => (Math.abs(o) > Math.abs(m) ? o : m), 0);
+        const ok = Math.abs(worst) <= 0.025;
+        out[d.id] = { ok, text: `A bottle stops with its centre ${cm(worst)} ${worst < 0 ? 'before' : 'past'} the ${H.point}${sizes.length > 1 ? ' (worst size)' : ''}. The ${H.point} only works within 3 cm.` };
+      } else if (T === 'rinser' && d.job === 'PE_RINSE') {
+        const off = d.x - b.head.x; out[d.id] = { ok: Math.abs(off) <= 0.05, text: `It is ${cm(off)} ${off < 0 ? 'before' : 'past'} the air knife. The knife rinses a bottle within 6 cm of it.` };
+      } else if (T === 'casepacker' && d.job === 'ZONE_FULL') {
+        const q = queue(b.head.x); let k = q.findIndex(c => Math.abs(d.x - c) <= 0.055);
+        if (k === 5) out[d.id] = { ok: true, text: 'Over the 6th bottle queued from the end stop: it sees the queue when all six are there.' };
+        else if (k >= 0) out[d.id] = { ok: null, text: `Over the ${ORD[k]} bottle queued from the end stop: it sees the queue when only ${k + 1} are there. The program waits 0.4 s, so the rest must be close behind.` };
+        else if (d.x < q[5]) out[d.id] = { ok: false, text: `Behind the 6th bottle queued from the end stop (at ${fmtM(q[5])}): six bottles never reach it.` };
+        else out[d.id] = { ok: false, text: 'Between two queued bottles: the gap between them never covers it steadily.' };
+      } else if (T === 'casepacker' && (d.job === 'GATE' || d.job === 'PE_COUNT')) {
+        const g = by('GATE'), e = by('PE_COUNT');
+        if (g && e) { const gap = e.x - g.x, ok = gap > 0.005 && gap <= 0.17;
+          out[d.id] = { ok, text: gap <= 0.005 ? 'The gate is not before the count eye: a bottle is counted before it reaches the gate, so the 6th is held back.' : gap > 0.17 ? `The count eye is ${cm(gap)} after the gate, more than one bottle: the 7th bottle is past the gate before the 6th is counted.` : `The count eye is ${cm(gap)} after the gate pin: the 6th bottle is past the gate when it is counted, the 7th is still behind it.` }; }
+        else out[d.id] = { ok: null, text: d.job === 'GATE' ? 'Its pin holds the bottle whose front edge reaches it.' : 'Counts each bottle that goes past.' };
+      } else if (T === 'blabeler' && d.job === 'CAMERA') {
+        const off = d.x - Math.round(d.x / PITCH) * PITCH, lbl = b.head.x;
+        if (d.x < lbl + 0.05) out[d.id] = { ok: false, text: `It is before the label head (at ${fmtM(lbl)}): it would see bottles with no label yet.` };
+        else out[d.id] = { ok: Math.abs(off) <= 0.025, text: Math.abs(off) <= 0.005 ? `On pocket line ${Math.round(d.x / PITCH)} (every 25 cm from the infeed).` : `${cm(off)} off pocket line ${Math.round(d.x / PITCH)}: the bottles sit on the pocket lines when the screw pulses.` };
+      } else if (T === 'blabeler' && d.job === 'REJECT') {
+        const cam = by('CAMERA');
+        if (!cam) out[d.id] = { ok: null, text: 'Put the camera on first: the program counts pockets from the camera to the pusher.' };
+        else { const n = (d.x - cam.x) / PITCH, k = Math.round(n), off = (n - k) * PITCH;
+          out[d.id] = n < 0.5 ? { ok: false, text: 'It is not after the camera: a bottle would reach it before it has been checked.' }
+            : k > 15 ? { ok: false, text: 'It is more than 15 pockets after the camera; the shift register only holds 16.' }
+              : { ok: off > -0.02 && off < 0.07, text: `${k} pockets after the camera${Math.abs(off) > 0.005 ? `, ${cm(off)} ${off < 0 ? 'short of' : 'past'} the pocket line` : ''}. The program pushes when the bottle's bit reaches ${k}.` }; }
+      } else out[d.id] = { ok: null, text: '' };
+      // what the sensor can see at its job (only a datasheet note: the test is the judge)
+      if (DEVS[d.kind].sense) { const j = JOBS[T].find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, sizes); out[d.id].sees = v; }
+    }
+    const jobs = JOBS[T].map(j => { const d = by(j.tag); return { tag: j.tag, need: j.need, dev: d || null, text: d ? `${DEVS[d.kind].short} at ${fmtM(d.x)}` : (j.need ? 'Nothing does this yet' : 'Nothing (optional)') }; });
+    // brackets in the same spot
+    const clash = [];
+    b.dev.forEach((d, i) => b.dev.slice(i + 1).forEach(e => { if (Math.abs(d.x - e.x) < 0.03 && (!DEVS[d.kind].sense || !DEVS[e.kind].sense || Math.abs(d.h - e.h) < 0.04)) clash.push([d.id, e.id]); }));
+    return { dev: out, jobs, clash, ready: jobs.every(j => !j.need || j.dev) && !clash.length };
+  }
+
+  // ---------- The machine maker's program, I/O and price ----------
+  function rejectBit(b) {
+    const cam = b.dev.find(d => d.job === 'CAMERA'), pu = b.dev.find(d => d.job === 'REJECT');
+    return cam && pu ? Math.max(1, Math.min(15, Math.round((pu.x - cam.x) / PITCH))) : 4;
+  }
+  function vendorProgram(build) {
+    const b = normBuild(build); if (!b) return null;
+    return BT().program(b.type, b.type === 'blabeler' ? { bit: rejectBit(b) } : {});
+  }
+  // The I/O map: the stand-in's addresses, with what is really there on your build
+  function ioFor(build) {
+    const b = normBuild(build), io = clone(BT().ioFor(b.type));
+    for (const j of JOBS[b.type]) {
+      const d = b.dev.find(x => x.job === j.tag), K = d && DEVS[d.kind];
+      for (const tag of j.tags || [j.tag]) {
+        const a = Object.keys(io).find(k => io[k].tag === tag); if (!a) continue;
+        const what = tag === 'BAD' ? 'ON when the bottle in front of it is bad (fill, cap or label)' : tag === 'PE_CAM' ? 'ON while a bottle is in front of it' : (a[0] === 'O' ? '' : 'ON when ') + j.on;
+        io[a] = Object.assign({}, io[a], { desc: d ? `${K.name} at ${fmtM(d.x)}${K.sense ? ', ' + cm(d.h) + ' up' : ''}: ${what}` : 'Nothing on your build does this job' });
+      }
+    }
+    return io;
+  }
+  function price(build) {
+    const b = normBuild(build), H = HEADS[b.type];
+    const lines = [[FRAME.name, FRAME.price], [H.name, H.price]].concat(b.dev.map(d => [DEVS[d.kind].name + (d.job ? ' (' + d.job + ')' : ' (spare)'), DEVS[d.kind].price]));
+    return { lines, total: lines.reduce((s, l) => s + l[1], 0) };
+  }
+  const money = v => '$' + Math.round(v).toLocaleString('en-US');
+
+  // ---------- Commissioning: run your build on a bench with the maker's program ----------
+  const bottle = (size, extra) => Object.assign({ kind: 'bottle', L: 0.09, size, fill: 0, rinsed: true, capped: false, capTight: false, label: null }, extra || {});
+  // What comes in, and how close together, as on the line: bottles queue up before the filler and the capper, come
+  // one per timing-screw pocket from the labeler to the case packer, and well apart elsewhere. [pitch m, item]
+  const FEED = {
+    rinser: [0.6, sz => () => bottle(sz, { rinsed: false })],
+    filler: [0.15, sz => () => bottle(sz)],
+    capper: [0.15, sz => () => bottle(sz, { fill: sz })],
+    blabeler: [0.3, sz => n => bottle(sz, { fill: n % 5 === 0 ? Math.round(sz * 0.7) : sz, capped: true, capTight: true })],
+    casepacker: [0.25, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true, label: 'good' })],
+    palletizer: [1.3, sz => () => ({ kind: 'case', L: 0.5, n: 6, good: true, size: sz })]
+  };
+  function bench(b, size) {
+    const B = BT(), T = b.type, fd = FEED[T];
+    const line = new (PK().Line)([T], { v: B.B.V, gap: B.B.GAP, ideal: B.B.IDEAL_S, goodCase: x => x.kind === 'case' && x.good });
+    line.size = size;
+    const s = line.stations[0];
+    s.dsHold = false; s.bench = line; s.build = runtime(b); s.outItems = [];
+    if (T === 'filler') s.sizeSel = size;
+    const mv = line.move.bind(line); let acc = 0, n = 0;
+    line.move = dt => {
+      // the infeed: the next product once the belt has moved a pitch and the infeed is clear
+      if (fd && s.v > 0) {
+        acc += s.v * dt; const pr = fd[1](size)(n + 1), L = pr.L;
+        if (acc >= fd[0] && !line.items.some(x => x.state === 'belt' && x.x - x.L / 2 < s.x0 + L + 0.005)) { acc = 0; n++; line.newItem(s.x0 + L / 2, pr); }
+      }
+      mv(dt);
+      // the end of the bench takes the product away (the palletizer is the real end)
+      if (T !== 'palletizer') { for (const x of line.items) if (x.state === 'belt' && x.x + x.L / 2 > s.x1 - 0.06 && s.dsReady() && s.v > 0) { x.state = 'gone'; x.outT = line.t; s.outItems.push(x); } line.items = line.items.filter(x => x.state !== 'gone'); }
+    };
+    return s;
+  }
+  const start = [{ t: 0.5, set: { 0: true } }, { t: 0.8, set: { 0: false } }];
+  const outB = s => s.outItems.filter(x => x.kind === 'bottle');
+  // Per type: seconds, script, the checks ([ok, passed text, failed text]), and what the rate counts
+  const TESTS = {
+    unscrambler: { seconds: 55, script: start.concat([{ t: 15, prop: { dsHold: true } }, { t: 35, prop: { dsHold: false } }]), unit: 'bottles', holds: [[15, 37]],
+      checks: s => [[s.fed >= 25, `${s.fed} bottles stood up and fed`, `Only ${s.fed} bottles were fed in 55 s.`],
+        [s.spills === 0, 'No bottles spilled while the rinser was stopped for 20 s', `${s.spills} bottles spilled onto the floor.`]],
+      count: s => s.fed, outs: s => s.fed },
+    rinser: { seconds: 40, script: start, unit: 'bottles',
+      checks: s => { const o = outB(s), un = o.filter(x => !x.rinsed).length; return [[o.length >= 20, `${o.length} bottles through`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'Every bottle rinsed', `${un} of ${o.length} bottles went on without being rinsed.`, 'No bottles to check for a rinse']]; },
+      note: s => (s.runT ? `The air knife was on ${Math.round(s.airT / s.runT * 100)}% of the running time.` : ''), count: s => outB(s).length },
+    filler: { seconds: 60, script: start, unit: 'bottles',
+      checks: s => { const o = outB(s), bad = o.filter(x => !BT().fillOK(x)); return [[o.length >= 12, `${o.length} bottles filled`, `Only ${o.length} bottles came through in 60 s.`],
+        [o.length ? bad.length === 0 : null, 'Every bottle within 3% of its size', `${bad.length} of ${o.length} bottles were filled wrong, for example ${bad.slice(0, 3).map(x => Math.round(x.fill) + ' g').join(', ')}.`, 'No bottles to weigh'],
+        [s.spilled === 0, 'No drink spilled', `The valve opened with no bottle under it: ${Math.round(s.spilled / 1000 * 10) / 10} kg of drink on the floor.`]]; },
+      count: s => outB(s).length },
+    capper: { seconds: 40, script: start, unit: 'bottles',
+      checks: s => { const o = outB(s), un = o.filter(x => !x.capped).length, lo = o.filter(x => x.capped && !x.capTight).length;
+        return [[o.length >= 10, `${o.length} bottles capped`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'No bottle left without a cap', `${un} of ${o.length} bottles left with no cap.`, 'No bottles to check for a cap'], [o.length ? lo === 0 : null, 'Every cap tight', `${lo} bottles left with a loose cap.`, 'No caps to check']]; },
+      count: s => outB(s).length },
+    blabeler: { seconds: 50, script: start, unit: 'bottles',
+      checks: s => { const o = outB(s), bad = o.filter(x => BT().camBad(x)).length, n = o.length + s.rejBad + s.rejGood;
+        return [[n >= 30, `${n} bottles labeled and inspected`, `Only ${n} bottles came through in 50 s.`], [n ? bad === 0 : null, 'No bad bottle got through', `${bad} bad bottles got past the pusher.`, 'No bottles to inspect'], [n ? s.rejGood === 0 : null, 'No good bottle rejected', `${s.rejGood} good bottles were pushed off.`, 'No bottles to inspect']]; },
+      count: s => outB(s).length + s.rejBad + s.rejGood, outs: s => s.outItems.length + s.rejBad + s.rejGood },
+    casepacker: { seconds: 60, script: start, unit: 'bottles',
+      checks: s => { const cs = s.outItems.filter(x => x.kind === 'case'), wrong = cs.filter(x => x.n !== 6);
+        return [[cs.length >= 4, `${cs.length} cases packed`, `Only ${cs.length} cases were packed in 60 s.`], [cs.length ? wrong.length === 0 : null, 'Every case has 6 bottles', `Cases went out with ${wrong.slice(0, 6).map(x => x.n).join(', ')} bottles.`, 'No cases to count']]; },
+      count: s => s.outItems.filter(x => x.kind === 'case').reduce((a, x) => a + x.n, 0), per: 6 },
+    palletizer: { seconds: 100, script: start, unit: 'bottles',
+      checks: s => { const st = s.line.stats; return [[st.pallets >= 1, `${st.pallets} full pallet${st.pallets === 1 ? '' : 's'} sent out`, 'No full pallet was sent out in 100 s.'], [st.dropped === 0, 'No cases on the floor', `${st.dropped} cases ended up on the floor.`]]; },
+      count: s => s.line.stats.onPallet * 6, outs: s => s.line.stats.onPallet, per: 6 }
+  };
+
+  // One bench run: the PLC scans every 10 ms like on the line. A monitor watches each sensor (how often it switched, how
+  // many products went past it) and the head (where the bottle was when the valve or chuck opened) for the explanations.
+  function benchRun(b, size, opts) {
+    const T = b.type, test = TESTS[T], s = bench(b, size), plc = new P.PLC();
+    plc.load(vendorProgram(b));
+    const script = test.script.slice(); let si = 0;
+    const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' };
+    const sens = s.build.dev.filter(d => d.job && DEVS[d.kind].sense);
+    const mon = { edges: {}, passed: {}, prev: {}, stops: [], frames: opts && opts.record ? [] : null, last: new Map(), outT: [], outN: 0 };
+    const outs = test.outs || (x => x.outItems.length);
+    const n = Math.round(test.seconds * 100);
+    let o1 = false;
+    for (let i = 0; i < n; i++) {
+      const t = i / 100;
+      while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) s[keys[k]] = st.set[k]; if (st.prop) Object.assign(s, st.prop); }
+      plc.setInputs(P.sfPad(s.inputs(), s)); plc.setAnalog(P.lx.ai(s));
+      plc.scan(10);
+      s.applyOutputs(plc.O); s.setAO(plc.AO); s.step(0.01);
+      // sensors: rising edges and products going past
+      for (const d of sens) {
+        const on = s.build.state(s, d); if (on && !mon.prev[d.id]) mon.edges[d.id] = (mon.edges[d.id] || 0) + 1; mon.prev[d.id] = on;
+      }
+      for (const it of s.line.items) {
+        const was = mon.last.get(it.id), lx = it.x - s.x0;
+        if (was !== undefined && it.state === 'belt') for (const d of sens) if (was < d.x && lx >= d.x) mon.passed[d.id] = (mon.passed[d.id] || 0) + 1;
+        mon.last.set(it.id, lx);
+      }
+      // the head: where was the bottle when the valve or chuck came on?
+      if ((T === 'filler' || T === 'capper') && plc.O[1] && !o1) {
+        const hx = s.build.hx; let best = null;
+        for (const it of s.line.items) if (it.kind === 'bottle' && it.state === 'belt') { const off = it.x - s.x0 - hx; if (best === null || Math.abs(off) < Math.abs(best)) best = off; }
+        mon.stops.push(best === null || Math.abs(best) > 0.3 ? null : best);
+      }
+      o1 = !!plc.O[1];
+      // when each product left (for the rate)
+      const no = outs(s); while (mon.outN < no) { mon.outN++; mon.outT.push(t); }
+      if (mon.frames && i % 5 === 0) mon.frames.push(frame(s, plc));
+    }
+    const res = test.checks(s);
+    // a check with nothing to look at (no bottles came through) is neither passed nor failed: pass null
+    const lines = res.map(([ok, yes, no, none]) => (ok === null ? { pass: null, text: none || 'Nothing to check' } : { pass: !!ok, text: ok ? yes : no }));
+    const pass = lines.every(l => l.pass !== false);
+    // Rate: products out per minute from the first one on (while the test holds the next machine up, it doesn't
+    // count); a case counts its 6 bottles
+    let nOut = 0, tOut = 0;
+    for (let k = 1; k < mon.outT.length; k++) { const a = mon.outT[k - 1], c = mon.outT[k]; if (!(test.holds || []).some(([h0, h1]) => a < h1 && c > h0)) { nOut++; tOut += c - a; } }
+    const perMin = tOut > 0 ? nOut / tOut * 60 * (test.per || 1) : 0;
+    const run = { size, name: (T === 'palletizer' ? 'Cases of ' : '') + SZ[size] + ' bottles', pass, lines, why: pass ? [] : explain(b, s, mon, size), note: test.note ? test.note(s) : '', perMin, frames: mon.frames, seconds: test.seconds };
+    return run;
+  }
+  // A replay frame: the products on the bench (x along the frame, what they are), the outputs, the devices' lights
+  function frame(s, plc) {
+    const it = [];
+    for (const b of s.line.items) {
+      if (!['belt', 'rej', 'drop', 'jam'].includes(b.state)) continue;
+      const fl = (b.capped ? 1 : 0) | (b.label === 'good' ? 2 : 0) | (b.label === 'bad' ? 4 : 0) | (b.rinsed ? 8 : 0) | (b.state !== 'belt' ? 16 : 0) | (b.capTight ? 32 : 0);
+      it.push(b.kind === 'bottle' ? [r3(b.x - s.x0), 0, b.size, Math.round(Math.min(1.2, (b.fill || 0) / (b.size || 1000)) * 100) / 100, fl, r3(b.z || 0)] : [r3(b.x - s.x0), 1, b.n || 0, 0, fl, r3(b.z || 0)]);
+    }
+    let o = 0; for (let k = 0; k < 8; k++) if (plc.O[k]) o |= 1 << k;
+    let d = 0; s.build.dev.forEach((x, k) => { if (s.build.state(s, x)) d |= 1 << k; });
+    return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0 };
+  }
+  // Why it failed, in plain words: missing jobs, sensors that never saw the product or switched twice per product,
+  // and what the head and the devices' positions did
+  function explain(b, s, mon, size) {
+    const T = b.type, H = HEADS[T], why = [], add = w => { if (w && !why.includes(w)) why.push(w); };
+    for (const j of JOBS[T]) if (j.need && !b.dev.some(d => d.job === j.tag)) add(`Nothing does ${j.tag}: ${j.missing}`);
+    const unit = T === 'palletizer' ? 'cases' : 'bottles';
+    let blind = false; // a job's sensor that can't see the product: that explains the rest
+    for (const d of b.dev) {
+      if (!d.job || !DEVS[d.kind].sense) continue;
+      const e = mon.edges[d.id] || 0, n = mon.passed[d.id] || 0, j = JOBS[T].find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, [size]);
+      const who = `${d.job} (${DEVS[d.kind].short.toLowerCase()} at ${fmtM(d.x)}, ${cm(d.h)} up)`;
+      const saw = n >= 2 && e === 0 ? ` It never came on while ${n} ${unit} went past it.` : n >= 3 && e >= 1.6 * n ? ` It came on ${e} times for ${n} ${unit}.` : '';
+      if (!v.ok) { blind = true; add(`${who}: ${v.why}${saw}`); }
+      else if (n >= 2 && e === 0) add(`${who} never came on while ${n} ${unit} went past it.`);
+      else if (n >= 3 && e >= 1.6 * n) add(`${who} came on ${e} times for ${n} ${unit}: it switched about twice for each one.`);
+    }
+    if ((T === 'filler' || T === 'capper') && mon.stops.length && !blind) {
+      const offs = mon.stops.filter(o => o !== null).sort((a, c) => a - c), none = mon.stops.length - offs.length;
+      const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
+      if (med !== null && Math.abs(med) > 0.03) add(`When the ${H.point} came on, the bottle's centre was ${cm(med)} ${med < 0 ? 'before' : 'past'} it (it only works within 3 cm). The belt stops when the eye sees the bottle's front edge, so the bottle's centre stops about half a bottle (4.5 cm) before the eye: mount the eye about 4.5 cm past the ${H.point}.`);
+      else if (none > offs.length) add(`The ${H.point} came on with no bottle anywhere near it.`);
+    }
+    if (T === 'rinser') { const d = b.dev.find(x => x.job === 'PE_RINSE'); if (d && Math.abs(d.x - b.head.x) > 0.05) add(`PE_RINSE is ${cm(d.x - b.head.x)} ${d.x < b.head.x ? 'before' : 'past'} the air knife. The knife blows while the eye sees a bottle, so it blows while the bottle is ${d.x < b.head.x ? 'still on its way' : 'already gone'}.`); }
+    if (T === 'blabeler') {
+      const cam = b.dev.find(x => x.job === 'CAMERA'), pu = b.dev.find(x => x.job === 'REJECT');
+      if (cam && cam.x < b.head.x + 0.05) add(`The camera (at ${fmtM(cam.x)}) is before the label head (at ${fmtM(b.head.x)}): it sees every bottle without a label and calls it bad.`);
+      if (cam) { const off = cam.x - Math.round(cam.x / PITCH) * PITCH; if (Math.abs(off) > 0.03) add(`The camera is ${cm(off)} off a pocket line. The shift register takes the camera's answer on each screw pulse, when the bottles sit on the pocket lines (every 25 cm from the infeed), so the camera was looking between two bottles.`); }
+      if (cam && pu) { const n = (pu.x - cam.x) / PITCH, k = Math.round(n), off = (n - k) * PITCH;
+        if (n < 0.5) add('The pusher is not after the camera: a bottle reaches it before the camera has checked it.');
+        else if (off <= -0.02 || off >= 0.07) add(`The pusher is ${k} pockets and ${cm(off)} ${off < 0 ? 'short of' : 'past'} a pocket line after the camera. The program pushes when the bottle's bit reaches ${k}, so the pusher hits ${off < 0 ? 'before' : 'after'} the bottle gets there.`); }
+    }
+    if (T === 'casepacker') {
+      const g = b.dev.find(x => x.job === 'GATE'), e = b.dev.find(x => x.job === 'PE_COUNT'), z = b.dev.find(x => x.job === 'ZONE_FULL');
+      if (g && e) { const gap = e.x - g.x;
+        if (gap <= 0.005) add('The gate is not before the count eye: the 6th bottle is counted before it reaches the gate, so the gate holds it back and only five go on.');
+        else if (gap > 0.17) add(`The count eye is ${cm(gap)} after the gate pin, more than one bottle: when the 6th bottle is counted the 7th has already passed the gate.`); }
+      if (z) { const q = queue(b.head.x), k = q.findIndex(c => Math.abs(z.x - c) <= 0.055);
+        if (k >= 0 && k < 5) add(`ZONE_FULL is over the ${ORD[k]} bottle queued from the end stop: the robot picks when ${k + 1} are there, before the rest arrive.`);
+        else if (k < 0 && z.x < q[5]) add('ZONE_FULL is behind the 6th bottle of the queue: six bottles never reach it, so the robot is never called.'); }
+    }
+    if (T === 'palletizer') { const d = b.dev.find(x => x.job === 'PE_PICK'); if (d && d.x > 4.88) add('PE_PICK is past where the cases stop at the end of the belt (4.90 m): it never sees one.'); }
+    // what the machine itself reported
+    const ev = []; for (const m of s.events || []) { const t = typeof m === 'string' ? m : m && m.text; if (t && !ev.includes(t)) ev.push(t); }
+    ev.slice(0, 2).forEach(t => add('The machine: ' + t));
+    return why;
+  }
+  // The whole commissioning test: one run per bottle size the job makes (both sizes: 1 L, then 500 mL)
+  function commission(build, f, opts) {
+    const b = normBuild(build), sizes = b.type === 'palletizer' ? sizesOf(f).slice(0, 1) : sizesOf(f);
+    const runs = []; for (const sz of sizes) { const r = benchRun(b, sz, opts); runs.push(r); if (!r.pass) break; }
+    const pass = runs.length === sizes.length && runs.every(r => r.pass);
+    const perMin = Math.min(...runs.map(r => r.perMin)), need = f && f.rate ? f.rate / 15 : 0;
+    return { pass, runs, perMin, need, key: keyOf(b), sz: sizesOf(f).join(), at: Date.now() };
+  }
+
+  // ---------- Your factory's saved builds ----------
+  function stepOf(f, type) { const c = P.FACTORY ? P.FACTORY.catalog(f) : []; const m = c.find(x => x.type === type); return m ? m.step.id : null; }
+  const draft = (f, type) => normBuild(f && f.builds && f.builds[type], type) || startBuild(type);
+  function setDraft(f, type, b) { f.builds = f.builds || {}; f.builds[type] = normBuild(b, type); }
+  // a test counts for the draft it ran on, and for the bottle sizes the job makes (change the job to both sizes: test again)
+  function testOf(f, type) { const t = f && f.tests && f.tests[type]; return t && t.key === keyOf(draft(f, type)) && (!t.sz || t.sz === sizesOf(f).join()) ? t : null; }
+  function saveTest(f, type, r) { f.tests = f.tests || {}; f.tests[type] = { pass: r.pass, at: r.at, key: r.key, sz: r.sz || '', perMin: Math.round(r.perMin * 10) / 10 }; }
+  function install(f, type) {
+    const t = testOf(f, type); if (!t || !t.pass) return 'Test it first: only a build that passed its commissioning test can go on the line.';
+    f.installed = f.installed || {}; f.installed[type] = clone(draft(f, type));
+    const st = stepOf(f, type); if (st) { f.built = f.built || {}; f.built[st] = true; }
+    return null;
+  }
+  function uninstall(f, type) {
+    if (f.installed) delete f.installed[type];
+    const st = stepOf(f, type); if (st && f.built) delete f.built[st];
+  }
+  const installed = (f, type) => !!(f && f.installed && f.installed[type]);
+  // FACTORY.norm: keep only good builds, installs and tests
+  function normSave(out) {
+    for (const k of ['builds', 'installed']) {
+      const src = out[k]; if (!src || typeof src !== 'object') { delete out[k]; continue; }
+      const o = {}; for (const t of TYPES) if (src[t]) { const b = normBuild(src[t], t); if (b) o[t] = b; }
+      out[k] = o;
+    }
+    if (out.tests && typeof out.tests === 'object') { const o = {}; for (const t of TYPES) { const x = out.tests[t]; if (x && typeof x.key === 'string') o[t] = { pass: !!x.pass, at: +x.at || 0, key: x.key, sz: typeof x.sz === 'string' ? x.sz : '', perMin: +x.perMin || 0 }; } out.tests = o; } else delete out.tests;
+    if (out.built && typeof out.built === 'object') { const o = {}; for (const k in out.built) if (out.built[k]) o[k] = true; out.built = o; }
+    return out;
+  }
+  // Put your installed build on a machine of the line (factory.js machines())
+  function apply(m, build) {
+    const b = normBuild(build, m.st); if (!b) return m;
+    m.sim.build = runtime(b); m.build = b; m.good = vendorProgram(b); m.io = ioFor(b); m.yours = true;
+    return m;
+  }
+
+  const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, H0, X0, X1, HMIN, HMAX, SZ,
+    startBuild, makerBuild, normBuild, keyOf, runtime, seesItem, verdict, sizesOf, stopAt, queue, measure, rejectBit, vendorProgram, ioFor,
+    price, money, cm, fmtM, bench, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };
+  if (root.PLCF) root.PLCF.MK = MK;
+  if (typeof module !== 'undefined' && module.exports) module.exports = { MK };
+})(typeof window !== 'undefined' ? window : globalThis);

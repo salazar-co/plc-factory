@@ -38,13 +38,13 @@
     },
     home() {
       const p = PR.current();
-      const pl = P.plant ? P.plant.current() : null, fac = !!pl && pl.id === 'factory';
+      const pl = P.plant ? P.plant.current() : null, fac = !!pl && pl.id === 'factory', built = fac && !!(G.save && G.save.factory && G.save.factory.layout);
       return frame('', `<p class="hello">Hi <b>${esc(p.name)}</b> · ${PR.DIFFS[p.diff].name}</p>
         ${pl ? `<div class="mplant"><span>Plant: <b>${esc(pl.name)}</b></span><button data-go="plants">Choose a plant</button></div>` : ''}
         <div class="mbig">
-          <button class="primary big" data-act="free"><b>Free play</b><small>${fac ? 'Your own factory: an empty hall with power and a compressor room. Pick what it makes, then build its line.' : pl && pl.id !== 'training' ? 'Walk the whole line, run it from the control room, and take its work orders.' : 'All the cells and their work orders.'} No breakdowns, no clock.</small></button>
+          <button class="primary big" data-act="free"><b>Free play</b><small>${fac ? (built ? 'Your own factory: walk your line, build its machines from parts, change the layout.' : 'Your own factory: an empty hall with power and a compressor room. Pick what it makes, then build its line.') : pl && pl.id !== 'training' ? 'Walk the whole line, run it from the control room, and take its work orders.' : 'All the cells and their work orders.'} No breakdowns, no clock.</small></button>
           <button class="big" data-act="build"><b>Build a machine</b><small>Cell 7, the build bay${pl && pl.id !== 'training' ? ' in the Training center' : ''}: pick a job card, place parts, wire, program and commission your own machine.</small></button>
-          ${fac ? '<button class="big" data-act="shift" disabled><b>Start a shift</b><small>Shifts start once your line runs. Your factory has no machines yet.</small></button>' : `<button class="big" data-act="shift"><b>Start a shift</b><small>15 minutes of breakdown calls against the downtime clock${pl && pl.id !== 'training' ? ', scored on the line\'s OEE too' : ''}. ${(() => { const c = (G.save && G.save.career) || null; return c ? 'Rank: ' + esc(c.rank) + ', best score ' + c.best + '.' : 'Your first shift.'; })()}</small></button>`}
+          ${fac ? `<button class="big" data-act="shift" disabled><b>Start a shift</b><small>${built ? 'Shifts start once your line passes its acceptance run, a later part of this section.' : 'Shifts start once your line runs. Your factory has no machines yet.'}</small></button>` : `<button class="big" data-act="shift"><b>Start a shift</b><small>15 minutes of breakdown calls against the downtime clock${pl && pl.id !== 'training' ? ', scored on the line\'s OEE too' : ''}. ${(() => { const c = (G.save && G.save.career) || null; return c ? 'Rank: ' + esc(c.rank) + ', best score ' + c.best + '.' : 'Your first shift.'; })()}</small></button>`}
           <button class="big" data-go="howto"><b>How to play</b><small>Controls for PC and phone, and the terminal.</small></button>
           <button class="big" data-go="settings"><b>Settings</b><small>Names, ladder view, difficulty, progress.</small></button>
         </div>
