@@ -51,7 +51,7 @@
   function frame() {
     const plant = P.plant ? P.plant.current() : { name: 'Plant' };
     if (!view) {
-      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(G().FAC && G().save.factory ? G().save.factory.name : plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
         <div class="hm-body"><div id="hm-live"></div></div>`;
     } else {
       const m = view;

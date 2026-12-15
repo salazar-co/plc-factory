@@ -40,6 +40,7 @@ main{position:relative;height:calc(100vh - 58px);min-height:420px}
 .views button{min-height:38px;padding:4px 12px;font-size:14px;background:rgba(10,14,18,.82)}
 .views button[aria-pressed=true]{border-color:var(--y);color:var(--y)}
 #open-term{display:none}body.orbit #open-term{display:inline-block}body.nomach #open-term{display:none}
+#plan-line{display:none}body.facplant #plan-line{display:inline-block}
 .misc{left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:6px}.misc button{background:rgba(10,14,18,.85);font-size:14px;min-height:40px}
 .misc button.on{border-color:var(--g)}
 .misc[hidden]{display:none}#cells{display:inline-flex;gap:6px}#cells[hidden]{display:none}
@@ -467,6 +468,54 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 .fc-notes li{margin:4px 0;font-size:14.5px}
 .mbig button:disabled{opacity:.55;cursor:not-allowed}
 @media (max-height:520px){.fc-bar{padding:4px 10px}.fc-bar b{font-size:18px}.fc-body{padding:6px 12px 16px}.fc-body h3{margin:10px 0 4px}.fc-card{padding:6px 10px}}
+/* Your factory, Part 1: the layout planner (a top-down plan of the hall; on wide screens the 3D hall shows beside it) */
+#fplan{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#fplan[hidden]{display:none}
+body.fpdock #fplan{right:40%;border-right:2px solid var(--line)}body.fpopen.fpdock .stage{left:60%}
+body.fpopen .views,body.fpopen .readout,body.fpopen .misc,body.fpopen .touchpad,body.fpopen #cross,body.fpopen #prompt,body.fpopen #lookhint,
+body.fppeek .views,body.fppeek .misc,body.fppeek .touchpad,body.fppeek #cross,body.fppeek #prompt,body.fppeek #lookhint{display:none!important}
+.fp-bar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#0d1216;border-bottom:1px solid var(--line)}
+.fp-bar b{font:700 22px "Barlow Condensed",sans-serif;color:var(--y);letter-spacing:.5px;margin-right:4px}.fp-bar .sp{flex:1}
+.fp-main{flex:1;display:flex;min-height:0}
+.fp-map{flex:1;min-width:0;padding:8px;display:flex}
+#fp-svg{flex:1;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+#fp-svg:focus-visible{outline:2px solid var(--y)}
+.fp-side{width:min(390px,42vw);overflow:auto;background:#141b21;border-left:1px solid var(--line);padding:8px 14px 20px}
+.fp-side h3{color:var(--y);margin:12px 0 6px;font-size:16px}
+.fp-side .help{font-size:13.5px;color:var(--mute)}
+.fp-list{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+.fp-list button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:6px 10px;min-height:44px;background:#1b232a;border:1px solid var(--line);border-radius:8px}
+.fp-list b{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--y);color:#111;flex:none}
+.fp-list span{display:flex;flex-direction:column;font-weight:600}.fp-list small{color:var(--mute);font-weight:400;font-size:12.5px}
+.fp-list li.off b{background:#56626c;color:#e9eef2}.fp-list li.sel button{border-color:var(--y);background:#2c2a1b}.fp-list li.bad button{border-color:var(--r)}
+.fp-sel{background:#1b232a;border:1px solid var(--y);border-radius:8px;padding:6px 10px;margin-top:8px}.fp-sel p{margin:4px 0;font-size:14px}
+.fp-row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.fp-row button{min-height:40px;min-width:44px;padding:4px 10px}
+.fp-link button{margin-left:4px;min-height:34px;padding:2px 8px;font-size:13px}
+.fp-checks,.fp-notes{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+.fp-checks li{padding:5px 8px 5px 30px;border-radius:6px;background:#1b232a;font-size:14px;position:relative}
+.fp-checks li::before{position:absolute;left:9px;top:5px;font-weight:800}
+.fp-checks li.y::before{content:"✓";color:var(--g)}.fp-checks li.n::before{content:"✗";color:var(--r)}.fp-checks li.n{background:#2a1719}
+.fp-notes li{font-size:13.5px;color:#cfd9e0;padding-left:12px;position:relative}.fp-notes li::before{content:"·";position:absolute;left:2px}
+.fp-acts{display:flex;flex-direction:column;gap:6px;margin-top:14px}
+.fp-status{background:none;border:1px solid var(--line);font-weight:700;white-space:nowrap}.fp-status.y{color:var(--g);border-color:#2f6b47}.fp-status.n{color:#ff8b8b;border-color:#7a3236}
+#fp-build:disabled{opacity:.42;cursor:not-allowed}.fp-start{margin:4px 0 2px;width:100%;min-height:44px}
+.fp-bar .fp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fp-bar button{white-space:nowrap}.fp-acts button{min-height:44px}.fp-acts button:disabled{opacity:.55;cursor:not-allowed}
+#fp-peek{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:47;display:flex;gap:10px;align-items:center;background:#0d1216ee;border:1px solid var(--y);border-radius:10px;padding:6px 8px 6px 14px;max-width:calc(100% - 20px);font-size:14px}
+#fp-peek[hidden]{display:none}#fp-peek button{white-space:nowrap}
+.fp-floor{fill:#161c21}.fp-area{fill:#1f282f;stroke:#ffd23f88;stroke-width:.1;stroke-dasharray:.5 .3}
+.fp-g1{stroke:#ffffff0f;stroke-width:.03}.fp-g5{stroke:#ffffff26;stroke-width:.06}
+.fp-wall{fill:none;stroke:#9fb0bd;stroke-width:.35}
+.fp-thing{fill:#4a5560}.fp-desk{fill:#3a5a7a}.fp-keep{fill:#ff8a3d14;stroke:#ff8a3d;stroke-width:.08;stroke-dasharray:.3 .2}.fp-room{fill:#242b31;stroke:#9fb0bd;stroke-width:.12}
+.fp-lbl{fill:#8d9ca8;font:600 .62px Inter,system-ui,sans-serif}
+.fp-m{cursor:grab}.fp-m .fp-zone{fill:#4da3ff12;stroke:#ffd23f;stroke-width:.08}.fp-m .fp-body{fill:#4d8fd6}.fp-m .fp-panel{fill:#c9d2d9}.fp-m .fp-lap{fill:#8fa0ad}.fp-m .fp-btn{fill:#2ecc71}
+.fp-m .fp-arrow{fill:#0d1317}.fp-m .fp-num{fill:var(--y)}.fp-m .fp-numt{fill:#111;font:800 .82px Inter,system-ui,sans-serif}
+.fp-m .fp-name{fill:#e9eef2;font:700 .6px Inter,system-ui,sans-serif;paint-order:stroke;stroke:#0d1317;stroke-width:.16px}
+.fp-m.sel .fp-zone{fill:#ffffff1c;stroke:#fff;stroke-width:.16}.fp-m.bad .fp-zone{fill:#ff4d4d26;stroke:#ff4d4d;stroke-width:.14}.fp-m.bad .fp-body{fill:#e05252}
+.fp-belt{fill:none;stroke:#aeb9c3;stroke-width:.9}.fp-beltc{fill:none;stroke:#56626c;stroke-width:.08;stroke-dasharray:.35 .25}
+.fp-k.bad .fp-belt{stroke:#ff6b6b}.fp-len{fill:#e9eef2;font:700 .7px Inter,system-ui,sans-serif;paint-order:stroke;stroke:#0d1317;stroke-width:.2px}
+.fp-far{fill:#ff3030;stroke:#fff;stroke-width:.06}
+@media (max-height:520px){#fp-peek{top:8px}.fp-bar{padding:4px 10px;gap:6px}.fp-bar b{font-size:18px}.fp-bar .fp-title{display:none}.fp-bar button{min-height:34px;padding:3px 10px}.fp-map{padding:4px}.fp-side{width:min(330px,44vw);padding:4px 10px 14px}.fp-side h3{margin:8px 0 4px;font-size:15px}.fp-list button{min-height:38px;padding:3px 8px}}
+@media (max-width:700px) and (min-height:521px){.fp-main{flex-direction:column}.fp-map{flex:none;height:52vh}.fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -492,7 +541,7 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
     <div id="stage3d"></div>
     <div class="hud readout"><b id="ro-name"></b><dl id="ro"></dl></div>
     <div class="hud views">
-      <button id="m-walk" aria-pressed="true">Walk</button><button id="m-view" aria-pressed="true" title="Switch first / third person (V)">3rd person</button><button id="m-orbit" aria-pressed="false">Overview</button><button id="labels" aria-pressed="true" title="Cycle labels: near, all, off">Labels: near</button><button id="open-term">Open terminal</button><span id="cells" hidden><button id="c-prev" aria-label="Previous cell">◀ Cell</button><button id="c-next" aria-label="Next cell">Cell ▶</button></span>
+      <button id="m-walk" aria-pressed="true">Walk</button><button id="m-view" aria-pressed="true" title="Switch first / third person (V)">3rd person</button><button id="m-orbit" aria-pressed="false">Overview</button><button id="labels" aria-pressed="true" title="Cycle labels: near, all, off">Labels: near</button><button id="open-term">Open terminal</button><button id="plan-line" title="Lay out your line on the floor plan">Plan the line</button><span id="cells" hidden><button id="c-prev" aria-label="Previous cell">◀ Cell</button><button id="c-next" aria-label="Next cell">Cell ▶</button></span>
     </div>
     <div class="hud" id="cross"></div>
     <div class="hud" id="prompt" hidden></div>
@@ -567,6 +616,7 @@ body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 <script src="js/build.js"></script>
 <script src="js/hmi.js"></script>
 <script src="js/factoryui.js"></script>
+<script src="js/factoryplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

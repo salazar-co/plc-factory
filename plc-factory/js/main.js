@@ -19,14 +19,13 @@
   ];
   // Plant levels: the Training center is the list above; other plants bring their own machines
   const PLANT = P.plant ? P.plant.current().id : 'training';
-  const MOD = ({ packaging: P.PACK, bottling: P.BOTTLE, bakery: P.BAKERY, water: P.WATER, carparts: P.CARPARTS })[PLANT] || null; // the plant's own module: machines, faults, readouts
-  if (MOD) MACHINES.splice(0, MACHINES.length, ...MOD.machines());
-  // Step 6: your own factory. Part 0 is the empty hall and the job; the machines you build join MACHINES in later parts.
+  const PLANT_MOD = ({ packaging: P.PACK, bottling: P.BOTTLE, bakery: P.BAKERY, water: P.WATER, carparts: P.CARPARTS })[PLANT] || null; // the plant's own module: machines, faults, readouts
+  if (PLANT_MOD) MACHINES.splice(0, MACHINES.length, ...PLANT_MOD.machines());
+  // Step 6: your own factory. Part 0 is the empty hall and the job; the line you lay out (Part 1) joins MACHINES once the save is read.
   const FAC = PLANT === 'factory' && P.FACTORY ? P.FACTORY : null;
   if (FAC) MACHINES.splice(0, MACHINES.length);
-  const LINE = (MACHINES[0] && MACHINES[0].line) || null;
   const byId = id => MACHINES.find(m => m.id === id);
-  const SHIFT = !!(P.profiles && P.profiles.mode === 'shift' && P.faults) && (PLANT === 'training' || !!MOD);
+  const SHIFT = !!(P.profiles && P.profiles.mode === 'shift' && P.faults) && (PLANT === 'training' || !!PLANT_MOD);
   const ZERO = new Array(16).fill(false);
   // Cell 7: the build bay, where you design your own machine (not on shifts)
   if (!SHIFT && P.BuildCell && PLANT === 'training') MACHINES.push({ id: 'c7', kind: 'custom', name: 'Cell 7: Build bay', short: 'Build bay', origin: [57, 0], io: {}, wos: P.BUILD_JOBS, init: [], layoutRev: 0, layout: P.buildCore.emptyLayout(), sim: new P.BuildCell() });
@@ -38,6 +37,10 @@
   if (save.draft && !save.m.c1) save.m.c1 = { draft: save.draft, plcProg: save.plcProg, done: save.done, wo: save.wo, hints: save.hints };
   ['draft', 'plcProg', 'done', 'wo', 'hints'].forEach(k => delete save[k]);
   if (FAC && save.factory) { save.factory = FAC.norm(save.factory); if (!save.factory) delete save.factory; }
+  // Your factory, Part 1: the line you laid out and built stands in the hall (the bottling plant's machines stand in, ids f1..f7)
+  if (FAC && save.factory && save.factory.layout) MACHINES.push(...FAC.machines(save.factory));
+  const MOD = PLANT_MOD || (FAC && MACHINES.length ? P.BOTTLE : null);
+  const LINE = (MACHINES[0] && MACHINES[0].line) || null;
   for (const m of MACHINES) {
     const s = save.m[m.id] = save.m[m.id] || {};
     const starter = m.wos[0].starter, first = m.good || starter;
@@ -234,6 +237,7 @@
   // ---------- Field interactions ----------
   const NAMES = {};
   function press(machineId, action, down) {
+    if (P.factoryPlan && P.factoryPlan.isOpen()) return; // nothing in the hall works while you plan the line
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -350,6 +354,7 @@
   const termFull = () => document.body.classList.contains('term') && !document.body.classList.contains('dock');
   addEventListener('keydown', e => {
     if (P.menuOpen) return;
+    if (P.factoryPlan && P.factoryPlan.isOpen()) { P.factoryPlan.key(e); return; } // the planner has its own keys
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -674,7 +679,7 @@
       const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
-    const full = termFull();
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -707,14 +712,19 @@
   const coarse = matchMedia('(pointer: coarse)').matches;
   document.body.classList.toggle('touch', coarse);
   document.body.classList.toggle('nomach', !MACHINES.length); // an empty factory has no PLC to open a terminal on
+  document.body.classList.toggle('facplant', !!FAC);
+  if ($('#plan-line')) $('#plan-line').onclick = () => { if (P.factoryPlan) P.factoryPlan.open(); };
   if (active) connect(active);
   P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC };
   requestAnimationFrame(frame);
   function intro() {
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
-      if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
+      let built = false; try { built = sessionStorage.getItem('plcfactory.facbuilt') === '1'; sessionStorage.removeItem('plcfactory.facbuilt'); } catch (e) { /* ignore */ }
+      if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
+      else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
+      else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);
       return;
     }
     if (!save.seen2) { save.seen2 = true; persist(); setTimeout(() => toast((PLANT === 'training' ? 'Several cells need work. Walk to a programming PC (desk with a monitor) and ' : 'Several machines need work. Walk to a programming laptop (on a stand by each control panel) and ') + (coarse ? 'tap Use' : 'press E') + ' to read the work orders.'), 800); } }

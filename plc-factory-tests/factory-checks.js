@@ -7,6 +7,9 @@
 //    from the door to everything you can use, and reach it (the same collision rules as the 3D view)
 //  - the switchboard's numbers agree with each other (transformer size, main breaker, fault current, breaker rating, arc flash
 //    label) and its power meter reads a healthy, unloaded 480 V supply
+//  - Part 1, the layout planner: link conveyor routes (straight, jog, U-turn, loop) start and end where they should and only
+//    turn 90 degrees; the suggested layout passes every check; overlaps, the line area and enclosed machines are caught; a saved
+//    layout is cleaned up; the built line is the bottling machines on your floor plan, products stay on the belts, and it runs
 'use strict';
 
 module.exports = function factoryChecks(P, check) {
@@ -122,4 +125,75 @@ module.exports = function factoryChecks(P, check) {
   }
   check(G, 'power meter', worst.ll < 0.01 && worst.ln < 0.01 && worst.hz < 0.05 && worst.ub < 1 && amps === 0,
     `voltage within ${(worst.ll * 100).toFixed(2)}% of 480 V, ${worst.hz.toFixed(3)} Hz off 60, unbalance up to ${worst.ub.toFixed(2)}%, no load`);
+
+  // ---------- Part 1: the line layout ----------
+  const cat = F.catalog(job), BT2 = P.BOTTLE;
+  check(G, 'line catalog', cat.length === 7 && cat.map(c => c.type).join() === BT2.TYPES.join() && cat.map(c => c.step.id).join() === bot.steps.map(x => x.id).join() && cat.every(c => c.name === BT2.NAMES[c.type]) && F.catalog(F.norm({ product: 'bread' })).length === 7,
+    cat.map(c => c.name + ' (' + c.step.name + ')').join(', '));
+  // routes: from the outfeed of a to the infeed of b, 90 degree turns only, out of a and into b the way each one runs
+  const rnd = (() => { let k = 7; return () => (k = (k * 16807) % 2147483647) / 2147483647; })();
+  const routeBad = []; let nRoutes = 0;
+  const routeOK = (a, b, r) => {
+    const S2 = F.segs(r.pts), [ox, oz] = F.outfeed(a), last = r.pts[r.pts.length - 1];
+    const len = S2.reduce((t, [u, w]) => t + Math.abs(w[0] - u[0]) + Math.abs(w[1] - u[1]), 0);
+    return r.pts[0][0] === ox && r.pts[0][1] === oz && last[0] === b.x && last[1] === b.z && S2.length >= 1 && S2.every(([u, w]) => (u[0] === w[0]) !== (u[1] === w[1]))
+      && S2[0][0][1] === S2[0][1][1] && (S2[0][1][0] - S2[0][0][0]) * a.dir > 0 && S2[S2.length - 1][0][1] === S2[S2.length - 1][1][1] && (S2[S2.length - 1][1][0] - S2[S2.length - 1][0][0]) * b.dir > 0
+      && Math.abs(len - r.len) < 1e-9;
+  };
+  for (let t = 0; t < 400; t++) {
+    const a = { x: Math.round(-4 + rnd() * 30), z: Math.round(3 + rnd() * 14), dir: rnd() < 0.5 ? 1 : -1 }, b = { x: Math.round(-4 + rnd() * 30), z: Math.round(3 + rnd() * 14), dir: rnd() < 0.5 ? 1 : -1 };
+    const rs = F.routes(a, b); nRoutes += rs.length;
+    if (!rs.length) routeBad.push('none for ' + JSON.stringify([a, b]));
+    rs.forEach((r, k) => { if (!routeOK(a, b, r) || (k && r.len < rs[k - 1].len)) routeBad.push(r.kind + ' ' + JSON.stringify([a, b, r.pts])); });
+  }
+  const r1s = F.routes({ x: 0, z: 5, dir: 1 }, { x: 8, z: 5, dir: 1 })[0], ru = F.routes({ x: 0, z: 5, dir: 1 }, { x: 5, z: 12, dir: -1 })[0], rj = F.routes({ x: 0, z: 5, dir: 1 }, { x: 9, z: 7, dir: 1 })[0];
+  const kinds = r1s.kind === 'straight' && r1s.len === 3 && ru.kind === 'uturn' && ru.len === 9 && rj.kind === 'jog' && rj.len === 6;
+  check(G, 'link conveyor routes', !routeBad.length && kinds, routeBad.length ? routeBad.length + ' bad, e.g. ' + routeBad[0] : `${nRoutes} routes for 400 pairs of machines; in a row ${r1s.kind} ${r1s.len} m, next row ${ru.kind} ${ru.len} m, offset ${rj.kind} ${rj.len} m`);
+  // the suggested layout: every check passes; its links are the bottling plant's buffers or longer
+  const sug = F.suggest(job), vs = F.validate(job, sug);
+  const lens = vs.links.map(k => k && k.len);
+  check(G, 'suggested layout', vs.ok && vs.checks.length === 4 && vs.plan && vs.plan.place.length === 7 && lens.every(x => x >= 3) && vs.links.every((k, i) => vs.plan.ext[i] === k.len && vs.plan.turns[i].length === k.pts.length),
+    vs.checks.map(c => (c.ok ? 'ok ' : 'NO ') + c.id).join(', ') + '; links ' + lens.join(', ') + ' m');
+  // what the checks catch
+  const fails = [], with1 = (i, q) => { const L2 = JSON.parse(JSON.stringify(sug)); L2.m[i] = q; return L2; }, failing = v2 => v2.checks.filter(c => !c.ok).map(c => c.id).join();
+  const vO = F.validate(job, with1(1, { x: 0, z: 5, dir: 1 })); if (vO.ok || !/clear/.test(failing(vO)) || !vO.bad.m[0] || !vO.bad.m[1]) fails.push('two machines on top of each other: ' + failing(vO));
+  const vA = F.validate(job, with1(0, { x: -7, z: 5, dir: 1 })); if (vA.ok || !/area/.test(failing(vA)) || vA.bad.m[0] !== 'out') fails.push('outside the line area: ' + failing(vA));
+  const vP = F.validate(job, with1(6, null)); if (vP.ok || failing(vP) !== 'placed' || vP.plan) fails.push('one machine not placed: ' + failing(vP));
+  const enc = F.emptyLayout(7); enc.m[0] = { x: 0, z: 10, dir: 1 }; enc.m[1] = { x: 12, z: 10, dir: -1 }; // the rinser faces back: its conveyor loops round its operator side
+  const vE = F.validate(job, enc); if (!/walk/.test(failing(vE)) || !vE.bad.use[1] || vE.links[0].kind !== 'loop') fails.push('machine fenced in by its conveyor: ' + failing(vE));
+  // a route you pick is kept (the third U-turn after the filler, 2 m wider), and is checked like any other
+  const vX = F.validate(job, Object.assign(JSON.parse(JSON.stringify(sug)), { r: [-1, -1, 2, -1, -1, -1] }));
+  if (vX.links[2].pick !== 2 || vX.links[2].auto || vX.links[2].kind !== 'uturn' || vX.links[2].len !== 13 || !vX.ok) fails.push('a picked route: ' + JSON.stringify(vX.links[2]));
+  check(G, 'layout checks catch problems', !fails.length, fails.length ? fails.join('; ') : 'machines on top of each other, outside the area, one missing, a machine fenced in by its own conveyor; a picked route is kept');
+  // saved layouts
+  const nl = F.normLayout({ v: 3, m: [{ x: '4.4', z: 7, dir: -1 }, null, 'x', { x: 1e9, z: 2, dir: 1 }, { x: 2, z: 3, dir: 5 }], r: [2, -7, 'a', 99] }, 7);
+  const nlOK = nl && nl.m.length === 7 && nl.m[0].x === 4 && nl.m[0].dir === -1 && nl.m[1] === null && nl.m[2] === null && nl.m[3] === null && nl.m[4].dir === 1 && nl.m[6] === null && nl.r.join() === '2,-1,-1,-1,-1,-1'
+    && F.normLayout('junk', 7) === null && F.normLayout({ m: [] }, 0) === null;
+  const kept = F.norm(Object.assign({}, job, { plan: sug, layout: sug })), dropped = F.norm(Object.assign({}, job, { plan: 'x', layout: { m: 'y' } }));
+  check(G, 'saved layout clean-up', nlOK && eq(kept.plan, sug) && eq(kept.layout, sug) && !('plan' in dropped) && !('layout' in dropped), nlOK ? 'bad numbers, directions and route picks fixed; junk layouts dropped' : JSON.stringify(nl));
+  const rowOf = f => F.readout(f).find(r => r[0] === 'Layout')[1];
+  const planned = Object.assign({}, job, { plan: sug }), builtJ = Object.assign({}, job, { plan: sug, layout: sug }), changedJ = Object.assign({}, job, { plan: with1(6, null), layout: sug });
+  check(G, 'layout on the HUD', rowOf(job) === 'Not planned yet' && rowOf(planned) === 'Planned, not built yet' && rowOf(builtJ) === 'Built' && rowOf(changedJ) === 'Built, changes planned', [job, planned, builtJ, changedJ].map(rowOf).join(' / '));
+  // the built line: the bottling machines, on your floor plan, with your conveyors
+  const half = F.norm(Object.assign({}, job, { size: '500', layout: sug })), MS = F.machines(half), LN = MS[0] && MS[0].line;
+  const placeOK = MS.length === 7 && MS.every((m, i) => m.id === 'f' + (i + 1) && m.origin[0] === sug.m[i].x && m.origin[1] === sug.m[i].z && m.rot === (sug.m[i].dir > 0 ? 0 : Math.PI) && m.line === LN && P.faults.PARTS[m.id]);
+  // products stay on a belt: every point along the line is over a machine's belt or a link conveyor
+  const onBelt = (x, z) => sug.m.some(q => { const r = F.rectW(q, [0, 5, -0.62, 0.62]); return x >= r[0] - 0.01 && x <= r[1] + 0.01 && z >= r[2] - 0.01 && z <= r[3] + 0.01; })
+    || vs.links.some(k => F.segs(k.pts).some(([u, w]) => { const r = F.segRect(u, w, 0.46); return x >= r[0] && x <= r[1] && z >= r[2] && z <= r[3]; }));
+  let off = 0, pts = 0;
+  for (let x = 0; x <= LN.x1; x += 0.25) { const w = P.PACK.lineToWorld(LN, x); pts++; if (!onBelt(w.x, w.z)) off++; }
+  check(G, 'built line', placeOK && !off && LN.size === 500 && MS[2].sim.sizeSel === 500 && Math.abs(LN.x1 - (7 * 5 + lens.reduce((a, b2) => a + b2, 0))) < 1e-6,
+    `${MS.map(m => m.id).join(' ')}, line ${LN.x1} m, ${pts - off} of ${pts} points along it over a belt, filler recipe ${MS[2].sim.sizeSel} mL`);
+  // and it runs: start it, 300 s, cases on pallets and nothing bad (the same programs as the bottling plant)
+  P.seed(11);
+  for (const m of MS) { m.plc = new P.PLC(); m.plc.load(m.good); m.loto = { power: true }; }
+  const FL = P.faults;
+  for (let i = 0; i < 30000; i++) {
+    const t = i / 100;
+    for (const x of MS) { x.sim.startHeld = t > 0.5 && t < 0.8; x.sim.resetHeld = false; }
+    for (const x of MS) { x.plc.setInputs(FL.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(P.lx.ai(x.sim)); x.plc.scan(10); x.sim.applyOutputs(FL.elecOut(x, x.plc.out())); x.sim.setAO(x.plc.AO); x.sim.step(0.01); }
+    for (const x of MS) x.sim.events.length = 0;
+  }
+  const cnt = BT2.counters(MS[6]), inc = MS.reduce((a, x) => a + (x.sim.incidents || 0), 0);
+  check(G, 'built line runs', cnt.a >= 8 && !cnt.bad && !inc, `${cnt.a} good cases in 300 s, ${cnt.bad} bad, ${inc} incidents, OEE ${Math.round(LN.oee().oee * 100)}%`);
 };

@@ -4,7 +4,8 @@
 // machine HMI, the cabinet (its 24 V, Safety and 480 V views), the prints (with the safety sheet), the test timeline and live trend
 // (a failing starter program), and the programming terminal; press the
 // E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Then your own factory
-// (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload. Then the player's technician
+// (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload; the layout planner (plan,
+// drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -17,7 +18,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -221,6 +222,123 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = first.plant === 'factory' && first.n === 0 && !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  factory    empty hall, job ${job ? job.rate + ' a shift' : 'not saved'}, aims ${Object.values(aims).join('/')}${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // your factory, Part 1 (factoryplan.js): plan a line, drag, keys, a route, the 3D look, Build it; the line stands in the hall,
+  // has the right walls to walk into, starts from the central HMI and runs; a changed plan shows as ghosts; clearing the job
+  if (part('plan')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    await p.click('#plan-line'); await p.waitForTimeout(500);
+    const S = () => p.evaluate(() => { const s = PLCF.factoryPlan.state(); return { L: JSON.parse(JSON.stringify(s.layout)), ok: s.v.ok, sel: s.sel, open: PLCF.factoryPlan.isOpen(), fail: s.v.checks.filter(c => !c.ok).map(c => c.id) }; });
+    const s0 = await S();
+    if (!s0.open || s0.L.m.some(Boolean)) notes.push('the planner did not open on an empty floor: ' + JSON.stringify(s0));
+    await p.screenshot({ path: path.join(OUT, 'plan-empty.png') });
+    let s1 = null, s2 = null, s3 = null, s4 = null;
+    await step('plan a line', async () => {
+      await p.click('[data-pick="0"]'); await p.waitForTimeout(150);
+      const one = await S(); if (!one.L.m[0] || one.sel !== 0) notes.push('tapping a machine in the list did not place it');
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300); // two taps: it replaces the plan
+      s1 = await S();
+      // drag the palletizer 2 m east on the plan
+      const at = (x, z) => p.evaluate(([x, z]) => { const svg = document.querySelector('#fp-svg'), q = svg.createSVGPoint(); q.x = x; q.y = z; const r = q.matrixTransform(svg.getScreenCTM()); return [r.x, r.y]; }, [x, z]);
+      const q7 = s1.L.m[6], [ax, ay] = await at(q7.x + 2.5, q7.z), [bx, by] = await at(q7.x + 4.5, q7.z);
+      await p.mouse.move(ax, ay); await p.mouse.down(); for (let k = 1; k <= 8; k++) { await p.mouse.move(ax + (bx - ax) * k / 8, ay + (by - ay) * k / 8); await p.waitForTimeout(30); } await p.mouse.up(); await p.waitForTimeout(200);
+      s2 = await S();
+      // keys: back 2 m with the arrows, turn round twice (R), then another route for the U-turn into the capper
+      await p.keyboard.press('ArrowLeft'); await p.keyboard.press('ArrowLeft'); await p.keyboard.press('r'); await p.waitForTimeout(100);
+      const turned = await S(); await p.keyboard.press('r'); await p.waitForTimeout(100);
+      s3 = await S();
+      if (turned.L.m[6].dir !== -1 || turned.L.m[6].x !== q7.x + 5) notes.push('R did not turn the palletizer round: ' + JSON.stringify(turned.L.m[6]));
+      await p.click('[data-pick="3"]'); await p.waitForTimeout(150);
+      await p.click('[data-route="2"]'); await p.waitForTimeout(200);
+      s4 = await S();
+      await p.screenshot({ path: path.join(OUT, 'plan-pc.png') });
+    });
+    if (!s1 || !s1.ok || s1.L.m.filter(Boolean).length !== 7) notes.push('the suggested layout: ' + JSON.stringify(s1 && s1.fail));
+    if (!s2 || s2.L.m[6].x !== s1.L.m[6].x + 2 || s2.L.m[6].z !== s1.L.m[6].z || s2.sel !== 6) notes.push('drag: ' + JSON.stringify(s2 && s2.L.m[6]));
+    if (!s3 || JSON.stringify(s3.L.m) !== JSON.stringify(s1.L.m)) notes.push('arrows and R did not bring it back: ' + JSON.stringify(s3 && s3.L.m[6]));
+    if (!s4 || s4.L.r[2] !== 1 || !s4.ok) notes.push('other route: ' + JSON.stringify(s4 && { r: s4.L.r, fail: s4.fail }));
+    const saved = await p.evaluate(() => JSON.stringify(PLCF.game.save.factory.plan));
+    if (!s4 || saved !== JSON.stringify(s4.L)) notes.push('the plan is not saved as you go');
+    await step('plan in 3D', async () => {
+      await p.click('#fp-3d'); await p.waitForTimeout(1800);
+      const g = await p.evaluate(() => ({ peek: PLCF.factoryPlan.peeking(), ghosts: PLCF.game.scene.planG ? PLCF.game.scene.planG.children.length : 0, mode: PLCF.game.scene.mode }));
+      await p.screenshot({ path: path.join(OUT, 'plan-3d.png') });
+      if (!g.peek || g.ghosts < 7 * 7 || g.mode !== 'orbit') notes.push('3D look: ' + JSON.stringify(g));
+      await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+      if (await p.evaluate(() => PLCF.factoryPlan.peeking() || !PLCF.factoryPlan.isOpen())) notes.push('Escape did not go back to the plan');
+    });
+    // phone size
+    await step('plan phone', async () => {
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
+      await p.screenshot({ path: path.join(OUT, 'plan-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    // Build it: the game reloads with the line in the hall
+    if (await p.evaluate(() => document.querySelector('#fp-build').disabled)) { console.log(`FAIL  browser  plan       Build it is off: ${notes.join('; ')} ${JSON.stringify((await S()).fail)} ${errs.slice(e0).join(' | ')}`); await b.close(); process.exit(1); }
+    await p.click('#fp-build');
+    // the toast comes once the game has reloaded: watch for it
+    const seen = new Set();
+    for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /Your line is built/.test(t))) break; }
+    await p.waitForTimeout(800);
+    const built = await p.evaluate(() => {
+      const G = PLCF.game, F = PLCF.FACTORY, f = G.save.factory, v = F.validate(f, f.layout), want = F.blocksFor(v.layout.m, v.links, v.cat, true), have = G.scene.obstacles;
+      const near = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 0.06);
+      return { ids: G.MACHINES.map(m => m.id).join(' '), r: f.layout.r.join(), line: !!G.LINE, menu: !!PLCF.menuOpen,
+        desk: G.scene.clickables.filter(o => o.userData.action === 'hmicentral').length, missing: want.filter(w => !have.some(h => near(w, h))).length, extra: have.filter(h => !want.some(w => near(w, h))).length,
+        row: F.readout(f).find(r => r[0] === 'Layout')[1], ghosts: !!G.scene.planG };
+    });
+    if (built.ids !== 'f1 f2 f3 f4 f5 f6 f7' || !built.line || built.menu || built.r !== '-1,-1,1,-1,-1,-1') notes.push('after Build it: ' + JSON.stringify(built));
+    if (![...seen].some(t => /Your line is built/.test(t))) notes.push('no toast after building: ' + [...seen].join(' | '));
+    if (built.desk !== 1) notes.push('central HMI desks: ' + built.desk);
+    if (built.missing || built.extra) notes.push(`walk blocks: ${built.missing} the planner has and the 3D hall does not, ${built.extra} the other way`);
+    if (built.row !== 'Built' || built.ghosts) notes.push('layout row ' + built.row + (built.ghosts ? ', ghosts still showing' : ''));
+    // the central HMI starts the line; 2 game minutes
+    let made = null;
+    await step('run your line', async () => {
+      await p.evaluate(() => { PLCF.game.setMode('walk'); PLCF.game.scene.setThird(false); const H = PLCF.FACTORY.HALL; Object.assign(PLCF.game.scene.player, { x: H.desk.x + 1.4, z: H.desk.z, yaw: Math.PI / 2, pitch: -0.2 }); }); await p.waitForTimeout(900);
+      const aim = await p.evaluate(() => { const f = PLCF.game.scene.focus; return f ? f.userData.action : null; });
+      if (aim !== 'hmicentral') notes.push('at the control desk the crosshair is on ' + aim);
+      await p.screenshot({ path: path.join(OUT, 'plan-desk.png') });
+      await p.evaluate(() => PLCF.game.scene.setThird(true));
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.screenshot({ path: path.join(OUT, 'plan-hmi.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults;
+        for (let i = 0; i < 12000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        for (const m of M) m.sim.events.length = 0;
+        const s = PLCF.game.LINE.stats; return { made: s.made, bad: s.bad, onLine: PLCF.game.LINE.items.length, recipe: M[2].sim.sizeSel };
+      });
+      if (!(made.made > 40) || made.bad || !(made.onLine > 20)) notes.push('the line run: ' + JSON.stringify(made));
+      await p.evaluate(() => { const g = PLCF.game; g.setMode('orbit'); g.scene.goal = g.scene.hallGoal(); }); await p.waitForTimeout(2500);
+      await p.screenshot({ path: path.join(OUT, 'plan-built-3d.png') });
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.byId('f3'))); await p.waitForTimeout(400); await p.evaluate(() => PLCF.hmi.close());
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('f3'))); await p.waitForTimeout(400); await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.byId('f3'))); await p.waitForTimeout(600); await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    // change the plan after building: the HUD says so, and the plan shows in the hall as ghosts
+    const changed = await step('change the plan', async () => {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('[data-pick="6"]'); await p.keyboard.press('ArrowRight'); await p.waitForTimeout(150);
+      await p.click('#fp-close'); await p.waitForTimeout(300);
+      const c = await p.evaluate(() => ({ row: PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Layout')[1], ghosts: !!PLCF.game.scene.planG, n: PLCF.game.MACHINES.length }));
+      if (c.row !== 'Built, changes planned' || !c.ghosts || c.n !== 7) notes.push('after changing the plan: ' + JSON.stringify(c));
+    });
+    // clearing the job takes the line off the floor
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-clear'); await p.click('#fc-clear'); await p.waitForTimeout(3500);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, ghosts: !!PLCF.game.scene.planG }));
+      if (c.n || c.job || c.ghosts) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  plan       planned, dragged, built ${built.ids}, ${made ? `made ${made.made}, ${made.onLine} on the line, ${made.recipe} mL` : 'not run'}${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

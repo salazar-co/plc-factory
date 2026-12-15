@@ -33,6 +33,7 @@
     if (action === 'jobboard') open('job');
     else if (action === 'msb') open('msb');
     else if (action === 'compressor') open('air');
+    else if (action === 'plan' && P.factoryPlan) P.factoryPlan.open();
   }
   const bar = (tag, title) => `<div class="fc-bar"><b>${tag}</b><span>${esc(title)}</span><span class="sp"></span><button id="fc-close" class="primary">Close</button></div>`;
 
@@ -45,7 +46,7 @@
     const rates = p.rates.map(r => { const t = F.rateText(p, r); return card('fc-rate', r, r === +d.rate, `<b>${esc(t.head)}</b><small>${esc(t.sub)}</small>${t.note ? `<small class="fc-note">${esc(t.note)}</small>` : ''}`); }).join('');
     const steps = F.steps(d).map((s, i) => `<li><b>${i + 1}. ${esc(s.name)}</b> <span>${esc(s.does || '')}</span>${s.built ? ' <em>built</em>' : ''}</li>`).join('');
     return bar('JOB', job ? job.name : 'Your factory') + `<div class="fc-body"><div class="fc-in">
-      <p class="fc-lead">${job ? 'This is the job your factory is built for. You can change it until there are machines on the floor.' : 'An empty hall with power and a compressor room. First decide what it makes and how many a shift: the whole line is built for that.'}</p>
+      <p class="fc-lead">${job ? 'This is the job your factory is built for. ' + (job.layout ? 'Your line is on the floor: the bottle size and the target can still change.' : 'Next, plan the line: where each machine stands and how the conveyors join them.') : 'An empty hall with power and a compressor room. First decide what it makes and how many a shift: the whole line is built for that.'}</p>
       <h3>Name</h3><input id="fc-name" maxlength="40" value="${esc(d.name)}" autocomplete="off" aria-label="Factory name">
       <h3>What it makes</h3><div class="fc-grid">${prods}</div>
       ${sizes ? `<h3>Bottle size</h3><div class="fc-grid">${sizes}</div>` : ''}
@@ -53,7 +54,7 @@
       <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
       <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
       <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
-      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button><button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
     </div></div>`;
   }
   function bindJob() {
@@ -67,10 +68,14 @@
     $('#fc-name').oninput = e => { draft.name = e.target.value; };
     $('#fc-save').onclick = save;
     $('#fc-cancel').onclick = close;
+    const pl = $('#fc-plan'); if (pl) pl.onclick = () => { close(); P.factoryPlan.open(); };
     const c = $('#fc-clear');
     if (c) c.onclick = () => {
-      if (!c.dataset.armed) { c.dataset.armed = 1; c.textContent = 'Tap again to clear the job'; setTimeout(() => { if (c.isConnected) { delete c.dataset.armed; c.textContent = 'Clear the job'; } }, 3000); return; }
-      const g = G(); delete g.save.factory; g.persist(); changed(); close();
+      const g = G(), onFloor = g.MACHINES.length > 0;
+      if (!c.dataset.armed) { c.dataset.armed = 1; c.textContent = onFloor ? 'Tap again: your line comes off the floor too' : 'Tap again to clear the job'; setTimeout(() => { if (c.isConnected) { delete c.dataset.armed; c.textContent = 'Clear the job'; } }, 3000); return; }
+      delete g.save.factory; g.persist(); changed(); close();
+      if (P.factoryPlan) P.factoryPlan.ghosts();
+      if (onFloor) { try { sessionStorage.setItem('plcfactory.boot', 'play'); } catch (e) { /* ignore */ } g.toast('Job cleared. Taking your line off the floor…'); setTimeout(() => location.reload(), 300); return; }
       g.toast('Job cleared. The job board is blank again.');
     };
   }
@@ -79,7 +84,10 @@
     const job = F.norm(Object.assign({}, old || {}, draft, { created: (old && old.created) || now, changed: now }));
     g.save.factory = job; g.persist(); changed(); close();
     const p = F.product(job.product);
-    g.toast(`${job.name}: ${job.rate.toLocaleString('en-US')} ${p.units} a shift, takt time ${F.fmtS(F.takt(job))} s. ${old ? 'Job updated.' : 'The job is on the board.'}`, 'ok');
+    // a line on the floor changes over to the new bottle size (the central HMI's recipe does the same)
+    const swap = g.LINE && g.MOD && g.MOD.changeover && old && old.size !== job.size && job.size !== 'both';
+    if (swap) g.MOD.changeover(g.LINE, +job.size);
+    g.toast(`${job.name}: ${job.rate.toLocaleString('en-US')} ${p.units} a shift, takt time ${F.fmtS(F.takt(job))} s. ${old ? 'Job updated.' + (swap ? ` The line's recipe is now ${F.sizeLabel(job)}.` : '') : 'The job is on the board. Next, plan the line.'}`, 'ok');
   }
   // The job board in the hall shows the job
   function changed() { const g = G(); if (g.scene && g.scene.refreshBoard) g.scene.refreshBoard(g.save.factory || null); }

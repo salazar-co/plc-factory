@@ -362,6 +362,40 @@
     const a = this.camera.aspect || 1;
     return { theta: 0.3, phi: 0.9, radius: Math.min(58, 34 * Math.max(1, 1.5 / a)), target: new THREE.Vector3((H.build.x0 + H.build.x1) / 2, 0, (H.build.z0 + H.build.z1) / 2 - 1) };
   };
+  // ---------- Part 1: the line you are planning, as see-through ghosts on the floor ----------
+  // v is FACTORY.validate(): machines (body, panel, laptop, zone lines) in blue, or red when they are in the way of
+  // something; link conveyors in grey (red when in the way); a red post at anything you can't walk up to.
+  const ghostMat = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, depthWrite: false });
+  S3.prototype.showPlan = function (v) {
+    this.clearPlan();
+    if (!v) return;
+    const g = this.planG = new THREE.Group(); g.name = 'plan'; this.scene.add(g);
+    const mats = this.planMats || (this.planMats = { body: ghostMat(0x4da3ff, 0.32), bad: ghostMat(0xff4d4d, 0.42), panel: ghostMat(0xd5dde4, 0.38), belt: ghostMat(0xb7c2cc, 0.42),
+      beltBad: ghostMat(0xff6b6b, 0.5), zone: ghostMat(0xffd23f, 0.85), post: ghostMat(0xff3030, 0.75) });
+    const slab = (r, y0, y1, m) => { const b = new THREE.Mesh(new THREE.BoxGeometry(r[1] - r[0], y1 - y0, r[3] - r[2]), m); b.position.set((r[0] + r[1]) / 2, (y0 + y1) / 2, (r[2] + r[3]) / 2); b.renderOrder = 2; g.add(b); return b; };
+    v.layout.m.forEach((q, i) => {
+      if (!q) return;
+      const bad = !!v.bad.m[i], z = F.zoneW(q);
+      slab(F.rectW(q, [0, 5, -0.62, 0.62]), 0, 1.0, bad ? mats.bad : mats.body);
+      slab(F.rectW(q, [3.8, 5, 0.9, 2.15]), 0, 1.9, bad ? mats.bad : mats.panel);
+      slab(F.rectW(q, [2.13, 2.67, 2.15, 2.55]), 0, 1.0, mats.panel);
+      for (const r of [[z[0], z[1], z[2], z[2] + 0.08], [z[0], z[1], z[3] - 0.08, z[3]], [z[0], z[0] + 0.08, z[2], z[3]], [z[1] - 0.08, z[1], z[2], z[3]]]) slab(r, 0.005, 0.02, bad ? mats.bad : mats.zone);
+      const lab = K.labelSprite((i + 1) + ': ' + v.cat[i].name, bad ? 'in the way of something' : q.dir > 0 ? 'faces east' : 'faces west');
+      const [cx, cz] = F.toW(q, 2.5, 0); lab.position.set(cx, 3.2, cz); lab.scale.multiplyScalar(4.5); g.add(lab);
+      for (const [, wx, wz] of v.bad.use[i] || []) slab([wx - 0.12, wx + 0.12, wz - 0.12, wz + 0.12], 0, 2.2, mats.post);
+    });
+    v.links.forEach((k, i) => {
+      if (!k) return;
+      for (const [a, b] of F.segs(k.pts)) slab(F.segRect(a, b, 0.42), 0.55, 0.95, v.bad.link[i] ? mats.beltBad : mats.belt);
+    });
+  };
+  S3.prototype.clearPlan = function () {
+    if (!this.planG) return;
+    this.scene.remove(this.planG);
+    this.planG.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.isSprite && o.material.map) { o.material.map.dispose(); o.material.dispose(); } });
+    this.planG = null;
+  };
+
   // Every frame: in the overview, walls between the camera and the hall drop to a low stub (a doll's house view)
   S3.prototype.facUpdate = function () {
     const orbit = this.mode === 'orbit', cam = this.camera.position;

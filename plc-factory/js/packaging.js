@@ -480,10 +480,12 @@
     turns: { 2: [[EAST, 0], [EAST + 1, 0], [EAST + 1, ROW], [EAST, ROW]], 4: [[WEST, ROW], [WEST - 1, ROW], [WEST - 1, 2 * ROW], [WEST, 2 * ROW]] },
     link: LINK, bounds: [-8, EAST + 6, -4.6, 2 * ROW + 6] };
   // Line coordinate -> world position and heading (yaw 0 = travelling east)
+  // (a line can bring its own floor plan in opts.plan: your own factory's layout, step 6)
   function lineToWorld(line, x) {
-    const s = line.sectionAt(x) || line.stations[line.stations.length - 1], i = s.idx, [ox, oz, r] = PLAN.place[i], lx = x - s.x0;
-    if (lx <= K.SEC || !PLAN.turns[i]) return r ? { x: ox - lx, z: oz, yaw: Math.PI } : { x: ox + lx, z: oz, yaw: 0 };
-    let d = lx - K.SEC; const P = PLAN.turns[i];
+    const PL = (line.opts && line.opts.plan) || PLAN;
+    const s = line.sectionAt(x) || line.stations[line.stations.length - 1], i = s.idx, [ox, oz, r] = PL.place[i], lx = x - s.x0;
+    if (lx <= K.SEC || !PL.turns[i]) return r ? { x: ox - lx, z: oz, yaw: Math.PI } : { x: ox + lx, z: oz, yaw: 0 };
+    let d = lx - K.SEC; const P = PL.turns[i];
     for (let k = 0; k < P.length - 1; k++) {
       const [ax, az] = P[k], [bx, bz] = P[k + 1], L = Math.hypot(bx - ax, bz - az);
       if (d <= L || k === P.length - 2) { const f = Math.min(1, d / L); return { x: ax + (bx - ax) * f, z: az + (bz - az) * f, yaw: Math.atan2(-(bz - az), bx - ax) }; }

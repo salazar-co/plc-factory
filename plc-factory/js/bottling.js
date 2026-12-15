@@ -401,11 +401,17 @@
   const LOADS = t => [{ k: 'K1', ol: 'OL1', load: 'M1', what: NAMES[t].toUpperCase() + ' CONVEYOR', rating: '0.25 kW  FLA 0.8 A', out: 'O:0/0' }]
     .concat(t === 'palletizer' ? [{ k: 'K2', ol: 'OL2', load: 'M2', what: 'PALLET CONVEYOR', rating: '0.55 kW', out: 'O:0/2' }] : []);
   const PLAN = PK.PLAN;
-  function machines() {
-    const line = new PK.Line(TYPES, Object.assign({ ext: PLAN.ext }, LINE));
-    line.size = 1000;
-    return TYPES.map((t, i) => ({ id: 'b' + (i + 1), kind: 'station', st: t, mod: 'bottling', name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [PLAN.place[i][0], PLAN.place[i][1]], rot: PLAN.place[i][2], turn: PLAN.turns[i] || null, link: PLAN.turns[i] ? 0 : (PLAN.ext[i] || 0),
+  // The plant's line. Your own factory (step 6) builds the same machines on its own floor plan: o.plan (place, ext, turns,
+  // like PLAN), o.prefix for the ids (f1..f7), o.size (500 or 1000 mL) and o.lineName for the signs.
+  function machines(o) {
+    o = o || {};
+    const plan = o.plan || PLAN;
+    const line = new PK.Line(TYPES, Object.assign({ ext: plan.ext }, LINE, o.plan ? { plan } : {}));
+    line.size = o.size || 1000;
+    const M = TYPES.map((t, i) => ({ id: (o.prefix || 'b') + (i + 1), kind: 'station', st: t, mod: 'bottling', lineName: o.lineName || null, name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [plan.place[i][0], plan.place[i][1]], rot: plan.place[i][2], turn: plan.turns[i] || null, link: plan.turns[i] ? 0 : (plan.ext[i] || 0),
       io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' }));
+    if (o.size) changeover(line, o.size); // the filler's recipe matches the bottles on the line
+    return M;
   }
   // Changeover: the line runs one bottle size at a time (set on the central HMI)
   function changeover(line, size) { line.size = size; const f = line.stations.find(s => s.type === 'filler'); if (f) f.sizeSel = size; }

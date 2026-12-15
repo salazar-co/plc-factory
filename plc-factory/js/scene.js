@@ -125,7 +125,8 @@
       if (this.fac && this.buildFactory) this.buildFactory(); else this.buildWorld();
       this.third = (() => { try { return localStorage.getItem('plcfactory.view') !== 'first'; } catch (e) { return true; } })();
       this.tech = this.buildTech(); this.camDist = 3.0;
-      if (machines[0] && !this.fac) this.controlRoom(machines[0]);
+      // the control room with the central HMI (your own factory puts its control desk in the west aisle, once its line is built)
+      if (machines[0]) this.controlRoom(machines[0], this.fac && root.PLCF.FACTORY ? root.PLCF.FACTORY.HALL.desk : null);
       for (const m of machines) this.views.push(m.kind === 'sorter' ? this.buildSorter(m) : m.kind === 'palletizer' ? this.buildPalletizer(m) : m.kind === 'mixer' ? this.buildMixer(m) : m.kind === 'labeler' ? this.buildLabeler(m) : m.kind === 'wrapper' ? this.buildWrapper(m) : m.kind === 'custom' ? this.buildCustom(m) : m.kind === 'station' ? this.buildStation(m) : this.buildConveyor(m));
       this.bindInput();
       const ro = new ResizeObserver(() => this.resize()); ro.observe(host); this.resize();
@@ -180,8 +181,8 @@
     }
 
     // Control room desk with the central HMI (plant overview)
-    controlRoom(m0) {
-      const g = new THREE.Group(); at(g, -7.0, 0, 2.6); this.scene.add(g);
+    controlRoom(m0, pos) {
+      const g = new THREE.Group(); at(g, pos ? pos.x : -7.0, 0, pos ? pos.z : 2.6); this.scene.add(g);
       const desk = mat(0x4a4f55, { roughness: 0.7 }), dark = mat(0x23282d);
       g.add(at(box(0.8, 0.06, 1.8, desk), 0, 0.78, 0)); g.add(at(box(0.7, 0.75, 1.7, dark), -0.05, 0.38, 0));
       [-0.45, 0.45].forEach(dz => {
@@ -1101,7 +1102,7 @@
       const steel = mat(0x7f8f9d, { metalness: 0.5, roughness: 0.45 }), dark = mat(0x30353a, { metalness: 0.3 }), yel = mat(0xe0a800, { metalness: 0.3 });
       const fr = this.frame(g, 0, 5, [0.3, 2.5, 4.7]);
       const fan = this.motor(g, 0.5, -0.98);
-      this.titleLabel(g, m.name, { bottling: 'Level 2 bottling line', bakery: 'Level 3 bread line', carparts: 'Level 5 bracket line' }[m.mod] || 'Level 1 packaging line', 2.5, 2.9, -1.2);
+      this.titleLabel(g, m.name, m.lineName || { bottling: 'Level 2 bottling line', bakery: 'Level 3 bread line', carparts: 'Level 5 bracket line' }[m.mod] || 'Level 1 packaging line', 2.5, 2.9, -1.2);
       const stack = this.stackLight(g, 4.4, -0.75, [0x22dd55, 0xffaa00, 0xff2a2a], 'O:0/5 to O:0/7');
       const btn = this.pushbuttons(g, m, 0.6, 1.3, T === 'oven' ? 'START I:0/0, STOP I:0/1 (RESET also resets FSG1)' : T === 'press' ? 'START I:0/0, STOP I:0/1, RESET I:0/5' : 'START I:0/0, STOP I:0/1', T === 'oven' || T === 'press');
       const cab = this.cabinet(g, m, 4.6, 1.5, -Math.PI / 2, false, PLANT_CAB);
@@ -1380,7 +1381,8 @@
         const legs = []; for (let x = 0.4; x < L; x += 1.6) legs.push(x);
         turnTex.push(this.frame(sg, k ? -0.45 : 0, L + (k < m.turn.length - 2 ? 0.45 : 0), legs).tex);
         this.obstacles.push([Math.min(ax, bx) - 0.45, Math.max(ax, bx) + 0.45, Math.min(az, bz) - 0.45, Math.max(az, bz) + 0.45]);
-        if (k === 1) this.label(sg, 'Turn conveyor', 'to the next row', L / 2, 1.6, 0);
+        const tl = m.turnLabel; // your own factory's link conveyors say how long they are and how many they hold
+        if (tl ? k === tl[2] : k === 1) this.label(sg, tl ? tl[0] : 'Turn conveyor', tl ? tl[1] : 'to the next row', L / 2, 1.6, 0);
       }
       const tex = boxTexture(false), caseMat = [0, 1, 2].map(i => new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color().setHSL(0.09, 0.35, 0.6 + i * 0.05), roughness: 0.85 }));
       const caseGeo = new THREE.BoxGeometry(K.L - 0.01, 0.34, 0.42), tapeGeo = new THREE.BoxGeometry(K.L, 0.01, 0.06), lblGeo = new THREE.PlaneGeometry(0.16, 0.12), wrapGeo = new THREE.BoxGeometry(K.L + 0.02, 0.36, 0.44);

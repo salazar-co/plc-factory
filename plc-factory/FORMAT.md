@@ -17,9 +17,10 @@ This is the reference for reimplementing the game's PLC in another engine (Unrea
 | `js/trace.js` | Test timeline recorder: every signal of a work order test, scan by scan, the replay of the PLC at any scan, where the failed check went wrong | plc.js |
 | `js/ladder.js` | Ladder editor UI, and the read-only `LadderView` the timeline uses | plc.js |
 | `js/trend.js` | The terminal's Trends tab: the test timeline (chart, time bar, ladder at a moment) and the live trend (pens) | trace.js, ladder.js |
-| `js/factory.js` | Your own factory (step 6): the products, the job (what it makes, rate, takt time), the hall layout and where you use things, the main switchboard MSB-1 and its meter | nothing |
-| `js/factoryhall.js` | The factory hall in 3D (walls, line area grid, MSB-1, compressor room, docks, job board) | scene.js, factory.js |
+| `js/factory.js` | Your own factory (step 6): the products, the job (what it makes, rate, takt time), the hall layout and where you use things, the main switchboard MSB-1 and its meter; Part 1's line layout (routes, checks, the line plan, the stand-in machines) | bottling.js at run time |
+| `js/factoryhall.js` | The factory hall in 3D (walls, line area grid, MSB-1, compressor room, docks, job board), and a planned line as see-through ghosts | scene.js, factory.js |
 | `js/factoryui.js` | The factory's panels: the job, MSB-1 (meter, single-line drawing, feeders, arc flash label), the compressor room | factory.js |
+| `js/factoryplan.js` | The layout planner: the top-down plan of the hall, placing, moving, turning and linking the line's machines, the checks, Build it; the plan as ghosts in the 3D hall | factory.js, factoryhall.js |
 | `js/main.js` | Game loop, HUD, saving | everything |
 
 `plc.js`, `sim.js` and `workorders.js` run in Node too (`node -e "require('./js/workorders.js')"`), so they can be tested without a browser.
@@ -47,6 +48,38 @@ The job is saved per player in `save.factory`:
   (`press('factory', 'jobboard' | 'msb' | 'compressor', down)`); the 3D view and the tests both read them.
 - MSB-1: 480Y/277 V, 3 phase 4 wire, 60 Hz, fed by a 1000 kVA, 5.75 % transformer (1203 A, so a 1200 A main and bus;
   about 20 kA available fault current; 35 kA breakers), 12 spare feeder spaces for the machines you wire in Part 4.
+
+### The line layout (Part 1)
+
+`js/factoryplan.js` is the planner (`PLCF.factoryPlan.open()`, from the HUD's "Plan the line", the job panel, or
+`press('factory', 'plan')`): a top-down SVG of the hall in world metres, the side list of the line's machines in the
+product's order, the checks and notes, and "Build it". On a screen 1600 px wide or more the 3D hall shows beside it;
+otherwise "See it in 3D" swaps to the hall. The 3D hall shows the plan as see-through ghosts (`scene.showPlan(v)`,
+`clearPlan()` in factoryhall.js), and keeps showing a plan you have not built after you close the planner.
+
+Two layouts are saved in `save.factory`: `plan` (what the planner is working on, saved on every change) and `layout`
+(the line that is built). Both have the same shape:
+
+    { "v": 1, "m": [{ "x": -3, "z": 5, "dir": 1 }, ... one per line step, or null], "r": [-1, -1, 2, -1, -1, -1] }
+
+- `m[i]` places step i's machine. Every machine is a 5 m section in its own frame: the product comes in at local x 0 and
+  leaves at x 5 along z 0, and the operator side (buttons, laptop, panel, HMI) is local +z. `x, z` is where the product
+  comes in, on the 1 m grid; `dir` 1 faces east (local = world), -1 faces west (turned half round). Its zone (the yellow
+  lines) is local x 0.05..4.95, z -2.4..2.9 (`FACTORY.MACH`).
+- `r[i]` picks the route of the link conveyor from machine i to i + 1: an index into `FACTORY.routes(a, b)` (shortest
+  first: straight, jog, U-turn, loop; 90 degree turns only), or -1 for the shortest one that runs clear.
+- `FACTORY.validate(job, layout)` gives the links, the checks (all must pass to build: every machine placed, inside the
+  line area, nothing overlapping, and the walk check: from the door you can get within reach of every machine's START,
+  E-stop, disconnect, laptop, panel, HMI and what you refill, by the 3D view's own rules), notes, and `plan`, the line
+  plan for the line engine: `{ place: [[x, z, rot]], ext: { i: link length }, turns: { i: [[x, z] waypoints] } }`, the
+  same shape as a plant's `PLAN`. `FACTORY.normLayout()` cleans a saved layout; `FACTORY.suggest(job)` is a layout in an
+  S that passes every check.
+- Until you build your own machines (Part 2), the bottling plant's machines stand in, with their known-good programs:
+  `FACTORY.machines(job)` calls `BOTTLE.machines({ plan, prefix: 'f', size, lineName })`, so the ids are f1..f7 and their
+  saves never touch the bottling plant's. `PK.Line` takes `opts.plan` and `lineToWorld()` follows it, so products ride
+  your conveyors. The control desk with the central HMI stands at `HALL.desk` (x -6.6, z 15) once the line is built.
+- "Build it" writes `layout`, then the game reloads (`sessionStorage plcfactory.boot = play`) and main.js puts the
+  machines into `MACHINES`, as a plant module does.
 
 ## Game loop
 
