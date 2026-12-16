@@ -601,6 +601,12 @@ body.pppeek .views,body.pppeek .misc,body.pppeek .touchpad,body.pppeek #cross,bo
 .pp-port circle:not(.pp-phit){fill:#0d1317;stroke:#9fb0bd;stroke-width:.05}.pp-port{cursor:crosshair}.pp-port.used circle:not(.pp-phit){fill:#9fb0bd}
 .pp-port.can circle:not(.pp-phit){fill:#ffd23f;stroke:#fff;stroke-width:.06}.pp-port.fill circle:not(.pp-phit){fill:#3d79b8;stroke:#ffd23f;stroke-width:.07}.pp-port.fill.can circle:not(.pp-phit){fill:#ffd23f}
 .pp-tee{fill:#ffd23f;stroke:#fff;stroke-width:.05}
+.pp-hxf{fill:#45525c;stroke:#9fb0bd;stroke-width:.04}.pp-hxp{fill:#c9d2d9;stroke:#fff;stroke-width:.02}.pp-hxl{fill:none;stroke:#6f7c86;stroke-width:.015}
+.pp-hxw{stroke:#4da3ff;stroke-width:.07}.pp-tv{fill:#e8b800;stroke:#111;stroke-width:.02}
+.pp-eq.sel .pp-hxf{stroke:#ffd23f;stroke-width:.12}.pp-eq.bad .pp-hxf{stroke:#ff4d4d;stroke-width:.12}
+.pp-insul{fill:none;stroke:#f4f1e8;stroke-opacity:.32;stroke-linejoin:round;stroke-linecap:round}
+.ch-tf{fill:none;stroke:#c2930f;stroke-width:2}.ch-tx{fill:none;stroke:#4a9be0;stroke-width:2}.ch-stop{fill:#ffffff0f}
+.pd-iw{fill:none;stroke:#2b5f99;stroke-width:1.8}
 .pp-dest{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}.pp-dest button{min-height:38px;padding:3px 10px;font-size:13.5px}
 .pp-opt{display:flex;gap:8px;align-items:flex-start;padding:5px 2px;font-size:13.5px}.pp-opt input{margin-top:3px;width:18px;height:18px;flex:none}.pp-opt small{display:block;color:var(--mute)}
 .pp-pumps{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px}.pp-pumps button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;padding:5px 9px;min-height:46px}
@@ -653,6 +659,35 @@ body.appeek .views,body.appeek .misc,body.appeek .touchpad,body.appeek #cross,bo
 .pd-empty{stroke-dasharray:5 4;fill:#f4f1e8}.pd-room{fill:none;stroke:#1d2a33;stroke-width:1.2;stroke-dasharray:8 5}
 @media (max-height:520px){#ap-peek{top:8px}#apln .fp-bar{padding:4px 10px;gap:6px}#apln .fp-bar b{font-size:18px}#apln .fp-title{display:none}#apln .fp-bar button{min-height:34px;padding:3px 8px}#apln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#apln .fp-main{flex-direction:column}#apln .fp-map{flex:none;height:52vh}#apln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#apln .fp-title{display:none}}
+/* Your floor sump (step 6 Part 3c) */
+#spln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#spln[hidden]{display:none}
+body.spopen .views,body.spopen .readout,body.spopen .misc,body.spopen .touchpad,body.spopen #cross,body.spopen #prompt,body.spopen #lookhint,
+body.sppeek .views,body.sppeek .misc,body.sppeek .touchpad,body.sppeek #cross,body.sppeek #prompt,body.sppeek #lookhint{display:none!important}
+#sp-peek{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:47;display:flex;gap:10px;align-items:center;background:#0d1216ee;border:1px solid var(--y);border-radius:10px;padding:6px 8px 6px 14px;max-width:calc(100% - 20px);font-size:14px}
+#sp-peek[hidden]{display:none}#sp-peek button{white-space:nowrap;flex:none}
+#sp-svg,#sp-sec{flex:1;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+#sp-sec{background:#10171c;border-radius:6px}#sp-svg:focus-visible{outline:2px solid var(--y)}
+.sp-sc1{fill:#0d1317;stroke:#9fb0bd;stroke-width:.06}.pp-mach.sp-filler .pp-body{stroke:#ffd23f;stroke-width:.06}
+.sp-other{fill:#2a3238;stroke:#6f7c86;stroke-width:.03}.sp-otherlbl{fill:#9fb0bd;font:600 .28px Inter,system-ui,sans-serif}
+.sp-start{fill:#ffd23f;stroke:#111;stroke-width:.03}.sp-hint{fill:#ffd23f;font:600 .34px Inter,system-ui,sans-serif}
+.sp-trench{fill:none;stroke:#14181b;stroke-width:.26;stroke-linejoin:round}.sp-trench.bad{stroke:#8a2020}
+.sp-grate{fill:none;stroke:#9aa4ab;stroke-width:.18;stroke-dasharray:.03 .06;stroke-linejoin:round}
+.sp-disch{fill:none;stroke:#b0bac2;stroke-width:.09;stroke-dasharray:.3 .15;stroke-linejoin:round}.sp-disch.bad{stroke:#ff6b6b}
+.sp-lbl{fill:#cfd9e0;font:600 .3px Inter,system-ui,sans-serif}.sp-dlbl{fill:#b0bac2}.sp-tag{fill:#e9eef2;font:700 .32px Inter,system-ui,sans-serif}
+.sp-panel{fill:#d9dde0;stroke:#111;stroke-width:.03}.sp-panel.bad{fill:#ff6b6b}
+.sp-pitg{cursor:grab}.sp-pithit{fill:transparent}.sp-pit{fill:#5b5f60;stroke:#c9ced1;stroke-width:.06}.sp-hatch{fill:#b9c1c7;stroke:#e8b800;stroke-width:.06}.sp-pitg.bad .sp-pit{stroke:#ff4d4d;stroke-width:.12}
+.sp-earth{fill:#3a342c}.sp-well{fill:#151b1f}.sp-water{fill:#4a9be055}.sp-wall{fill:none;stroke:#c9ced1;stroke-width:.04}.sp-lid{fill:#b9c1c7}
+.sp-tin{fill:#151b1f;stroke:#9aa4ab;stroke-width:.02}.sp-tin.bad{stroke:#ff6b6b}.sp-grateline{stroke:#9aa4ab;stroke-width:.03;stroke-dasharray:.02 .03}.sp-slbl{fill:#cfd9e0;font:600 .075px Inter,system-ui,sans-serif}
+.sp-inlet{stroke:#ff6b6b;stroke-width:.012;stroke-dasharray:.04 .03}.sp-cover{stroke:#ffd23f;stroke-width:.012;stroke-dasharray:.04 .03}
+.sp-rail{stroke:#9aa4ab;stroke-width:.015}.sp-pump{fill:#2f4f6f;stroke:#c9ced1;stroke-width:.01}.sp-riser{fill:none;stroke:#8d969c;stroke-width:.05}
+.sp-valve{fill:#2f4f6f;stroke:#e9eef2;stroke-width:.01}.sp-valve.bad{fill:#ff6b6b}.sp-pumplbl{fill:#e9eef2;font:700 .07px Inter,system-ui,sans-serif}
+.sp-cable{stroke:#e9eef2;stroke-width:.008}.sp-float{cursor:ns-resize}.sp-fhit{fill:transparent}.sp-float.sel .sp-fhit{fill:#ffd23f1a}
+.sp-fball{fill:#e8b800;stroke:#111;stroke-width:.008}.sp-float.bad .sp-fball{fill:#ff6b6b}.sp-flead{stroke:#e8b80099;stroke-width:.008;stroke-dasharray:.02 .02}.sp-flbl{fill:#ffd23f;font:700 .08px Inter,system-ui,sans-serif}
+.sp-frow{display:flex;gap:6px;align-items:center;margin:4px 0}.sp-frow span{flex:1}.sp-frow small{display:block;color:var(--mute);font-size:11.5px}.sp-frow.sel{outline:1px solid var(--y);border-radius:6px;padding:2px 4px}
+.ch-run{fill:#4a9be0}.ch-limit{stroke:#ff6b6b;stroke-width:1.2;stroke-dasharray:4 3}
+@media (max-height:520px){#sp-peek{top:8px}#spln .fp-bar{padding:4px 10px;gap:6px}#spln .fp-bar b{font-size:18px}#spln .fp-title{display:none}#spln .fp-bar button{min-height:34px;padding:3px 8px}#spln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#spln .fp-main{flex-direction:column}#spln .fp-map{flex:none;height:52vh}#spln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#spln .fp-title{display:none}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -742,11 +777,13 @@ body.appeek .views,body.appeek .misc,body.appeek .touchpad,body.appeek #cross,bo
   <script src="js/machinekit.js"></script>
   <script src="js/piping.js"></script>
   <script src="js/air.js"></script>
+  <script src="js/sump.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
 <script src="js/pipehall.js"></script>
 <script src="js/airhall.js"></script>
+<script src="js/sumphall.js"></script>
 <script src="js/ladder.js"></script>
 <script src="js/trend.js"></script>
 <script src="js/main.js"></script>
@@ -762,6 +799,7 @@ body.appeek .views,body.appeek .misc,body.appeek .touchpad,body.appeek #cross,bo
 <script src="js/machinebuilder.js"></script>
 <script src="js/pipeplan.js"></script>
 <script src="js/airplan.js"></script>
+<script src="js/sumpplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

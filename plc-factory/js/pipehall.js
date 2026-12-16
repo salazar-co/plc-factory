@@ -1,8 +1,10 @@
 /* PLC Factory - step 6, Part 3: your product piping in 3D. Tanks on legs with a sight glass, pumps by kind (base,
- * casing, motor and a Hand-Off-Auto switch on a post), sanitary tube (low runs on stands, high runs on hangers), valves
- * whose handles show open or shut, gauges whose needles read the live pressure, and ISA tags on labels. Hand valves,
- * the pump switches and the tanks work through cb.press('factory', 'pv:HV-101' | 'hoa:P-101' | 'tank:T-101'), which
- * factoryui.js passes to P.pipeHall.press(). The planner's "See it in 3D" shows a draft as see-through ghosts.
+ * casing, motor and a Hand-Off-Auto switch on a post), plate heat exchangers (Part 3c: frame, plate pack, tie bars, the
+ * ice water up to its mains with the control valve TV-1xx), sanitary tube (low runs on stands, high runs on hangers,
+ * insulated runs in a white jacket), valves whose handles show open or shut, gauges whose needles read the live
+ * pressure, temperature transmitters with a live display, and ISA tags on labels. Hand valves, the pump switches, the
+ * tanks and the ice-water valves work through cb.press('factory', 'pv:HV-101' | 'hoa:P-101' | 'tank:T-101' |
+ * 'tv:E-101'), which factoryui.js passes to P.pipeHall.press(). The planner's "See it in 3D" shows a draft as ghosts.
  * Adds buildPipes(), showPipeDraft(), clearPipeDraft(), pipeGoal() and pipeUpdate() to Scene3D.
  */
 (function (root) {
@@ -63,6 +65,13 @@
     const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t;
   }
   let HFACE = null;
+  // a temperature transmitter's display (each has its own, redrawn when the reading changes)
+  function tempFace() {
+    const c = document.createElement('canvas'); c.width = 128; c.height = 64; const g = c.getContext('2d');
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding;
+    const draw = txt => { g.fillStyle = '#0e1a12'; g.fillRect(0, 0, 128, 64); g.fillStyle = '#7dff9c'; g.textAlign = 'center'; g.font = '800 38px Barlow, sans-serif'; g.fillText(txt, 64, 46); t.needsUpdate = true; };
+    draw('--'); return { tex: t, draw };
+  }
 
   // ---------- Builders ----------
   function tankMesh(e, m, live) {
@@ -137,6 +146,50 @@
     const light = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), new THREE.MeshBasicMaterial({ color: 0x1f3a26 })); st.add(at(light, 0, hp[1] - 0.06, 0.045));
     return { g, knob, light, spin };
   }
+  // a plate heat exchanger; local frame: the fixed plate with all four connections at -x, the plate pack, the pressure
+  // plate and the support column toward +x; the drink's connections at -z, the ice water's at +z (it goes in at the
+  // bottom on a spool and up past the control valve, and comes out at the top: counterflow to the drink)
+  function hxMesh(e, m) {
+    const d = PI.HX[e.model], L = d.L, W0 = PI.HX_WATER, g = new THREE.Group(), fr = m.iron;
+    const along = (r, x0, x1, mm, y, z, seg) => { const c = cyl(r, r, Math.abs(x1 - x0), mm, seg || 14); c.rotation.z = Math.PI / 2; return at(c, (x0 + x1) / 2, y, z); };
+    g.add(at(box(0.07, 1.12, 0.52, fr), -L / 2 - 0.065, 0.66, 0));                       // the fixed plate
+    g.add(at(box(0.3, 0.04, 0.6, fr), -L / 2 - 0.065, 0.02, 0));                         // its foot
+    g.add(at(box(0.06, 1.06, 0.5, fr), L / 2 - 0.03, 0.65, 0));                          // the pressure plate
+    g.add(at(box(0.06, 1.3, 0.08, fr), L / 2 + 0.09, 0.65, 0)); g.add(at(box(0.2, 0.04, 0.24, fr), L / 2 + 0.09, 0.02, 0)); // support column
+    g.add(at(box(L + 0.22, 0.06, 0.05, m.dull), 0.02, 1.25, 0)); g.add(at(box(L + 0.22, 0.03, 0.04, m.dull), 0.02, 0.12, 0)); // carrying and guide bars
+    // the plate pack: corrugated stainless plates with their gaskets between
+    const x0 = -L / 2, x1 = L / 2 - 0.06;
+    g.add(at(box(x1 - x0, 0.9, 0.38, m.black), (x0 + x1) / 2, 0.64, 0));
+    const n = Math.max(6, Math.round((x1 - x0) / 0.024));
+    for (let i = 0; i < n; i++) g.add(at(box(0.012, 0.94, 0.4, m.steel), x0 + (i + 0.5) * (x1 - x0) / n, 0.64, 0));
+    // the tie bars that clamp the pack, with their nuts
+    for (const [y, z] of [[0.22, 0.235], [0.22, -0.235], [1.06, 0.235], [1.06, -0.235]]) {
+      g.add(along(0.012, -L / 2 - 0.13, L / 2 + 0.05, m.dull, y, z, 8));
+      for (const x of [-L / 2 - 0.115, L / 2 + 0.015]) g.add(at(box(0.03, 0.04, 0.04, m.dull), x, y, z));
+    }
+    // the connections on the fixed plate: drink in at the top, out at the bottom on its spool; ice water in at the bottom
+    // on its spool, out at the top; both ice-water lines rise to the mains, insulated, the supply through TV-1xx
+    const face = -L / 2 - 0.1, r = 0.024, ri = 0.045, xT = -L / 2 - W0.x1, xB = -L / 2 - W0.x0, top = W0.top;
+    const stub = (xa, y, z) => { g.add(along(r, face, xa, m.steel, y, z)); g.add(along(r * 1.6, face - 0.01, face - 0.05, m.steel, y, z)); };
+    stub(xT, W0.y1, -W0.z); stub(xB, W0.y0, -W0.z);
+    stub(xT, W0.y1, W0.z); stub(xB, W0.y0, W0.z);
+    const tvp = PI.tvAt(d);
+    const riser = (x, y0) => {
+      g.add(at(new THREE.Mesh(new THREE.SphereGeometry(ri, 12, 8), m.white), x, y0, W0.z));
+      const a = tube([x, y0, W0.z], [x, top, W0.z], ri, m.white); if (a) g.add(a);
+    };
+    riser(xT, W0.y1); riser(xB, W0.y0);
+    // TV-1xx on the supply riser: the valve body, a yoke and a diaphragm actuator out toward the aisle, its positioner,
+    // and a pointer on a scale that shows how far it is open
+    const tv = new THREE.Group(); at(tv, tvp[0], tvp[1], tvp[2]); g.add(tv);
+    tv.add(at(cyl(0.055, 0.055, 0.16, m.steel, 16), 0, 0, 0));
+    tv.add(along(0.012, -0.03, -0.17, m.dull, 0, 0, 8)); tv.add(at(box(0.04, 0.1, 0.1, m.dull), -0.12, 0, 0));
+    const dia = cyl(0.11, 0.11, 0.06, m.steel, 24); dia.rotation.z = Math.PI / 2; tv.add(at(dia, -0.21, 0, 0));
+    tv.add(at(box(0.05, 0.07, 0.05, m.black), -0.12, 0.09, -0.04));
+    tv.add(at(box(0.005, 0.14, 0.03, m.white), -0.145, 0, 0.065));
+    const ptr = at(box(0.012, 0.01, 0.01, m.red), -0.152, -0.06, 0.065); tv.add(ptr);
+    return { g, ptr, mains: [[xT, top, W0.z], [xB, top, W0.z]] };
+  }
   // a valve, inline part or instrument at its spot on the pipe
   function partMesh(p, od, m) {
     const d = p.def, g = new THREE.Group(), R = od / 2, live = {};
@@ -158,7 +211,14 @@
           });
         }
       } else if (d.reads === 'dp') { g.add(at(box(0.12, 0.09, 0.07, m.dull), 0, R + 0.12, 0)); g.add(tube([0.04, R + 0.07, 0], [0.12, R, 0], 0.006, m.steel)); }
-      else if (d.reads === 't') { up(0.03, 0.035, m.dull, R + 0.07); }
+      else if (d.reads === 't') {
+        up(0.03, 0.035, m.dull, R + 0.07); g.add(at(box(0.08, 0.07, 0.06, m.dull), 0, R + 0.135, 0));
+        if (!m.__ghost) {
+          const face = tempFace(), fm = new THREE.MeshBasicMaterial({ map: face.tex });
+          [1, -1].forEach(sd => { const f = new THREE.Mesh(new THREE.PlaneGeometry(0.066, 0.033), fm); if (sd < 0) f.rotation.y = Math.PI; g.add(at(f, 0, R + 0.14, sd * 0.0305)); });
+          live.disp = face;
+        }
+      }
       else { g.add(at(box(0.06, 0.06, 0.06, d.san ? m.steel : m.dull), 0, R + 0.1, 0)); }
       return { g, live };
     }
@@ -200,8 +260,8 @@
   // The whole system: sys and its geometry g (piping.js), the live runtime (or null), and for a ghost what is bad
   function build(scene, sys, g, rt, ghost, bad) {
     const root = new THREE.Group(); root.name = ghost ? 'pipe-draft' : 'pipes';
-    const base = mats(), gm = ghost ? ghosts() : null, live = { gauges: [], valves: [], hoas: [], tanks: [], pumps: [], hits: [] };
-    const mfor = isBad => !ghost ? base : new Proxy(base, { get: () => isBad ? gm.bad : gm.ok });
+    const base = mats(), gm = ghost ? ghosts() : null, live = { gauges: [], valves: [], hoas: [], tanks: [], pumps: [], hits: [], tvs: [], temps: [] };
+    const mfor = isBad => !ghost ? base : new Proxy(base, { get: (o, k) => k === '__ghost' ? true : isBad ? gm.bad : gm.ok });
     const isBad = (k, id) => !!(bad && bad[k] && bad[k][id]);
     for (const e of sys.eq) {
       const m = mfor(isBad('eq', e.id)), grp = new THREE.Group(); at(grp, e.x, 0, e.z); grp.rotation.y = -(e.rot || 0) * Math.PI / 2; root.add(grp);
@@ -220,6 +280,22 @@
           live.pumps.push({ id: e.id, spin: pm.spin });
           scene.titleLabel(root, e.id + ' ' + PI.PUMP_KINDS[PI.PUMPS[e.model].kind].toLowerCase() + ' pump', PI.PUMPS[e.model].name.split(' ').pop() + ', ' + PI.PUMPS[e.model].spec, lb[0], lb[1], lb[2]);
         }
+      } else if (e.kind === 'hx') {
+        const hm = hxMesh(e, m), num = e.id.slice(2), d = PI.HX[e.model]; grp.add(hm.g);
+        if (!ghost) {
+          const tvp = PI.local(e, PI.tvAt(d)), lb = PI.local(e, [0, 1.7, 0]);
+          live.tvs.push({ id: e.id, tag: 'TV-' + num, ptr: hm.ptr, hit: scene.hit(root, ID, 'tv:' + e.id, 0.3, tvp[0], tvp[1], tvp[2], 'TV-' + num + ' ice-water valve') });
+          scene.titleLabel(root, e.id + ' plate heat exchanger', d.name.split(' ').pop() + ', ' + d.spec + ': ice water cools the drink', lb[0], lb[1], lb[2]);
+          scene.label(root, 'TV-' + num + ' ice-water valve', 'aim at it and press E to open it 10% more', tvp[0], tvp[1] + 0.34, tvp[2]);
+          // the ice-water mains, overhead from the top of the two risers to the nearest wall (from the chiller plant)
+          const [dx, dz] = PI.turn(e.rot || 0, 0, 1);
+          hm.mains.forEach((l, i) => {
+            const a = PI.local(e, l), b = dx ? [dx > 0 ? H.x1 - 0.12 : H.x0 + 0.12, a[1], a[2]] : [a[0], a[1], dz > 0 ? H.z1 - 0.12 : H.z0 + 0.12];
+            root.add(at(new THREE.Mesh(new THREE.SphereGeometry(0.046, 12, 8), base.white), ...a));
+            const t = tube(a, b, 0.045, base.white); if (t) root.add(t);
+            if (!i) scene.label(root, 'Ice-water mains', `from the chiller plant: ${PI.fC(PI.HEAT.ice).replace('.0 ', ' ')} in, back warmer`, (a[0] + b[0]) / 2, a[1] + 0.3, (a[2] + b[2]) / 2);
+          });
+        }
       } else {
         grp.add(at(box(0.6, 0.012, 0.6, m.black), 0, 0.006, 0));
         const f = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.05, 0.25, 16, 1, true), m.steel); grp.add(at(f, 0, 0.23, 0));
@@ -228,9 +304,9 @@
     }
     for (const id of Object.keys(g.runs)) {
       const gr = g.runs[id]; if (!gr.pts || gr.pts.length < 2) continue;
-      const r = gr.r, od = ODOF(r.size), m = mfor(isBad('run', id));
-      for (let i = 1; i < gr.pts.length; i++) { const t = tube(gr.pts[i - 1], gr.pts[i], od / 2, m.steel); if (t) root.add(t); }
-      for (let i = 1; i < gr.pts.length - 1; i++) root.add(at(new THREE.Mesh(new THREE.SphereGeometry(od / 2 * 1.15, 12, 8), m.steel), ...gr.pts[i]));
+      const r = gr.r, od = ODOF(r.size), m = mfor(isBad('run', id)), rad = r.ins ? od / 2 + 0.025 : od / 2, skin = r.ins ? m.white : m.steel; // insulated: a white jacket
+      for (let i = 1; i < gr.pts.length; i++) { const t = tube(gr.pts[i - 1], gr.pts[i], rad, skin); if (t) root.add(t); }
+      for (let i = 1; i < gr.pts.length - 1; i++) root.add(at(new THREE.Mesh(new THREE.SphereGeometry(rad * 1.15, 12, 8), skin), ...gr.pts[i]));
       // supports: stands under low runs, hanger rods over high ones
       for (let i = 1; i < gr.pts.length; i++) {
         const a = gr.pts[i - 1], b = gr.pts[i]; if (Math.abs(a[1] - b[1]) > 1e-6) continue;
@@ -244,15 +320,16 @@
       }
       if (!ghost) {
         let best = null, bl = -1; for (let i = 1; i < gr.pts.length; i++) { const a = gr.pts[i - 1], b = gr.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]); if (l > bl) { bl = l; best = [a, b]; } }
-        if (best) scene.label(root, id + ' product line', PI.SIZES[r.size].name + ' sanitary tube' + (r.h === 'high' ? ', overhead' : ''), (best[0][0] + best[1][0]) / 2, (best[0][1] + best[1][1]) / 2 + 0.22, (best[0][2] + best[1][2]) / 2);
+        if (best) scene.label(root, id + ' product line', PI.SIZES[r.size].name + ' sanitary tube' + (r.h === 'high' ? ', overhead' : '') + (r.ins ? ', insulated' : ''), (best[0][0] + best[1][0]) / 2, (best[0][1] + best[1][1]) / 2 + 0.22, (best[0][2] + best[1][2]) / 2);
       }
       for (const p of gr.parts) {
         const pm = mfor(isBad('part', p.id) || isBad('run', id)), mesh = partMesh(p, od, pm);
         at(mesh.g, ...p.pos); alongPipe(mesh.g, p.vec); root.add(mesh.g);
         if (ghost) continue;
         const name = p.id + ' ' + p.def.name.replace(/ \(.*\)$/, '').toLowerCase();
-        scene.label(root, name, p.def.reads === 'p' ? 'reads the pressure here' : p.def.hand ? 'a hand valve: aim at it and press E' : '', p.pos[0], p.pos[1] + 0.3, p.pos[2]);
+        scene.label(root, name, p.def.reads === 'p' ? 'reads the pressure here' : p.def.reads === 't' ? 'reads the drink\'s temperature here' : p.def.hand ? 'a hand valve: aim at it and press E' : '', p.pos[0], p.pos[1] + 0.3, p.pos[2]);
         if (mesh.live.needles) live.gauges.push({ id: p.id, needles: mesh.live.needles });
+        if (mesh.live.disp) live.temps.push({ id: p.id, disp: mesh.live.disp, last: '' });
         if (p.def.hand) live.valves.push({ id: p.id, handle: mesh.live.handle, turns: mesh.live.turns, name, hit: scene.hit(root, ID, 'pv:' + p.id, 0.3, p.pos[0], p.pos[1] + 0.05, p.pos[2], name) });
       }
     }
@@ -330,6 +407,12 @@
       h.hit.userData.name = `${h.id} Hand-Off-Auto: ${md.toUpperCase()}${trip ? ', TRIPPED' : run ? ', running' : ', stopped'}. Turn it to ${md === 'auto' ? 'OFF' : md === 'off' ? 'HAND' : 'AUTO'}${trip ? ' (resets the trip)' : ''}`;
     }
     for (const p of L.pumps) if (rt.st.run[p.id]) p.spin.rotation.x += dt * 40;
+    // (Part 3c) the temperature displays, and each ice-water valve's pointer and what it says when you aim at it
+    for (const t of L.temps || []) { const r = rt.read(t.id), txt = r && Number.isFinite(r.t) ? r.t.toFixed(1) + '°C' : '--'; if (txt !== t.last) { t.last = txt; t.disp.draw(txt); } }
+    for (const v of L.tvs || []) {
+      const o = rt.tv(v.id) || 0, r = rt.read(v.id); v.ptr.position.y = -0.06 + 0.12 * o;
+      v.hit.userData.name = `${v.tag} ice-water valve: ${o <= 0.001 ? 'shut' : Math.round(o * 100) + '% open'}${r && r.qw > 0.001 ? `, ${r.qw.toFixed(2)} L/s of ice water` : ''}. ${o >= 0.999 ? 'Shut it' : 'Open it 10% more'}`;
+    }
     for (const t of L.tanks) { const r = rt.read(t.id); if (!r || !t.col) continue; const hh = Math.max(0.001, r.level * t.h); t.col.scale.y = hh; t.col.position.y = 0.45 + hh / 2; }
   };
 
@@ -347,6 +430,14 @@
     if (k === 'hoa') {
       const was = rt.tripped[id], md = rt.cycleHOA(id); if (!md) return;
       g.toast(`${id} switched to ${md.toUpperCase()}${was ? ' (trip reset)' : ''}: ${md === 'auto' ? 'it runs while the filler runs' : md === 'hand' ? 'it runs now, filler or not' : 'it is stopped'}.`, md === 'off' ? 'warn' : 'ok');
+      return;
+    }
+    if (k === 'tv') {
+      const v = rt.tvStep(id); if (v === null) return;
+      const e = rt.sys.eq.find(o => o.id === id), qw = PI.iceFlow(PI.HX[e.model], v) / 3.6, tag = 'TV-' + id.slice(2), T = rt.drinkT();
+      g.toast(v <= 0.001 ? `${tag} shut: no ice water goes through ${id} now, and the drink will warm up (${T.toFixed(1)} °C at the filler now).`
+        : `${tag} at ${Math.round(v * 100)}%: ${qw.toFixed(2)} L/s of ice water. The drink at the filler is ${T.toFixed(1)} °C; it takes a minute or two to settle.`, v <= 0.001 ? 'warn' : 'ok');
+      if (g.scene && g.scene.sfx) g.scene.sfx('valve');
       return;
     }
     if (k === 'tank') {

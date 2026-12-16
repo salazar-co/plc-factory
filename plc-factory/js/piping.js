@@ -4,7 +4,8 @@
  * sizes, run low or high), the valves (10 kinds) and the instruments. A flow model works out the flow and pressure in
  * every pipe from the pump's curve, the pipe sizes and lengths, and how far each valve is open (one flow and one
  * pressure per pipe, not a 3D fluid simulation). A commissioning water test judges the system; "Put it in service"
- * feeds your line's filler from it.
+ * feeds your line's filler from it. Part 3c adds plate heat exchangers cooled by ice water (the drink has to reach the
+ * filler at 6 °C or colder), the drink's temperature along the line, and insulated runs.
  * save.factory.pipes.product = { draft, installed, test } (see FORMAT.md, "Your piping (Part 3)").
  */
 (function (root) {
@@ -44,6 +45,24 @@
     lsh: { tag: 'LSH', name: 'High-level switch', price: 450, teaches: 'Stops the batch transfer before the tank overflows.' },
     lt: { tag: 'LT', name: 'Level transmitter (radar, 4–20 mA)', price: 2400, teaches: 'The level in percent, for the PLC and the HMI.' } };
   const DRAIN = { name: 'Floor drain with funnel', price: 350, teaches: 'A relief line can dump here instead of going back to the tank, but every drop that goes down the drain is product thrown away.' };
+  // Heat exchangers (Part 3c). The syrup room sends the drink at 18 °C; the filler puts the fizz in under CO2 as it fills,
+  // and CO2 only stays in cold drink, so above 6 °C it foams out of the bottle. Plate packs cooled by ice water from the
+  // plant's ice bank, counterflow. UA kW/K; dp: bar at 1 L/s, drink side and water side; L: frame length (local x).
+  const HX = {
+    phe15: { name: 'Plate heat exchanger PHE-15', spec: '15 plates, 0.9 m²', UA: 4.0, dp: 0.60, dpw: 0.45, L: 0.55, san: true, price: 5200,
+      teaches: 'Gasketed plates in a frame: undo the tie bars and the pack opens for cleaning and inspection. The smallest pack: cheap, but the drink leaves warmer and it loses the most pressure.' },
+    phe25: { name: 'Plate heat exchanger PHE-25', spec: '25 plates, 1.6 m²', UA: 7.2, dp: 0.32, dpw: 0.25, L: 0.75, san: true, price: 6900,
+      teaches: 'Gasketed plates in a frame. More plates means more area: the drink gets closer to the ice water\'s temperature and the flow splits over more channels, so it loses less pressure.' },
+    phe41: { name: 'Plate heat exchanger PHE-41', spec: '41 plates, 2.8 m²', UA: 12.6, dp: 0.18, dpw: 0.14, L: 1.0, san: true, price: 9600,
+      teaches: 'A big gasketed pack: room for a faster line, and the drink leaves within a degree or two of the ice water.' },
+    bphe30: { name: 'Brazed plate heat exchanger BPHE-30', spec: '30 plates, 1.4 m², brazed', UA: 6.4, dp: 0.38, dpw: 0.30, L: 0.3, san: false, price: 1450,
+      teaches: 'Cheap and compact: the plates are brazed together into one block. It can\'t be opened to clean or inspect, so drink would spoil in it: fine for water or glycol, not for product.' } };
+  const HX_TEXT = 'Comes with its ice-water hook-up: two isolation valves and a temperature control valve (TV) on the supply, with a positioner you set by hand until Part 5\'s PID loop drives it from the temperature transmitter.';
+  // The drink, the hall and the ice water (°C, bar). The control valve on the ice-water supply: equal percentage, Kv 6.3,
+  // rangeability 30. cp: kW/K for each L/s. tauBare: seconds for bare 1½ in tube full of drink to warm most of the way to
+  // the hall (scaled by size); insulated 8 times slower. lag, mean: the exchanger's outlet lag and its flow average, s.
+  const HEAT = { tank: 18, room: 24, ice: 1.0, cold: 6, sup: 2.8, ret: 0.8, kv: 6.3, range: 30, cpP: 3.99, cpW: 4.19, tauBare: 3300, insul: 8, lag: 20, mean: 15, margin: 0.1 };
+  const INSUL = 26; // $ a metre of insulation (closed-cell, with a jacket), for 1½ in tube
   // Pumps. fam: cf = centrifugal family (H = w^2 H0 - a w q - b q^2, q in m3/h), pd = positive displacement (q m3/h at full
   // speed, slip = the share it loses at 10 bar), aodd = air-operated diaphragm (q7 m3/h at 6.9 bar air into no pressure).
   // npsh: suction head it needs (m, at its best flow qbep). rated: casing pressure, bar. prime: primes itself.
@@ -123,7 +142,7 @@
       teaches: 'Drink temperature for the PLC. An open RTD sends the reading to full scale.' } };
   const PARTS = Object.assign({}, VALVES, TAPS);
   const partOf = k => PARTS[k] || null;
-  const PREFIX = { tank: 'T', pump: 'P', drain: 'FD' };
+  const PREFIX = { tank: 'T', pump: 'P', drain: 'FD', hx: 'E' };
 
   // ---------- Small helpers ----------
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
@@ -134,17 +153,21 @@
   const flowText = q => { const l = q * 1000; return l >= 0.1 ? (l >= 10 ? Math.round(l) : l.toFixed(2)) + ' L/s' : Math.round(l * 3600) + ' L/h'; };
   const fm = v => (Math.round(v * 100) / 100).toString() + ' m';
   const list = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
-  const nameOf = e => e.kind === 'tank' ? TANKS[e.model].name : e.kind === 'pump' ? PUMPS[e.model].name : DRAIN.name;
+  const nameOf = e => e.kind === 'tank' ? TANKS[e.model].name : e.kind === 'pump' ? PUMPS[e.model].name : e.kind === 'hx' ? HX[e.model].name : DRAIN.name;
+  const fC = v => (Math.round(v * 10) / 10).toFixed(1) + ' °C';
 
   // ---------- The saved system ----------
   //   { v: 1, eq: [{ id: 'T-101', kind: 'tank', model: 't2000', x, z, rot, opts: { lsl, lsh, lt } },
-  //                { id: 'P-101', kind: 'pump', model: 'sc15', x, z, rot, set: { air } }, { id: 'FD-101', kind: 'drain', x, z }],
-  //     runs: [{ id: 'L-101', a: end, b: end, size: '2', h: 'low' | 'high', pick: -1,
+  //                { id: 'P-101', kind: 'pump', model: 'sc15', x, z, rot, set: { air } }, { id: 'FD-101', kind: 'drain', x, z },
+  //                { id: 'E-101', kind: 'hx', model: 'phe25', x, z, rot, set: { tv: 0.7 } }],
+  //     runs: [{ id: 'L-101', a: end, b: end, size: '2', h: 'low' | 'high', pick: -1, ins: 1 (insulated, left out when not),
   //              parts: [{ id: 'HV-101', kind: 'bfly', s: 0.4, open: 1, set: bar, dir: 1 | -1 }] }] }
   // An end is an equipment port { eq: 'T-101', port: 'out' }, your filler's product inlet { eq: 'filler', port: 'in' }, or
-  // a tee on another run { run: 'L-102', s: 2.5 } (s = metres along that run from its start).
+  // a tee on another run { run: 'L-102', s: 2.5 } (s = metres along that run from its start). A heat exchanger's set.tv is
+  // its ice-water control valve's hand-set position, 0 (shut) to 1 (wide open), in 5% steps.
   const MAX = { eq: 12, runs: 24, parts: 12 };
-  const PORTS = { tank: ['out', 'in'], pump: ['suction', 'discharge'], drain: ['in'], filler: ['in'] };
+  const PORTS = { tank: ['out', 'in'], pump: ['suction', 'discharge'], drain: ['in'], filler: ['in'], hx: ['in', 'out'] };
+  const TV_DEF = 0.7;
   function normEnd(e, eqIds) {
     if (!e || typeof e !== 'object') return null;
     if (typeof e.run === 'string') { const s = num(e.s); return /^L-\d{3}$/.test(e.run) && s >= 0 && s < 500 ? { run: e.run, s: r3(s) } : null; }
@@ -163,6 +186,9 @@
       else if (e.kind === 'pump') {
         if (!PUMPS[e.model]) continue; o.model = e.model; o.rot = ((Math.round(num(e.rot)) || 0) % 4 + 4) % 4;
         const st = e.set || {}; o.set = {}; if (PUMPS[e.model].fam === 'aodd') { const a = num(st.air); o.set.air = a >= 1 && a <= 7 ? Math.round(a * 2) / 2 : PUMPS[e.model].air; }
+      } else if (e.kind === 'hx') {
+        if (!HX[e.model]) continue; o.model = e.model; o.rot = ((Math.round(num(e.rot)) || 0) % 4 + 4) % 4;
+        const tv = num((e.set || {}).tv); o.set = { tv: tv >= 0 && tv <= 1 ? Math.round(tv * 20) / 20 : TV_DEF };
       }
       tags.add(id); kinds[id] = e.kind; out.eq.push(o);
     }
@@ -172,6 +198,7 @@
       const id = String(r.id || ''); if (!/^L-\d{3}$/.test(id) || tags.has(id)) continue;
       const o = { id, a: normEnd(r.a, kinds), b: normEnd(r.b, kinds), size: SIZE_IDS.includes(String(r.size)) ? String(r.size) : '1.5', h: r.h === 'high' ? 'high' : 'low',
         pick: Number.isInteger(r.pick) && r.pick >= 0 && r.pick < 8 ? r.pick : -1, parts: [] };
+      if (r.ins) o.ins = 1; // insulated (Part 3c): left out when bare, so older saves keep their keys
       for (const q of (Array.isArray(r.parts) ? r.parts : []).slice(0, MAX.parts)) {
         if (!q || typeof q !== 'object') continue;
         const d = partOf(q.kind), pid = String(q.id || ''), sv = num(q.s);
@@ -211,14 +238,23 @@
   const turn = (rot, x, z) => rot === 1 ? [-z, x] : rot === 2 ? [-x, -z] : rot === 3 ? [z, -x] : [x, z];
   const PUMP_BOX = [-0.6, 0.6, -0.26, 0.26];       // the pump's base plate (local)
   const HOA_AT = [0.66, 0.95, 0.3];                // its local Hand-Off-Auto station (x, y, z)
+  // A heat exchanger's frame (local): the fixed plate with all four connections at -x, the pack and the pressure plate
+  // toward +x. The drink goes in at the top and out at the bottom (z -0.1); the ice water the other way (z +0.1), up and
+  // down a drop from the ice-water header, with its control valve's positioner in reach. Each bottom connection comes out
+  // on a 30 cm spool, so the pipe that rises from it clears the top one. The box takes in the spools.
+  const HX_BOX = d => [-d.L / 2 - 0.48, d.L / 2 + 0.12, -0.26, 0.26];
+  const HX_WATER = { y0: 0.30, y1: 0.95, z: 0.1, top: 3.2, x0: 0.42, x1: 0.12 }; // x0, x1: out from the pack, bottom and top
+  const tvAt = d => [-d.L / 2 - HX_WATER.x0, 1.35, HX_WATER.z];
   function portsLocal(e) {
     if (e.kind === 'tank') { const T = TANKS[e.model]; return { out: [T.d / 2 + 0.14, 0.45, 0], in: [0, 0.45 + T.h + 0.18, 0] }; }
     if (e.kind === 'pump') return { suction: [-0.6, 0.32, 0], discharge: [-0.3, 0.62, 0] };
+    if (e.kind === 'hx') { const d = HX[e.model]; return { in: [-d.L / 2 - HX_WATER.x1, HX_WATER.y1, -HX_WATER.z], out: [-d.L / 2 - HX_WATER.x0, HX_WATER.y0, -HX_WATER.z] }; }
     return { in: [0, 0.35, 0] };
   }
   function footprint(e) {
     if (e.kind === 'tank') { const r = TANKS[e.model].d / 2 + 0.08; return [e.x - r, e.x + r, e.z - r, e.z + r]; }
-    if (e.kind === 'pump') { const [ax, az] = turn(e.rot, PUMP_BOX[0], PUMP_BOX[2]), [bx, bz] = turn(e.rot, PUMP_BOX[1], PUMP_BOX[3]); return [e.x + Math.min(ax, bx), e.x + Math.max(ax, bx), e.z + Math.min(az, bz), e.z + Math.max(az, bz)]; }
+    const box = e.kind === 'pump' ? PUMP_BOX : e.kind === 'hx' ? HX_BOX(HX[e.model]) : null;
+    if (box) { const [ax, az] = turn(e.rot, box[0], box[2]), [bx, bz] = turn(e.rot, box[1], box[3]); return [e.x + Math.min(ax, bx), e.x + Math.max(ax, bx), e.z + Math.min(az, bz), e.z + Math.max(az, bz)]; }
     return [e.x - 0.3, e.x + 0.3, e.z - 0.3, e.z + 0.3];
   }
   const local = (e, l) => { const [x, z] = turn(e.rot || 0, l[0], l[2]); return [e.x + x, l[1], e.z + z]; };
@@ -283,6 +319,9 @@
       v.links.forEach((k, i) => { if (k) F.segs(k.pts).forEach(([a, b]) => o.push({ r: F.segRect(a, b, F.MACH.belt), what: 'the conveyor after the ' + v.cat[i].name })); });
       o.push({ r: F.DESK_BLOCK, what: 'the control desk' });
     }
+    // Part 3c: the floor sump's pit once it is in the floor (its hatch, risers and valves)
+    const SU = P.SUMP, sp = SU && ctx && ctx.f ? SU.installed(ctx.f) : null;
+    if (sp && sp.pit) o.push({ r: SU.pitRect(sp), what: 'the sump pit SP-301' });
     return o;
   }
 
@@ -370,6 +409,8 @@
         else node(e.id + '.' + k, p);
       }
       if (e.kind === 'pump') links.push({ type: 'pump', id: e.id, a: at[e.id + '.suction'], b: at[e.id + '.discharge'], eq: e, def: PUMPS[e.model], D: SIZES['1.5'].id, A: area(SIZES['1.5'].id) });
+      // a heat exchanger's drink side: a loss that goes with the square of the flow (its dp bar at 1 L/s)
+      if (e.kind === 'hx') { const d = HX[e.model]; links.push({ type: 'hx', id: e.id, a: at[e.id + '.in'], b: at[e.id + '.out'], eq: e, def: d, R: d.dp * BAR / 1e-6, D: SIZES['1.5'].id, A: area(SIZES['1.5'].id) }); }
     }
     if (ctx && ctx.filler) {
       const f = ctx.filler, inI = node('filler.in', [f.x, f.y, f.z]), atm = node('filler.atm', [f.x, FILL.y, f.z], { fixed: true, free: true });
@@ -473,6 +514,7 @@
         dh = Math.max(dh, l.Rl + 1); p[k] = 1 / dh; y[k] = p[k] * h; return;
       }
       if (l.type === 'fill') { if (!st.fill) shut(k); else quad(k, l.R); return; }
+      if (l.type === 'hx') { quad(k, l.R); return; }
       if (l.type === 'valve') { const th = openOf(l, st); if (th <= 0.001) shut(k); else quad(k, l.def.K / Math.pow(charOf(l.def.ch, th), 2) / (2 * G * l.A * l.A)); return; }
       if (l.type === 'check') { if (status[k] === 'closed') shut(k); else quad(k, l.def.K / (2 * G * l.A * l.A)); return; }
       if (l.type === 'relief') { if (status[k] === 'closed') shut(k); else { const c = 2.5e-4, hs = l.part.set * BAR; p[k] = c; y[k] = c * hs + Q[k]; } return; }
@@ -550,6 +592,87 @@
   // gauge pressure at a node, bar
   const pAt = (net, H, i) => (H[i] - net.nodes[i].el) / BAR;
 
+  // ---------- The drink's temperature (Part 3c) ----------
+  // Ice water through the control valve, m3/h: the 2 bar between the supply and the return is shared by the valve (Kv at
+  // its position, equal percentage) and the plates' water side.
+  function iceFlow(d, tv) {
+    if (!d || !(tv > 0.001)) return 0;
+    const kv = HEAT.kv * Math.pow(HEAT.range, Math.min(1, tv) - 1), rw = d.dpw / (3.6 * 3.6);
+    return Math.sqrt((HEAT.sup - HEAT.ret) / (1 / (kv * kv) + rw));
+  }
+  // The ice-water side's pressure in the plates: the return plus the plates' own loss (the valve upstream takes the rest)
+  const waterP = (d, tv) => HEAT.ret + d.dpw * Math.pow(iceFlow(d, tv) / 3.6, 2);
+  // Settled: what the exchanger does with a mean drink flow qL (L/s) and its valve at tv. Counterflow effectiveness-NTU.
+  function hxSteady(d, qL, tv, tIn) {
+    tIn = tIn === undefined ? HEAT.tank : tIn;
+    const qw = iceFlow(d, tv) / 3.6, Cp = Math.max(0, qL) * HEAT.cpP, Cw = qw * HEAT.cpW;
+    if (Cw < 1e-9) return { out: tIn, wOut: HEAT.ice, kw: 0, qw: 0, e: 0 };       // no ice water: no cooling
+    if (Cp < 1e-9) return { out: HEAT.ice, wOut: HEAT.ice, kw: 0, qw, e: 1 };      // drink standing in the plates goes to the ice water
+    const Cmin = Math.min(Cp, Cw), Cr = Cmin / Math.max(Cp, Cw), N = d.UA / Cmin, x = Math.exp(-N * (1 - Cr));
+    const e = Math.abs(1 - Cr) < 1e-6 ? N / (1 + N) : (1 - x) / (1 - Cr * x), kw = e * Cmin * (tIn - HEAT.ice);
+    return { out: tIn - kw / Cp, wOut: HEAT.ice + kw / Cw, kw, qw, e };
+  }
+  const tvOf = (e, st) => (st && st.tv && st.tv[e.id] !== undefined ? st.tv[e.id] : e.set && e.set.tv !== undefined ? e.set.tv : TV_DEF);
+  // how fast a pipe full of drink warms toward the hall (s): bigger tube holds more drink for its skin; insulation slows it
+  function tauOf(sys, l) { const r = sys.runs.find(x => x.id === l.run); return HEAT.tauBare * (l.D / SIZES['1.5'].id) * (r && r.ins ? HEAT.insul : 1); }
+  // The exchanger the filler's drink comes through, and the pipe between them: its volume (m3), its warming time constant,
+  // and how far along it (0..1 of the volume) each node sits. null when there is no filler; l null with no exchanger.
+  function heatPath(sys, net) {
+    const fin = net.at['filler.in']; if (fin === undefined) return null;
+    // walk the pipes from node `from` without going through `skip` (a link test) until `goal` (a node test) is met
+    const walk = (from, skip, goal) => {
+      const prev = new Map([[from, -1]]), q = [from];
+      while (q.length) {
+        const i = q.shift(); if (goal(i)) return { prev, end: i };
+        net.links.forEach((m, k) => { if (skip(m)) return; const j = m.a === i ? m.b : m.b === i ? m.a : -1; if (j >= 0 && !prev.has(j)) { prev.set(j, k); q.push(j); } });
+      }
+      return null;
+    };
+    for (const l of net.links) {
+      if (l.type !== 'hx') continue;
+      for (const from of [l.b, l.a]) { // piped either way round, the drink still goes through
+        // the drink has to come into the other side from a tank (an exchanger teed off on a dead end cools nothing)
+        const back = from === l.b ? l.a : l.b;
+        if (!walk(back, m => m === l || m.type === 'fill', i => net.nodes[i].tank !== undefined)) continue;
+        const w = walk(from, m => m.type === 'hx' || m.type === 'fill', i => i === fin);
+        if (!w) continue;
+        const prev = w.prev;
+        const chain = []; for (let i = fin; i !== from;) { const k = prev.get(i), m = net.links[k]; chain.unshift({ k, i }); i = m.a === i ? m.b : m.a; }
+        let V = 0, gain = 0; const at = { [from]: 0 }, runs = new Set();
+        for (const c of chain) { const m = net.links[c.k]; if (m.type === 'pipe') { const v = m.A * m.L; V += v; gain += v / tauOf(sys, m); runs.add(m.run); } at[c.i] = V; }
+        const frac = {}; for (const i in at) frac[i] = V > 0 ? at[i] / V : 0;
+        return { l, k: net.links.indexOf(l), V, tau: gain > 0 ? V / gain : Infinity, frac, runs: [...runs] };
+      }
+    }
+    return { l: null, k: -1, V: 0, tau: Infinity, frac: {}, runs: [] };
+  }
+  // The temperatures as they change: the exchanger's mean flow and outlet, and the drink at the filler. Starts settled as
+  // if the line had been running with a mean flow qMean (L/s).
+  function heatState(path, tv, qMean) {
+    const th = { q: qMean || 0, tHx: HEAT.tank, tF: HEAT.tank, kw: 0, qw: 0, wOut: HEAT.ice };
+    if (path && path.l) { const s = hxSteady(path.l.def, th.q, tv); th.tHx = th.tF = s.out; th.kw = s.kw; th.qw = s.qw; th.wOut = s.wOut; }
+    return th;
+  }
+  // One step of dt seconds; qFill and qHx: the drink flowing now (L/s) into the filler and through the exchanger
+  function heatStep(th, path, tv, dt, qFill, qHx) {
+    if (!path || !path.l) { th.tF = th.tHx = HEAT.tank; return th; }
+    th.q += (Math.abs(qHx) - th.q) * Math.min(1, dt / HEAT.mean);
+    const s = hxSteady(path.l.def, th.q, tv); th.kw = s.kw; th.qw = s.qw; th.wOut = s.wOut;
+    th.tHx += (s.out - th.tHx) * Math.min(1, dt / HEAT.lag);
+    // what goes into the pipe: the exchanger's drink, mixed with any that went round it straight from the tank
+    const share = qFill > 1e-6 ? Math.min(1, Math.abs(qHx) / qFill) : 1, tIn = HEAT.tank + (th.tHx - HEAT.tank) * share;
+    const Vl = path.V * 1000, a = Vl > 1e-6 ? Math.max(0, qFill) / Vl : 0, b = 1 / path.tau;
+    if (Vl <= 1e-6) th.tF = tIn;
+    else { const k = a + b, tInf = k > 0 ? (a * tIn + b * HEAT.room) / k : th.tF; th.tF = tInf + (th.tF - tInf) * Math.exp(-k * dt); }
+    return th;
+  }
+  // the drink's temperature at a node: before the exchanger the tank's, along the pipe after it blending to the filler's
+  const tempAt = (path, th, i) => path && path.l && path.frac[i] !== undefined ? th.tHx + (th.tF - th.tHx) * path.frac[i] : HEAT.tank;
+  // What warm drink does at the filler: the share of the flow that foams over the neck while the valve is open, and the
+  // share of the fill that gushes out after it shuts (above about 12.8 °C a bottle leaves outside its 3% tolerance)
+  const foamShare = T => Math.max(0, Math.min(0.4, (T - HEAT.cold) * 0.035));
+  const gushShare = T => Math.max(0, Math.min(0.07, (T - 9) * 0.008));
+
   // ---------- The checks (live in the planner) ----------
   function checks(sys, ctx) {
     sys = normSys(sys) || { v: 1, eq: [], runs: [] };
@@ -599,6 +722,7 @@
         if (miss.length) far.push(`the ${ctx.v.cat[i].name}'s ${list(miss)}`);
       });
       for (const e of pumps) { const p = local(e, HOA_AT); if (W.reach(p[0], p[1], p[2], 0.2) > F.WALK.reach - F.WALK.margin) { far.push(`${e.id}'s Hand-Off-Auto switch`); bad.eq[e.id] = bad.eq[e.id] || 'far'; } }
+      for (const e of sys.eq) if (e.kind === 'hx') { const p = local(e, tvAt(HX[e.model])); if (W.reach(p[0], p[1], p[2], 0.2) > F.WALK.reach - F.WALK.margin) { far.push(`TV-${e.id.slice(2)}, ${e.id}'s ice-water valve`); bad.eq[e.id] = bad.eq[e.id] || 'far'; } }
       for (const id in g.runs) for (const p of g.runs[id].parts) if (p.def.hand) {
         if (p.pos[1] > HAND_MAX) { far.push(`${p.id} (${fm(p.pos[1])} up: put hand valves at 2 m or lower)`); bad.part[p.id] = 'far'; }
         else if (W.reach(p.pos[0], p.pos[1], p.pos[2], 0.2) > F.WALK.reach - F.WALK.margin) { far.push(p.id); bad.part[p.id] = 'far'; }
@@ -608,6 +732,7 @@
     // 6. sanitary: everything the drink touches
     const dirty = [];
     for (const e of pumps) if (!PUMPS[e.model].san) { dirty.push(`${e.id} (${PUMP_KINDS[PUMPS[e.model].kind].toLowerCase()} pump)`); bad.eq[e.id] = bad.eq[e.id] || 'san'; }
+    for (const e of sys.eq) if (e.kind === 'hx' && !HX[e.model].san) { dirty.push(`${e.id} (brazed heat exchanger: it can't be opened to clean)`); bad.eq[e.id] = bad.eq[e.id] || 'san'; }
     for (const id in g.runs) for (const p of g.runs[id].parts) if (!p.def.san) { dirty.push(`${p.id} (${p.def.name.replace(/ \(.*\)$/, '').toLowerCase()})`); bad.part[p.id] = bad.part[p.id] || 'san'; }
     add('san', !dirty.length, 'Everything the drink touches is sanitary', 'Not sanitary, the drink would spoil in it: ' + list(dirty.slice(0, 4)) + (dirty.length > 4 ? ` and ${dirty.length - 4} more` : ''));
     // 7. a hand valve each side of every pump, so it can be locked out and opened up
@@ -628,7 +753,20 @@
     const high = [];
     for (const e of pumps) for (const rid of sideRuns(sys, net, e, 'suction')) { const gr = g.runs[rid]; if (gr && gr.r.h === 'high') { high.push(rid); bad.run[rid] = bad.run[rid] || 'high'; } }
     add('suction', !high.length, 'Suction pipes run low and short, with no high point', 'Air collects at the high point of ' + list(high) + ' and the pump loses its prime: run suction pipes low');
-    return { checks: out, ok: out.every(c => c.ok), ready: out.filter(c => ['pieces', 'ends', 'path'].includes(c.id)).every(c => c.ok), bad, g, net, sys, conn };
+    // 10. (Part 3c) the drink is cooled on its way to the filler, and a temperature transmitter after the exchanger shows it
+    const hp = heatPath(sys, net), hxs = sys.eq.filter(e => e.kind === 'hx');
+    const cooled = !!(hp && hp.l && conn.ok);
+    add('cool', cooled, `${cooled ? hp.l.id : 'A heat exchanger'} cools the drink on its way to the filler`,
+      hxs.length ? `${list(hxs.map(e => e.id))} ${hxs.length > 1 ? 'aren\'t' : 'isn\'t'} on the drink's way to the filler: pipe it in between the pump and the filler`
+        : `The drink comes from the syrup room at ${HEAT.tank} °C, and the filler can only keep the fizz in drink at ${HEAT.cold} °C or colder: put a plate heat exchanger between the pump and the filler`);
+    if (hxs.length) hxs.forEach(e => { if (!cooled || (hp.l && hp.l.id !== e.id)) bad.eq[e.id] = bad.eq[e.id] || 'cool'; });
+    if (cooled) {
+      const tts = []; sys.runs.forEach(r => r.parts.forEach(p => { if (p.kind === 'tt') tts.push(p.id); }));
+      const after = tts.filter(id => { const pn = net.partNode[id]; return pn && hp.frac[pn.at] !== undefined; });
+      add('temp', after.length, `${after[0]} after ${hp.l.id} shows the drink's temperature on its way to the filler`,
+        `Add a temperature transmitter after ${hp.l.id}${tts.length ? ` (${list(tts)} ${tts.length > 1 ? 'are' : 'is'} before it, where the drink is still warm)` : ''}: without it nobody can see what goes to the filler, and Part 5's PID loop has nothing to work from`);
+    }
+    return { checks: out, ok: out.every(c => c.ok), ready: out.filter(c => ['pieces', 'ends', 'path'].includes(c.id)).every(c => c.ok), bad, g, net, sys, conn, hp };
   }
   // Walk the network from a pump port without going through the pump: every link and node on that side
   function sideWalk(net, e, side, stopAt) {
@@ -744,8 +882,49 @@
     lines.push(starved ? { pass: false, text: starved.def.wet ? `${starved.id} can't run here. ${suctionWhy(sys, net, st)}` : `${starved.id} is starved: nothing gets into it, so it moves no drink. ${suctionWhy(sys, net, st) || 'Check the suction side.'}` }
       : minCav < 0.9 ? { pass: false, text: `The pump cavitates (it rattles like gravel in the casing): the suction can't feed it, so it loses ${lost}% of its ${pd ? 'flow' : 'pressure'}. ${suctionWhy(sys, net, st) || ''}`.trim() }
         : { pass: true, text: `No cavitation: at least ${fm(minNPSH)} of suction head, the pump needs ${fm(maxNPSHr(net, st))}` });
-    // ---- notes ----
     const fs = fills.length ? fills.reduce((s, f) => s + f.s, 0) / fills.length : 0;
+    // ---- (Part 3c) the drink's temperature: 5 minutes of fills at the job's pace, a 10 minute stop, 2 minutes again ----
+    const heatNotes = [], hp = C.hp, hxL = hp && hp.l, cooled = C.checks.some(c => c.id === 'cool' && c.ok);
+    if (hxL && cooled) {
+      const e = hxL.eq, d = hxL.def, tv = tvOf(e), tvTag = 'TV-' + e.id.slice(2), qF = Math.max(0, opened.Q[fillK]) * 1000, qX = Math.abs(opened.Q[hp.k]) * 1000;
+      const cycle = Math.max(900 / (ctx.rate || 480), (fs || 1) + 1.0), fsR = fs || 1, mean = qX * fsR / cycle;
+      const th = heatState(hp, tv, mean), trace = [], at = [], dtH = 0.1;
+      let tt = 0, nextFill = 0;
+      const run = (until, filling) => {
+        for (; tt < until - 1e-9; tt += dtH) {
+          let open = false;
+          if (filling) { if (tt >= nextFill) { at.push({ t: tt, T: th.tF }); nextFill += cycle; } open = tt < nextFill - cycle + fsR; }
+          heatStep(th, hp, tv, dtH, open ? qF : 0, open ? qX : 0);
+          if (Math.round(tt * 10) % 20 === 0) trace.push({ t: Math.round(tt), f: Math.round(th.tF * 100) / 100, x: Math.round(th.tHx * 100) / 100, open: filling });
+        }
+      };
+      run(300, true); const kwRun = th.kw, qwRun = th.qw, wOut = th.wOut; run(900, false); nextFill = 900; run(1020, true);
+      const steady = at.filter(a => a.t >= 120 && a.t < 300), tRun = steady.length ? steady.reduce((s, a) => s + a.T, 0) / steady.length : th.tF;
+      const first = at.filter(a => a.t >= 900).slice(0, 10), tAfter = first.length ? Math.max(...first.map(a => a.T)) : tRun;
+      const open1 = hxSteady(d, mean, 1).out, share = qF > 1e-6 ? qX / qF : 1;
+      const why = tv <= 0.001 ? `${tvTag} is shut, so no ice water goes through ${e.id}`
+        : share < 0.9 ? `${Math.round((1 - share) * 100)}% of the drink goes round ${e.id} instead of through it`
+          : open1 <= HEAT.cold - 0.1 && tv < 0.999 ? `open ${tvTag} further: at ${Math.round(tv * 100)}% too little ice water goes through to take the heat away (wide open would give ${fC(open1)})`
+            : `${e.id} is too small for this flow: even with ${tvTag} wide open the drink only gets down to ${fC(open1)}. A pack with more plates gets closer to the ice water`;
+      lines.push(tRun <= HEAT.cold + 0.05 ? { pass: true, text: `While the line runs the drink reaches the filler at ${fC(tRun)} (${HEAT.cold} °C or colder keeps the fizz in the bottle)` }
+        : { pass: false, text: `The drink reaches the filler at ${fC(tRun)} while the line runs: above ${HEAT.cold} °C it foams out of the bottles. ${why.replace(/^./, c => c.toUpperCase())}` });
+      // the sanitary rule: drink side above the ice-water side while filling
+      const pD = Math.min(pAt(net, opened.H, hxL.a), pAt(net, opened.H, hxL.b)), pW = waterP(d, tv);
+      lines.push(pD >= pW + HEAT.margin ? { pass: true, text: `The drink stays above the ice water in ${e.id} (${fbar(pD)} against ${fbar(pW)} while filling): a pinhole in a plate leaks drink into the water, never water into the drink` }
+        : { pass: false, text: `The drink in ${e.id} is ${pD < 0 ? `under a vacuum (${fbar(pD)})` : `at only ${fbar(pD)}`} while filling, not above the ice water's ${fbar(pW)}: a pinhole in a plate would leak ice water into the drink. Put the exchanger on the pump's discharge, ahead of anything that throttles` });
+      if (tv > 0.001) heatNotes.push(`${tvTag} at ${Math.round(tv * 100)}% passes ${flowText(qwRun / 1000)} of ${fC(HEAT.ice).replace('.0 ', ' ')} ice water; it goes back at ${fC(wOut)}, and ${e.id} takes ${Math.round(kwRun)} kW out of the drink while the line runs`);
+      const bare = hp.runs.filter(id => { const r = sys.runs.find(x => x.id === id); return r && !r.ins; });
+      if (tRun <= HEAT.cold + 0.05) heatNotes.push(`After a 10-minute stop the first bottles get drink at ${fC(tAfter)}: it warms while it stands in ${list(hp.runs) || 'the pipe'}${bare.length ? `. ${list(bare)} ${bare.length > 1 ? 'are' : 'is'} bare: cold tube sweats and drips, and insulating it keeps the drink cold` : ', but the insulation slows that down'}`);
+      const sizes = ctx.sizes || [1000];
+      if (tv <= 0.001 || kwRun < 0.5) { /* nothing more to say until the ice water flows */ }
+      else if (sizes.length > 1) {
+        const tOf = m => { const fsz = m / 1000 / Math.max(1e-6, qF), cy = Math.max(900 / (ctx.rate || 480), fsz + 1.0); return hxSteady(d, qX * fsz / cy, tv).out; };
+        heatNotes.push(`With ${tvTag} where it is, 500 mL bottles get ${fC(tOf(500))} drink and 1 L bottles ${fC(tOf(1000))}: a valve set by hand can't follow the load (Part 5's PID loop moves it to hold the temperature)`);
+      } else heatNotes.push(`At half the pace (a slow start-up) the drink would come out at ${fC(hxSteady(d, mean / 2, tv).out)}: a valve set by hand can't follow the load (Part 5's PID loop moves it to hold the temperature)`);
+      res.heat = { id: e.id, trace, tRun, tAfter, mean, tv, kw: kwRun, cold: HEAT.cold, stop: [300, 900] };
+      res.tRun = tRun; res.tAfter = tAfter;
+    }
+    // ---- notes ----
     if (fs) notes.push(`A ${target === 1000 ? '1 L' : '500 mL'} fill takes ${fs.toFixed(2)} s here (the maker's temporary supply took ${(target / 1000).toFixed(2)} s)`);
     const vel = velocities(sys, net, opened);
     if (vel.length) notes.push('Speed of the drink while filling: ' + vel.map(v => `${v.id} ${v.v.toFixed(2)} m/s${v.warn ? ' (' + v.warn + ')' : ''}`).join(', '));
@@ -756,6 +935,7 @@
       if (d.fam === 'aodd') notes.push(`${l.id}'s air regulator is at ${(l.eq.set && l.eq.set.air) || d.air} bar, so it can never push above that`);
     });
     if (ctx.f && ctx.f.rate > 480 && qAvg) notes.push(`Faster fillers (more fill valves, in the wiring part) will draw ${Math.ceil(ctx.f.rate / 480)} times this flow: size the pipe and pump with room to grow`);
+    notes.push(...heatNotes);
     const b = bom(sys, C.g); notes.push(`Parts and pipe: ${money(b.total)}`);
     res.pass = lines.every(l => l.pass);
     res.pAvg = pAvg; res.qAvg = qAvg; res.fillS = fs; res.pMax = pMax; res.minNPSH = minNPSH;
@@ -836,42 +1016,50 @@
     for (const e of sys.eq) {
       if (e.kind === 'tank') { rows.push({ tag: e.id, name: TANKS[e.model].name, price: TANKS[e.model].price }); for (const k in TANK_OPTS) if (e.opts && e.opts[k]) rows.push({ tag: TANK_OPTS[k].tag + '-' + e.id.slice(2), name: TANK_OPTS[k].name, price: TANK_OPTS[k].price }); }
       else if (e.kind === 'pump') rows.push({ tag: e.id, name: PUMPS[e.model].name + ' (' + PUMPS[e.model].spec + ')', price: PUMPS[e.model].price });
+      else if (e.kind === 'hx') { rows.push({ tag: e.id, name: HX[e.model].name + ' (' + HX[e.model].spec + ')', price: HX[e.model].price }); rows.push({ tag: 'TV-' + e.id.slice(2), name: 'Ice-water hook-up: control valve with positioner, two isolation valves, the drop from the header', price: 4600 }); }
       else rows.push({ tag: e.id, name: DRAIN.name, price: DRAIN.price });
     }
-    const metres = {}; let bends = 0, tees = 0;
+    const metres = {}, insM = {}; let bends = 0, tees = 0;
     for (const r of sys.runs) {
       const gr = g && g.runs[r.id];
-      if (gr) { metres[r.size] = (metres[r.size] || 0) + gr.len; bends += (gr.bends || []).length; }
+      if (gr) { metres[r.size] = (metres[r.size] || 0) + gr.len; bends += (gr.bends || []).length; if (r.ins) insM[r.size] = (insM[r.size] || 0) + gr.len; }
       for (const k of ['a', 'b']) if (r[k] && r[k].run) tees++;
       for (const p of r.parts) rows.push({ tag: p.id, name: partOf(p.kind).name, price: Math.round(partOf(p.kind).price * (r.size === '2.5' ? 1.3 : r.size === '3' ? 1.6 : r.size === '1' ? 0.85 : 1)) });
     }
     for (const s of SIZE_IDS) if (metres[s]) rows.push({ tag: '', name: `${SIZES[s].name} sanitary tube, ${metres[s].toFixed(1)} m`, price: Math.round(metres[s] * SIZES[s].m) });
+    for (const s of SIZE_IDS) if (insM[s]) rows.push({ tag: '', name: `Insulation on ${SIZES[s].name} tube, ${insM[s].toFixed(1)} m`, price: Math.round(insM[s] * INSUL * SIZES[s].id / SIZES['1.5'].id) });
     if (bends) rows.push({ tag: '', name: `Elbows (${bends})`, price: bends * BEND });
     if (tees) rows.push({ tag: '', name: `Tees (${tees})`, price: tees * TEE });
     return { rows, total: rows.reduce((s, r) => s + r.price, 0) };
   }
 
   // ---------- A suggested system ----------
-  // A system that passes every check: a 2,000 L tank, a centrifugal pump between it and the filler, butterfly valves each
-  // side of the pump, a check valve, a gauge and a transmitter. First behind the filler (sliding along it), then the
-  // nearest free floor round the filler's inlet, with the tank's outlet and the pump's suction facing each other.
+  // A system that passes every check: a 2,000 L tank, a centrifugal pump, butterfly valves each side of the pump, a check
+  // valve and a gauge, then a plate heat exchanger (its ice-water valve at 70%) and the insulated line on to the filler with
+  // a temperature transmitter and a pressure transmitter. First behind the filler (sliding along it), then the nearest free
+  // floor round the filler's inlet, with the tank's outlet and the pump's suction facing each other and the exchanger
+  // beside the pump (away from its switch) or beyond its motor.
   function suggest(ctx) {
     if (!ctx) return null;
     const F = FAC(), q = ctx.filler.q, hx = ctx.filler.hx, fin = [ctx.filler.x, ctx.filler.z], H = F.HALL, things = floorThings(ctx);
     const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // a rot's +x on the floor (rot 0..3)
-    const make = (model, tx, tz, px, pz, rot) => {
+    const half = v => Math.round(v * 2) / 2;
+    const hxSpot = (px, pz, rot, side) => { const [wx, wz] = turn(rot, side ? 1.5 : 0, side ? 0 : -1.0); return [half(px + wx), half(pz + wz)]; };
+    const make = (model, tx, tz, px, pz, rot, side) => {
+      const [ex, ez] = hxSpot(px, pz, rot, side || 0);
       const sys = { v: 1, eq: [
         { id: 'T-101', kind: 'tank', model, x: tx, z: tz, rot, opts: { lsl: 1, lsh: 1, lt: 1 } },
-        { id: 'P-101', kind: 'pump', model: 'sc15', x: px, z: pz, rot, set: {} }],
+        { id: 'P-101', kind: 'pump', model: 'sc15', x: px, z: pz, rot, set: {} },
+        { id: 'E-101', kind: 'hx', model: 'phe25', x: ex, z: ez, rot, set: { tv: TV_DEF } }],
         runs: [
           { id: 'L-101', a: { eq: 'T-101', port: 'out' }, b: { eq: 'P-101', port: 'suction' }, size: '2', h: 'low', pick: -1, parts: [{ id: 'HV-101', kind: 'bfly', s: 0.15, open: 1 }] },
-          { id: 'L-102', a: { eq: 'P-101', port: 'discharge' }, b: { eq: 'filler', port: 'in' }, size: '1.5', h: 'high', pick: -1,
-            parts: [{ id: 'CHK-101', kind: 'check', s: 0.25, dir: 1 }, { id: 'PI-101', kind: 'pi_dia', s: 0.6 }, { id: 'HV-102', kind: 'bfly', s: 0.95, open: 1 }] }] };
-      const n = normSys(sys), L = geom(n, ctx).runs['L-102'];
-      if (L) n.runs[1].parts.push({ id: 'PT-101', kind: 'pt', s: r3(Math.max(1.2, L.len - 0.4)) });
+          { id: 'L-102', a: { eq: 'P-101', port: 'discharge' }, b: { eq: 'E-101', port: 'in' }, size: '1.5', h: 'high', pick: -1,
+            parts: [{ id: 'CHK-101', kind: 'check', s: 0.25, dir: 1 }, { id: 'PI-101', kind: 'pi_dia', s: 0.6 }, { id: 'HV-102', kind: 'bfly', s: 0.95, open: 1 }] },
+          { id: 'L-103', a: { eq: 'E-101', port: 'out' }, b: { eq: 'filler', port: 'in' }, size: '1.5', h: 'high', pick: -1, ins: 1, parts: [{ id: 'TT-101', kind: 'tt', s: 0.4 }] }] };
+      const n = normSys(sys), L = geom(n, ctx).runs['L-103'];
+      if (L) n.runs[2].parts.push({ id: 'PT-101', kind: 'pt', s: r3(Math.max(1.2, L.len - 0.4)) });
       return n;
     };
-    const half = v => Math.round(v * 2) / 2;
     const inHall = r => r[0] >= H.x0 + 0.3 && r[1] <= H.x1 - 0.3 && r[2] >= H.z0 + 0.3 && r[3] <= H.z1 - 0.3;
     const free = r => inHall(r) && !things.some(t => overlap(r, t.r));
     const zones = ctx.L.m.map((m, i) => (m && i !== ctx.filler.i ? F.zoneW(m) : null)).filter(Boolean);
@@ -881,10 +1069,13 @@
       if (seen.has(k)) return; seen.add(k);
       const t = { kind: 'tank', model, x: tx, z: tz, rot }, p = { kind: 'pump', model: 'sc15', x: px, z: pz, rot }, rt = footprint(t), rp = footprint(p);
       if (!free(rt) || !free(rp) || overlap(rt, rp)) return;
+      // the exchanger's spots that are free: beside the pump, or beyond its motor
+      const sides = [0, 1].filter(sd => { const [ex, ez] = hxSpot(px, pz, rot, sd), re = footprint({ kind: 'hx', model: 'phe25', x: ex, z: ez, rot }); return free(re) && !overlap(re, rt) && !overlap(re, rp); });
+      if (!sides.length) return;
       const dis = local(p, portsLocal(p).discharge), far = Math.abs(dis[0] - fin[0]) + Math.abs(dis[2] - fin[1]);
       const behind = Math.hypot(tx - fin[0], tz - fin[1]) < Math.hypot(px - fin[0], pz - fin[1]) ? 3 : 0; // the tank between the pump and the filler
       const inZone = zones.some(z => overlap(rt, z) || overlap(rp, z)) ? 4 : 0;                       // on another machine's floor space
-      cands.push({ model, tx, tz, px, pz, rot, cost: cost === undefined ? far + behind + inZone : cost });
+      cands.push({ model, tx, tz, px, pz, rot, sides, cost: cost === undefined ? far + behind + inZone : cost });
     };
     // 1. behind the filler, where its inlet is (the way the machine maker draws it)
     const rotBack = q.dir > 0 ? 1 : 3;
@@ -894,20 +1085,19 @@
     cands.sort((a, b) => a.cost - b.cost);
     let first = null, tried = 0;
     for (const c of cands) {
-      const n = make(c.model, c.tx, c.tz, c.px, c.pz, c.rot); if (!first) first = n;
-      if (checks(n, ctx).ok) return n;
-      if (++tried >= 60) break;
+      for (const sd of c.sides) { const n = make(c.model, c.tx, c.tz, c.px, c.pz, c.rot, sd); if (!first) first = n; if (checks(n, ctx).ok) return n; tried++; }
+      if (tried >= 60) break;
     }
     // 3. a smaller tank in the tightest spots
     cands.length = 0;
     for (let gx = -6; gx <= 6; gx++) for (let gz = -6; gz <= 6; gz++) for (let rot = 0; rot < 4; rot++) add('t1000', half(fin[0] + gx), half(fin[1] + gz), rot);
     cands.sort((a, b) => a.cost - b.cost);
     tried = 0;
-    for (const c of cands) { const n = make(c.model, c.tx, c.tz, c.px, c.pz, c.rot); if (checks(n, ctx).ok) return n; if (++tried >= 30) break; }
+    for (const c of cands) { for (const sd of c.sides) { const n = make(c.model, c.tx, c.tz, c.px, c.pz, c.rot, sd); if (checks(n, ctx).ok) return n; tried++; } if (tried >= 30) break; }
     // nothing fits cleanly: the first one, for you to move
     if (first) return first;
     const pw = F.toW(q, hx, -2.05), tw = F.toW(q, hx, -3.9);
-    return make('t2000', half(tw[0]), half(tw[1]), half(pw[0]), half(pw[1]), rotBack);
+    return make('t2000', half(tw[0]), half(tw[1]), half(pw[0]), half(pw[1]), rotBack, 0);
   }
 
   // ---------- On the line: the filler draws product from the system ----------
@@ -918,13 +1108,23 @@
     const sys = normSys(sysIn); if (!sys || !ctx) return null;
     const g = geom(sys, ctx), net = network(sys, g, ctx), fillK = net.links.findIndex(l => l.type === 'fill');
     if (fillK < 0) return null;
-    const st = { run: {}, level: {}, fill: false, cav: {}, open: {} };
+    const st = { run: {}, level: {}, fill: false, cav: {}, open: {}, tv: {} };
     const hoa = {}, tripped = {};
     sys.eq.forEach(e => { if (e.kind === 'tank') st.level[e.id] = TANKS[e.model].h * 0.85; if (e.kind === 'pump') hoa[e.id] = 'auto'; });
     let sol = null, dirty = true, since = 0, lastLv = {}, runKey = '';
     const events = [], mon = {};
+    // (Part 3c) the drink's temperature: it starts settled as if the line had been running at the job's pace
+    const hp = heatPath(sys, net), hxE = hp && hp.l ? hp.l.eq : null, tvNow = () => (hxE ? tvOf(hxE, st) : 0);
+    let th = heatState(hp, tvNow(), 0);
+    if (hxE) {
+      const s0 = { run: {}, level: Object.assign({}, st.level), fill: true, cav: {} }; sys.eq.forEach(e => { if (e.kind === 'pump') s0.run[e.id] = true; });
+      const o = hydraulics(net, s0, 20), qO = Math.max(0, o.Q[fillK]) * 1000, qX = Math.abs(o.Q[hp.k]) * 1000, kg = Math.max(...(ctx.sizes || [1000])) / 1000;
+      const fsz = qO > 1e-3 ? kg / qO : 1, cy = Math.max(900 / (ctx.rate || 480), fsz + 1.0);
+      th = heatState(hp, tvNow(), qX * fsz / cy);
+    }
     const rt = {
-      sys, g, net, st, hoa, tripped, events,
+      sys, g, net, st, hoa, tripped, events, hp, toDrain: 0, drainQ: 0,
+      get th() { return th; },
       // called by the filler every scan: is the fill valve open, is the filler running; returns g/s into the bottle
       fill(dt, open, running) {
         let key = '';
@@ -932,7 +1132,10 @@
         if (key !== runKey || st.fill !== open) dirty = true;
         runKey = key; st.fill = open; since += dt;
         for (const id in st.level) if (Math.abs(st.level[id] - (lastLv[id] || 0)) > 0.01) dirty = true;
-        if (dirty || since > 0.5) { const el = since; sol = hydraulics(net, st, dirty ? 6 : 2); dirty = false; since = 0; for (const id in st.level) lastLv[id] = st.level[id]; rt.watch(el); }
+        if (dirty || since > 0.5) { const el = since; sol = hydraulics(net, st, dirty ? 6 : 2); dirty = false; since = 0; for (const id in st.level) lastLv[id] = st.level[id]; rt.watch(el); rt.drainQ = drainFlow(); }
+        // the drink's temperature, and what a relief line dumps down a floor drain (the sump takes it, Part 3c)
+        heatStep(th, hp, tvNow(), dt, open ? Math.max(0, sol.Q[fillK]) * 1000 : 0, hp && hp.l ? Math.abs(sol.Q[hp.k]) * 1000 : 0);
+        rt.toDrain += rt.drainQ * dt * 1000;
         // the tanks drain through their outlets and fill from returns
         for (const e of sys.eq) if (e.kind === 'tank') {
           const T = TANKS[e.model], A = area(T.d), o = net.at[e.id + '.out'], i = net.at[e.id + '.in'];
@@ -965,6 +1168,14 @@
         for (const nd of net.nodes) { if (nd.fixed) continue; const p = (sol.H[nd.i] - nd.el) / BAR; if (p > 16) { for (const e of sys.eq) if (e.kind === 'pump' && st.run[e.id]) { tripped[e.id] = true; events.push(`A clamp gasket blew out at ${nd.key.replace(/\..*/, '')} (${Math.round(p)} bar): ${e.id} tripped. Reset it at its switch.`); } dirty = true; break; } }
       },
       solve() { sol = hydraulics(net, st, 30); dirty = false; return sol; },
+      // the drink at the filler, °C, and what that does there: the share of the flow that foams over the neck while the
+      // valve is open, and the share of the fill that gushes out after it shuts
+      drinkT() { return th.tF; },
+      foam() { return foamShare(th.tF); },
+      gush() { return gushShare(th.tF); },
+      // the heat exchanger's ice-water valve: its position now, and a press in the hall (10% more, round to shut after wide open)
+      tv(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); return e ? tvOf(e, st) : null; },
+      tvStep(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e) return null; const v = tvOf(e, st); st.tv[id] = v >= 0.999 ? 0 : Math.min(1, Math.round((v + 0.1) * 10) / 10); return st.tv[id]; },
       valveOpen(id) { const l = net.links.find(x => x.id === id); return l ? openOf(l, st) : 0; },
       toggleValve(id) {
         const l = net.links.find(x => x.id === id && x.type === 'valve' && x.def.hand); if (!l) return null;
@@ -982,21 +1193,28 @@
           if (d.reads === 'p') { const p = pAt(net, sol.H, pn.at); return { p, text: fbar(Math.max(0, p)), on: part.kind === 'ps' ? p >= (part.set || 0.5) : undefined }; }
           if (d.reads === 'dp') { const nx = nextNode(net, pn); const dp = nx >= 0 ? (sol.H[pn.at] - sol.H[nx]) / BAR : 0; return { p: dp, text: fbar(dp) }; }
           if (d.reads === 'q' || d.meter) { const q = flowAt(net, sol, pn.at, pn.run); return { q, text: flowText(Math.abs(q)), on: Math.abs(q) > 0.05e-3 }; }
-          if (d.reads === 't') return { t: 20, text: '20.0 °C' };
+          if (d.reads === 't') { const t = tempAt(hp, th, pn.at); return { t, text: fC(t) }; }
           if (d.cat === 'valve' || d.cat === 'inline') { const k = net.links.findIndex(l => l.id === id); const q = k >= 0 ? sol.Q[k] : 0; return { q, open: k >= 0 ? (net.links[k].type === 'valve' ? openOf(net.links[k], st) : sol.status[k] === 'open' ? 1 : 0) : 0, text: d.meter ? flowText(Math.abs(q)) : '' }; }
         }
         const e = sys.eq.find(o => o.id === id);
         if (e && e.kind === 'pump') { const k = net.links.findIndex(l => l.id === id); return { run: !!st.run[id], hoa: hoa[id], tripped: !!tripped[id], q: sol.Q[k], dp: (sol.H[net.links[k].b] - sol.H[net.links[k].a]) / BAR, cav: st.cav[id] !== undefined && st.cav[id] < 0.9 && st.run[id] }; }
         if (e && e.kind === 'tank') { const T = TANKS[e.model]; return { level: st.level[id] / T.h, litres: Math.round(st.level[id] * area(T.d) * 1000), low: st.level[id] < 0.15 * T.h, high: st.level[id] > 0.95 * T.h }; }
+        if (e && e.kind === 'hx') { const on = hxE && hxE.id === id; return { tIn: HEAT.tank, tOut: on ? th.tHx : HEAT.tank, tF: th.tF, tv: tvOf(e, st), qw: on ? th.qw : iceFlow(HX[e.model], tvOf(e, st)) / 3.6, wOut: on ? th.wOut : HEAT.ice, kw: on ? th.kw : 0 }; }
         return null;
       },
       fillPressure() { if (!sol) sol = hydraulics(net, st, 20); return pAt(net, sol.H, net.at['filler.in']); },
       summary() {
         const t = sys.eq.find(e => e.kind === 'tank'), p = sys.eq.find(e => e.kind === 'pump');
         const tr = t ? rt.read(t.id) : null, pr = p ? rt.read(p.id) : null;
-        return `${t ? `${t.id} ${Math.round(tr.level * 100)}%` : ''}${p ? `, ${p.id} ${pr.tripped ? 'tripped' : pr.run ? 'running' : 'stopped'} (${hoa[p.id]})` : ''}, ${fbar(Math.max(0, rt.fillPressure()))} at the filler`;
+        return `${t ? `${t.id} ${Math.round(tr.level * 100)}%` : ''}${p ? `, ${p.id} ${pr.tripped ? 'tripped' : pr.run ? 'running' : 'stopped'} (${hoa[p.id]})` : ''}, ${fbar(Math.max(0, rt.fillPressure()))} and ${fC(th.tF)} at the filler`;
       }
     };
+    // drink going down floor drains (a relief line dumped to a drain), m3/s
+    function drainFlow() {
+      let q = 0;
+      for (const e of sys.eq) if (e.kind === 'drain') { const i = net.at[e.id + '.in']; net.links.forEach((l, k) => { if (l.b === i) q += Math.max(0, sol.Q[k]); if (l.a === i) q += Math.max(0, -sol.Q[k]); }); }
+      return q;
+    }
     sol = hydraulics(net, st, 30);
     return rt;
   }
@@ -1014,6 +1232,7 @@
     const src = f && f.pipes; if (!src || typeof src !== 'object') { if (f) delete f.pipes; return f; }
     const o = {}, s = src.product;
     if (src.air && typeof src.air === 'object') o.air = src.air; // the compressed air system (air.js cleans it up)
+    if (src.sump && typeof src.sump === 'object') o.sump = src.sump; // the floor sump (sump.js cleans it up)
     if (s && typeof s === 'object') {
       const p = {}, d = normSys(s.draft), i = normSys(s.installed), t = s.test;
       if (d) p.draft = d; if (i) p.installed = i;
@@ -1049,9 +1268,11 @@
     const s = installed(f), d = draft(f), ctx = ctxOf(f), T = 'Product piping';
     let v;
     if (s) {
-      const moved = !!(ctx && !sameSpot(f, ctx)), ok = !!(ctx && !moved && checks(s, ctx).ok), changed = !!(d && keyOf(d) !== keyOf(s));
+      const moved = !!(ctx && !sameSpot(f, ctx)), C = ctx && !moved ? checks(s, ctx) : null, ok = !!(C && C.ok), changed = !!(d && keyOf(d) !== keyOf(s));
+      const noCool = !!(C && !ok && C.checks.filter(c => !c.ok).every(c => c.id === 'cool'));
       v = moved ? [T, 'The filler has moved: test the piping again (the filler is on its temporary tote)', 'bad']
-        : !ok ? [T, 'It no longer fits the line: the filler is on its temporary tote', 'bad'] : [T, changed ? 'In service, changes planned' : 'In service', changed ? 'warm' : ''];
+        : noCool ? [T, 'It needs a heat exchanger now (warm drink foams out of the bottles): the filler is on its temporary tote', 'bad']
+          : !ok ? [T, 'It no longer fits the line: the filler is on its temporary tote', 'bad'] : [T, changed ? 'In service, changes planned' : 'In service', changed ? 'warm' : ''];
     } else if (!d) v = [T, 'Not piped yet: the filler uses a temporary tote', 'warm'];
     else { const t = ctx && testOf(f, ctx); v = [T, t && t.pass ? 'Passed its water test, not in service yet' : t ? 'Planned, failed its water test' : 'Planned, not tested yet', 'warm']; }
     rowMemo = { k, v }; return v;
@@ -1066,6 +1287,7 @@
   }
 
   const PIPE = { RHO, G, BAR, PATM, PVAP, SIZES, SIZE_IDS, Y, HAND_MAX, FILL, TANKS, TANK_OPTS, TANK_TEXT, DRAIN, PUMPS, PUMP_KINDS, VALVES, TAPS, PARTS, PREFIX, PORTS, MAX, HOA_AT, PUMP_BOX,
+    HX, HX_TEXT, HEAT, INSUL, TV_DEF, HX_BOX, HX_WATER, tvAt, iceFlow, waterP, hxSteady, heatPath, heatState, heatStep, tempAt, tvOf, foamShare, gushShare, fC,
     partOf, normSys, keyOf, nextTag, turn, portsLocal, footprint, local, ctxOf, portAt, routes2, pathLen, pointAt, geom, network, solve, hydraulics, npshReq, pAt, charOf, openOf,
     checks, commission, connection, isolated, bom, suggest, runtime, normSave, draft, installed, setDraft, testOf, saveTest, install, uninstall, inService, spotOf, sameSpot, attach, row,
     money, fbar, flowText, fm, nameOf, INDEX_S };

@@ -274,6 +274,7 @@
     // Part 3: your product piping and your compressed air, when they are in service (pipehall.js, airhall.js)
     if (this.buildPipes) this.buildPipes();
     if (this.buildAir) this.buildAir();
+    if (this.buildSump) this.buildSump();
     // the aim boxes, where FACTORY.uses() says (the tests check you can reach each one)
     for (const u of F.uses()) this.hit(S, ID, u.action, u.size, u.at[0], u.at[1], u.at[2], u.name);
   };
@@ -409,6 +410,7 @@
   S3.prototype.facUpdate = function (dt) {
     if (this.pipeUpdate) this.pipeUpdate(dt || 0);
     if (this.airUpdate) this.airUpdate(dt || 0);
+    if (this.sumpUpdate) this.sumpUpdate(dt || 0);
     const orbit = this.mode === 'orbit', cam = this.camera.position;
     if (this.roof) this.roof.visible = !orbit;
     for (const w of this.hallWalls || []) {

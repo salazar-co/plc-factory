@@ -260,6 +260,83 @@ is on above 4 bar, the capper's chuck slips below 4.5 (loose caps), the case pac
 unscrambler slows below 5. A shut valve on a drop, or the whole plant short of air, is said once. Without a system in
 service a rented compressor outside feeds every machine at 6 bar. The HUD row "Compressed air" comes from `AIR.row(f)`.
 
+### The heat exchanger and the floor sump (Part 3c)
+
+**The heat exchanger.** Carbonated drink keeps its fizz only cold, so the product system needs a plate heat exchanger
+between the pump and the filler. In `js/piping.js` it is equipment of kind `hx` (`PIPE.HX`: the gasketed plate exchangers
+`phe15`, `phe25`, `phe41`, more plates for more cooling and less pressure drop, and the brazed `bphe30`, which fails the
+sanitary check), tag `E-1xx`, with two ports: `in` (the drink inlet, top) and `out` (the drink outlet, on a 42 cm spool
+at the bottom so the pipe rising from it clears the top one). Ice water at 1 C comes from the plant's ice-water mains (2.8
+bar supply, 0.8 bar return) through its control valve `TV-1xx` (equal-percentage, Kv 6.3, rangeability 30), set by hand
+in `eq.set.tv` (0-1, 0.7 by default) until Part 5's PID; in the hall `press('factory', 'tv:E-101')` opens it 10% more
+(from fully open it goes to shut). A run can be insulated (`run.ins: 1`), and `tt` is a temperature transmitter part.
+
+    { "id": "E-101", "kind": "hx", "model": "phe25", "x": 16.5, "z": 3, "rot": 1, "set": { "tv": 0.7 } }
+
+The heat model: the drink leaves the tank at 18 C and the hall is 24 C. The exchanger is counterflow (epsilon-NTU) on
+the drink's average flow over 15 s, and its outlet follows with a 20 s lag. The pipe from the exchanger to the filler is one
+mixed volume that warms toward the hall (time constant 3300 s x D / 34.8 mm bare, 8 times slower insulated). At the
+filler, drink over 6 C foams: a share clamp((T - 6) x 0.035, 0, 0.4) of the flow foams over instead of going into the
+bottle, and when the valve shuts a share clamp((T - 9) x 0.008, 0, 0.07) gushes back out; the camera pushes the low
+bottles off, and the foam goes down the drain. The check `cool` wants an exchanger on the drink's way from a tank to the
+filler (a teed-off dead end cools nothing; on the pump's suction it pulls a vacuum), and the water test wants the drink at
+the filler 6 C or colder while filling and after a stop, with the drink side 0.1 bar or more above the ice water (so a
+leaking plate lets drink out, never water in). Runtime: `rt.drinkT()`, `rt.foam()`, `rt.gush()`, `rt.tv(id)`,
+`rt.tvStep(id)`, `rt.read('TT-101')` and `rt.read('E-101')`.
+
+**The floor sump.** `js/sump.js` (`PLCF.SUMP`, no DOM, runs in Node) is the floor drain: a grated trench (200 mm wide,
+10 cm deep where it starts, falling 1%) from under the filler's fill head to a pit in the floor, two submersible drain
+pumps on guide rails in it, a check valve and an isolation valve on each riser, a tee, and a PVC discharge up to 3.1 m and
+along to SC-1, the building drain through the back wall (x 12). A packaged duplex panel CP-301 on a post by the pit runs
+them on four floats. `js/sumpplan.js` is the planner (`PLCF.sumpPlan.open()`, from the Product | Air | Sump switch or the
+job panel's "Drain the floor"): the plan (tap the floor to put the pit there, drag it, another route for the trench and the
+discharge), a Section through the pit (drag the floats), cards for each choice, the checks, the sump test with a level
+chart and a starts chart, and Put it in service. `js/sumphall.js` draws it in the hall and handles the presses `sh:P-301`
+and `sh:P-302` (Hand-Off-Auto: Auto, Off, Hand), `sh:silence` (the alarm horn) and `sh:hose` (the washdown hose by the filler).
+
+A sump, saved in `save.factory.pipes.sump` as `{ draft, installed, at, test: { pass, at, key, sz } }`:
+
+    { "v": 1, "pit": { "model": "sp12", "x": 15.5, "z": 3 }, "pump": "sd15", "check": "ball", "iso": "gate",
+      "valves": "top", "rails": 1, "floats": { "off": 0.4, "lead": 0.8, "lag": 0.95, "alarm": 1.1 }, "size": "2",
+      "pick": -1, "tpick": -1 }
+
+- `pit`: `sp10` (1.0 m across, 1.5 m deep), `sp12` (1.2 x 1.8), `sp15` (1.5 x 2.1), at `x`, `z` on a 0.5 m grid (null until placed).
+- `pump` (both pumps are the same model, tags P-301 and P-302): the vortex drain pumps `sd07` (0.75 kW), `sd15` (1.5 kW) and
+  `sd30` (3 kW), each with its curve H = H0 - b q^2, the solids it passes, the water it needs over its motor (`cover`) and
+  its starts an hour; and `sub4`, a well pump with a fine intake screen (it fails the solids check).
+- `check`: `ball` or `swing` (both fine), `wafer` (rags hang on its spring) or `none`; `iso`: `gate`, `ball` or `none`;
+  `valves`: `top` (above the hatch) or `pit` (down in it: a confined space); `rails`: 1 or 0.
+- `floats`: OFF, LEAD, LAG and ALARM in metres above the pit floor (5 cm steps). The lead pump starts at LEAD and runs to
+  OFF; the lag pump joins at LAG and stays on to OFF; the alternator swaps the lead pump every cycle; the beacon and horn
+  go with ALARM.
+- `size`: the discharge, PVC `1.5`, `2`, `3` or `4` in. `pick` and `tpick` choose a route for the discharge and the
+  trench (-1: the first clear one). `SUMP.normSys` cleans a saved sump the same way every time.
+
+The water: each riser and the discharge lose head by Darcy-Weisbach (Swamee-Jain), and the flows balance at the tee by
+bisection on its head (a standing pump with no check valve lets water back down through it, so the running one mostly
+pumps round). The pit's level follows what comes in less what is pumped out over its area; below 12 cm the pumps suck air;
+a pump running with its motor out of the water trips on its thermal switch after a minute and resets when it cools. With no
+check valves the water in the risers and the discharge runs back into the pit at every stop. `SUMP.checks(sys, ctx)`: the
+pit in the floor clear of the machines, conveyors, walls and the product system; the trench clear of machine frames (it may
+cross aisles, conveyors and pipes); the floats in order, 10 cm apart, OFF keeping the motors covered, ALARM 5 cm or more
+below where the trench comes in (the further the pit, the deeper the trench comes in); check and isolation valves that suit
+drain water; valves above the hatch and guide rails (nobody climbs into the pit); a pump that passes 35 mm solids; the panel
+within reach; the discharge clear of the compressor room. `SUMP.commission` is the sump test, an hour in 1 s steps: drips
+(0.05 L/s) all along, the sanitation crew's four hoses (3 L/s) from minute 10 to 30, and a 2,000 L bad batch dumped (5 L/s)
+from minute 40 to 47. It passes when the checks pass, one pump moves the water up the discharge at 0.6 to 2.4 m/s (2 to 8
+ft/s), one pump keeps up with the washdown on its own (the LAG float never lifts before the dump), the trench doesn't back up
+during the dump, and no pump starts more than its motor allows, in the hour or at worst (water in at half a pump's flow, a
+cycle every 4V/Q, shared by the alternator). The test's `key` is `SUMP.keyOf(draft) + '|' + ctx.key`, where `ctx.key` is
+where the trench starts: other machines can move without a new test (the checks still catch a clash).
+
+Put it in service (`SUMP.install`) needs a passed test of the same draft. On the line `factory.js` `machines()` calls
+`SUMP.attach(M, f)`: `line.sump` is `SUMP.runtime(sys, ctx)`, stepped from the line's move every 0.1 s. It takes what the
+filler spills or foams over (`line.toDrain`, litres), what a relief line dumps down a floor drain (`line.product.toDrain`),
+the drips and the washdown hose (0.75 L/s while on). The alarm, a trench backing up and a tripped pump are said once through
+the filler's events. `rt.read('SP-301')` gives the level, alarm and floats, `rt.read('P-301')` a pump's state. Until a sump is
+in service a contractor's temporary pump keeps the pit down. The product system treats a pit in service as in its way. The
+HUD row "Floor sump" comes from `SUMP.row(f)`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

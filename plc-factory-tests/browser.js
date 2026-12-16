@@ -23,7 +23,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, sump, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -474,7 +474,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     }
     const S = () => p.evaluate(() => { const s = PLCF.pipePlan.state(); return { open: PLCF.pipePlan.isOpen(), sys: JSON.parse(JSON.stringify(s.sys)), ok: s.C.ok, fail: s.C.checks.filter(c => !c.ok).map(c => c.text), sel: s.sel, view: s.view, testing: s.testing, last: s.last ? { pass: s.last.pass, p: s.last.pAvg, q: s.last.qAvg } : null, vb: s.vb ? s.vb.slice() : null }; });
     const tap = sel => p.evaluate(sel => { const g = document.querySelector(sel); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 })); }, sel);
-    let sug = null, moved = null, back = null, pid = null, peek = null, pinch = null, tested = null;
+    let sug = null, moved = null, back = null, pid = null, peek = null, pinch = null, tested = null, hxc = null, chart = null;
     await step('pipe it', async () => {
       await p.click('#pipe-it'); await p.waitForTimeout(500);
       const s0 = await S();
@@ -492,9 +492,21 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.screenshot({ path: path.join(OUT, 'pipe-pump.png') });
       // the P&ID drawn from it
       await p.click('[data-view=pid]'); await p.waitForTimeout(400);
-      pid = await p.evaluate(() => { const t = [...document.querySelectorAll('#pp-pid text')].map(x => x.textContent).join(' '); return { tags: ['T-101', 'P-101', 'HV-101', 'HV-102', 'CHK-101', 'FILLER'].filter(k => t.includes(k)).length, line: /PR-10[12]/.test(t) }; });
+      pid = await p.evaluate(() => { const t = [...document.querySelectorAll('#pp-pid text')].map(x => x.textContent).join(' '); return { tags: ['T-101', 'P-101', 'E-101', 'TV-101', 'HV-101', 'HV-102', 'CHK-101', 'FILLER'].filter(k => t.includes(k)).length, line: /PR-10[123]/.test(t) }; });
       await p.screenshot({ path: path.join(OUT, 'pipe-pid.png') });
       await p.click('[data-view=plan]'); await p.waitForTimeout(300);
+      // (Part 3c) the heat exchanger's card: its ice-water valve 5% further open and back; the insulated pipe after it
+      await tap('[data-sel="eq:E-101"]'); await p.waitForTimeout(200);
+      const card = await p.evaluate(() => ({ models: document.querySelectorAll('#pp-side [data-model]').length, tv: !!document.querySelector('#pp-side [data-tv="0.05"]') }));
+      await p.click('#pp-side [data-tv="0.05"]'); await p.waitForTimeout(200);
+      const tvUp = (await S()).sys.eq.find(e => e.id === 'E-101').set.tv;
+      await p.screenshot({ path: path.join(OUT, 'pipe-hx-card.png') });
+      await p.click('#pp-side [data-tvset="0.7"]'); await p.waitForTimeout(200);
+      const tvBack = (await S()).sys.eq.find(e => e.id === 'E-101').set.tv;
+      await tap('[data-sel="run:L-103"]'); await p.waitForTimeout(200);
+      const ins = await p.evaluate(() => { const b = document.querySelector('#pp-side [data-ins="1"]'); return b ? b.getAttribute('aria-pressed') : null; });
+      hxc = { card, tvUp, tvBack, ins };
+      await p.keyboard.press('Escape'); await p.waitForTimeout(150);
       // the draft in 3D
       await p.click('#pp-3d'); await p.waitForTimeout(1800);
       peek = await p.evaluate(() => { const S3 = PLCF.game.scene; return { on: PLCF.pipePlan.peeking(), draft: S3.pipeDraft ? S3.pipeDraft.children.length : 0, mode: S3.mode, bar: !document.querySelector('#pp-peek').hidden }; });
@@ -519,13 +531,18 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); const t = await S(); if (!t.testing && t.last) { tested = t; break; } }
       await p.waitForTimeout(300);
       await p.screenshot({ path: path.join(OUT, 'pipe-tested.png') });
+      chart = await p.evaluate(() => { const c = document.querySelector('#pp-side svg[aria-label^="Drink temperature"]'); if (!c) return null; c.scrollIntoView(); return { f: c.querySelectorAll('.ch-tf').length, x: c.querySelectorAll('.ch-tx').length, hov: c.querySelectorAll('.ch-hov title').length, text: c.textContent }; });
+      await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'pipe-temp-chart.png') });
     });
-    if (!sug || !sug.ok || sug.sys.eq.length !== 2 || sug.sys.runs.length !== 2) notes.push('the suggested system: ' + JSON.stringify(sug && { fail: sug.fail, eq: sug.sys.eq.length }));
+    if (!sug || !sug.ok || sug.sys.eq.length !== 3 || sug.sys.runs.length !== 3) notes.push('the suggested system: ' + JSON.stringify(sug && { fail: sug.fail, eq: sug.sys.eq.length }));
+    if (!hxc || hxc.card.models !== 4 || !hxc.card.tv || hxc.tvUp !== 0.75 || hxc.tvBack !== 0.7 || hxc.ins !== 'true') notes.push('the heat exchanger card: ' + JSON.stringify(hxc));
+    if (!chart || chart.f < 2 || chart.x < 2 || chart.hov < 50 || !/line stopped/.test(chart.text) || !/E-101/.test(chart.text)) notes.push('the temperature chart: ' + JSON.stringify(chart && { f: chart.f, x: chart.x, hov: chart.hov }));
     const p0 = sug && sug.sys.eq.find(e => e.id === 'P-101'), p1 = moved && moved.sys.eq.find(e => e.id === 'P-101'), p2 = back && back.sys.eq.find(e => e.id === 'P-101');
     if (!p1 || p1.x !== p0.x + 1 || !p2 || p2.x !== p0.x || !back.ok) notes.push('moving the pump with the arrows: ' + JSON.stringify({ p0, p1, p2 }));
     const draftSaved = await p.evaluate(() => JSON.stringify(PLCF.PIPE.draft(PLCF.game.save.factory)));
     if (!back || draftSaved !== JSON.stringify(back.sys)) notes.push('the draft is not saved as you go');
-    if (!pid || pid.tags !== 6 || !pid.line) notes.push('the P&ID: ' + JSON.stringify(pid));
+    if (!pid || pid.tags !== 8 || !pid.line) notes.push('the P&ID: ' + JSON.stringify(pid));
     if (!peek || !peek.on || peek.draft < 10 || peek.mode !== 'orbit' || !peek.bar) notes.push('the 3D look: ' + JSON.stringify(peek));
     if (!pinch || !(pinch.w1 < pinch.w0 * 0.6)) notes.push('pinch to zoom: ' + JSON.stringify(pinch));
     if (!tested || !tested.last.pass || !(tested.last.p > 1 && tested.last.p < 2.5)) notes.push('the water test: ' + JSON.stringify(tested && tested.last));
@@ -536,11 +553,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /product piping is in service/.test(t))) break; }
       await p.waitForTimeout(800);
     });
-    const live = await p.evaluate(() => { const G = PLCF.game, rt = G.LINE && G.LINE.product, L = G.scene.pipeLive; return { rt: !!rt, sum: rt ? rt.summary() : '', g: !!G.scene.pipeG, gauges: L ? L.gauges.length : 0, valves: L ? L.valves.length : 0, hoas: L ? L.hoas.length : 0, row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Product piping') || [])[1], open: PLCF.pipePlan.isOpen() }; });
+    const live = await p.evaluate(() => { const G = PLCF.game, rt = G.LINE && G.LINE.product, L = G.scene.pipeLive; return { rt: !!rt, sum: rt ? rt.summary() : '', g: !!G.scene.pipeG, gauges: L ? L.gauges.length : 0, valves: L ? L.valves.length : 0, hoas: L ? L.hoas.length : 0, tvs: L ? L.tvs.length : 0, temps: L ? L.temps.length : 0, row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Product piping') || [])[1], open: PLCF.pipePlan.isOpen() }; });
     if (![...seen].some(t => /product piping is in service/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
-    if (!live.rt || !live.g || live.gauges < 1 || live.valves !== 2 || live.hoas !== 1 || live.row !== 'In service' || live.open) notes.push('after Put it in service: ' + JSON.stringify(live));
+    if (!live.rt || !live.g || live.gauges < 1 || live.valves !== 2 || live.hoas !== 1 || live.tvs !== 1 || live.temps !== 1 || live.row !== 'In service' || live.open) notes.push('after Put it in service: ' + JSON.stringify(live));
     // the line runs on it, 2 game minutes from the central HMI; then HV-101 shut from the hall starves the filler; then the HOA switch
-    let made = null, shut = null, hoa = null;
+    let made = null, shut = null, hoa = null, tvp = null;
     const run = n => p.evaluate(n => {
       const M = PLCF.game.MACHINES, F = PLCF.faults, ev = [];
       for (let i = 0; i < n; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); for (const e of m.sim.events) ev.push(e); m.sim.events.length = 0; }
@@ -555,6 +572,13 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => { const G = PLCF.game, S3 = G.scene, ctx = PLCF.PIPE.ctxOf(G.save.factory); G.setMode('orbit'); S3.goal = null; Object.assign(S3.orbit, { theta: -2.5, phi: 1.0, radius: 8 }); S3.orbit.target.set(ctx.filler.x, 1.2, ctx.filler.z - 2.2); });
       await p.waitForTimeout(1500);
       await p.screenshot({ path: path.join(OUT, 'pipe-hall.png') });
+      // (Part 3c) the heat exchanger up close; its ice-water valve pressed in the hall; the temperature transmitter's display
+      await p.evaluate(() => { const S3 = PLCF.game.scene, e = PLCF.game.LINE.product.sys.eq.find(o => o.kind === 'hx'); S3.goal = null; Object.assign(S3.orbit, { theta: -0.9, phi: 1.15, radius: 4.2 }); S3.orbit.target.set(e.x, 1.2, e.z); });
+      await p.waitForTimeout(1200);
+      await p.screenshot({ path: path.join(OUT, 'pipe-hx-hall.png') });
+      await p.evaluate(() => PLCF.game.press('factory', 'tv:E-101', true)); await p.waitForTimeout(400);
+      tvp = await p.evaluate(() => { const rt = PLCF.game.LINE.product, L = PLCF.game.scene.pipeLive; return { tv: rt.tv('E-101'), said: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '), disp: L.temps[0] && L.temps[0].last, name: L.tvs[0] && L.tvs[0].hit.userData.name }; });
+      await p.evaluate(() => { PLCF.game.LINE.product.st.tv['E-101'] = 0.7; });
       const t0 = await p.evaluate(() => document.querySelectorAll('#toasts .toast').length);
       await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(300);
       const said = await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
@@ -571,6 +595,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     if (!made || !(made.made > 40) || made.bad || !/P-101 running \(auto\)/.test(made.sum)) notes.push('the line run on your piping: ' + JSON.stringify(made && { made: made.made, bad: made.bad, sum: made.sum }));
     if (!shut || shut.valve !== 0 || !shut.said || shut.starved !== 1 || !(shut.pf < 0.3) || shut.reopened !== 1) notes.push('HV-101 shut in the hall: ' + JSON.stringify(shut));
     if (!hoa || hoa.off.hoa !== 'off' || hoa.off.run || hoa.auto.hoa !== 'auto' || !hoa.auto.run) notes.push('the Hand-Off-Auto switch: ' + JSON.stringify(hoa));
+    if (!tvp || tvp.tv !== 0.8 || !/TV-101 at 80%/.test(tvp.said) || !/^\d+\.\d°C$/.test(tvp.disp || '') || !/TV-101 ice-water valve: 80% open/.test(tvp.name || '')) notes.push('the ice-water valve in the hall: ' + JSON.stringify(tvp));
     // take it out of service: the filler goes back on its temporary tote, the draft and its test stay
     let after = null;
     await step('take it out of service', async () => {
@@ -593,7 +618,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     });
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
-    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  pipe       suggested, pump moved and back, P&ID ${pid ? pid.tags : 0} tags, 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed ' + tested.last.p.toFixed(2) + ' bar' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-101 shut ${shut ? 'starved the filler' : '?'}, out of service${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  pipe       suggested, pump moved and back, P&ID ${pid ? pid.tags : 0} tags, exchanger card and temperature chart, TV-101 pressed in the hall (TT-101 ${tvp ? tvp.disp : '?'}), 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed ' + tested.last.p.toFixed(2) + ' bar' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-101 shut ${shut ? 'starved the filler' : '?'}, out of service${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // Part 3b, the compressed air (airplan.js, airhall.js): the planner opened from the product planner's Air switch, the
   // suggested system, a filter lowered and raised in a drop's list, the P&ID, the 3D look at the draft, phone size with a
@@ -752,6 +777,146 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  air        suggested, a filter down and up, P&ID ${pid ? pid.tags : 0} tags, 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed (' + tested.last.low.toFixed(2) + ' bar at the lowest machine)' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-202 shut ${shut && shut.noAir === 1 ? 'starves the unscrambler' : '?'}, C-1 off ${comp ? '-' + comp.fell.toFixed(2) + ' bar' : '?'}, out of service${notes.length ? ': ' + notes.join('; ') : ''}${errs.length > e0 ? ' ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // your floor sump (Part 3c): the planner's plan and section, a test, Put it in service, the panel and hose in the hall
+  if (part('sump')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const S = () => p.evaluate(() => { const s = PLCF.sumpPlan.state(); return { open: PLCF.sumpPlan.isOpen(), sys: JSON.parse(JSON.stringify(s.sys)), ok: s.C.ok, fail: s.C.checks.filter(c => !c.ok).map(c => c.text), view: s.view, testing: s.testing, fsel: s.fsel, last: s.last ? { pass: s.last.pass, lines: s.last.lines.filter(l => !l.pass).map(l => l.text) } : null }; });
+    // a pointer event on an SVG at a point given in its own units (world metres in the plan, the section's metres)
+    const ptr = (sel, type, x, y, id) => p.evaluate(([sel, type, x, y, id]) => {
+      const svg = document.querySelector(sel.split(' ')[0]), el = document.querySelector(sel) || svg, pt = svg.createSVGPoint(); pt.x = x; pt.y = y;
+      const c = pt.matrixTransform(svg.getScreenCTM());
+      el.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: c.x, clientY: c.y, pointerId: id || 1, pointerType: 'mouse' }));
+    }, [sel, type, x, y, id]);
+    let s0 = null, placed = null, sug = null, dragged = null, moved = null, sec = null, fl = null, flBack = null, peek = null, tested = null;
+    await step('drain the floor', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      await p.click('#ppln [data-sys=sump]'); await p.waitForTimeout(500);
+      s0 = await S();
+      await p.screenshot({ path: path.join(OUT, 'sump-empty.png') });
+      // a tap on the floor north of the filler puts the pit there
+      const st = await p.evaluate(() => PLCF.sumpPlan.state().ctx.start);
+      await ptr('#sp-svg', 'pointerdown', st[0] + 0.2, st[1] - 2.6); await ptr('#sp-svg', 'pointerup', st[0] + 0.2, st[1] - 2.6);
+      await p.waitForTimeout(300);
+      placed = await S(); placed.want = [Math.round((st[0] + 0.2) * 2) / 2, Math.round((st[1] - 2.6) * 2) / 2];
+      // the suggested sump (two taps: it replaces the pit just put in)
+      await p.evaluate(() => { document.querySelector('#sp-suggest').click(); document.querySelector('#sp-suggest').click(); }); await p.waitForTimeout(400);
+      sug = await S();
+      await p.screenshot({ path: path.join(OUT, 'sump-plan.png') });
+      // drag the pit a metre east, then back with the arrows on its card
+      const pit = sug.sys.pit;
+      await ptr('#sp-svg [data-drag=pit]', 'pointerdown', pit.x, pit.z, 3); await ptr('#sp-svg', 'pointermove', pit.x + 0.5, pit.z, 3); await ptr('#sp-svg', 'pointermove', pit.x + 1.0, pit.z, 3); await ptr('#sp-svg', 'pointerup', pit.x + 1.0, pit.z, 3);
+      await p.waitForTimeout(300); dragged = await S();
+      await p.click('#sp-side [data-mv="-0.5,0"]'); await p.waitForTimeout(150); await p.click('#sp-side [data-mv="-0.5,0"]'); await p.waitForTimeout(250);
+      moved = await S();
+      // the section: drag the LEAD float up 10 cm, then two taps on its minus button
+      await p.click('#spln [data-view=sec]'); await p.waitForTimeout(400);
+      sec = await p.evaluate(() => { const t = [...document.querySelectorAll('#sp-sec text')].map(x => x.textContent).join(' | '); return { floats: document.querySelectorAll('#sp-sec [data-float]').length, text: t }; });
+      await p.screenshot({ path: path.join(OUT, 'sump-section.png') });
+      const D = await p.evaluate(() => PLCF.SUMP.PITS[PLCF.sumpPlan.state().sys.pit.model].depth), lead = moved.sys.floats.lead;
+      await ptr('#sp-sec [data-float=lead] .sp-fball', 'pointerdown', 0.5, D - lead, 4); await ptr('#sp-sec', 'pointermove', 0.5, D - lead - 0.06, 4); await ptr('#sp-sec', 'pointermove', 0.5, D - lead - 0.1, 4); await ptr('#sp-sec', 'pointerup', 0.5, D - lead - 0.1, 4);
+      await p.waitForTimeout(300); fl = await S();
+      await p.click('#sp-side [data-fl="lead,-0.05"]'); await p.waitForTimeout(150); await p.click('#sp-side [data-fl="lead,-0.05"]'); await p.waitForTimeout(250);
+      flBack = await S();
+      await p.click('#spln [data-view=plan]'); await p.waitForTimeout(300);
+      // the draft in 3D
+      await p.click('#sp-3d'); await p.waitForTimeout(1800);
+      peek = await p.evaluate(() => { const S3 = PLCF.game.scene; return { on: PLCF.sumpPlan.peeking(), draft: S3.sumpDraft ? S3.sumpDraft.children.length : 0, mode: S3.mode, bar: !document.querySelector('#sp-peek').hidden }; });
+      await p.screenshot({ path: path.join(OUT, 'sump-3d-draft.png') });
+      await p.click('#sp-back'); await p.waitForTimeout(300);
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
+      await p.click('#spln [data-zoom=fit]'); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'sump-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+      await p.click('#spln [data-zoom=fit]');
+      // the hour's test and its two charts
+      await p.click('#sp-test');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); const t = await S(); if (!t.testing && t.last) { tested = t; break; } }
+      await p.waitForTimeout(300);
+      if (tested) tested.charts = await p.evaluate(() => document.querySelectorAll('#sp-side .pp-chart').length);
+      await p.evaluate(() => { const c = document.querySelector('#sp-side .pp-chart'); if (c) c.scrollIntoView({ block: 'center' }); });
+      await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'sump-tested.png') });
+    });
+    if (!s0 || !s0.open || s0.sys.pit || !s0.fail.some(t => /Put the sump pit in the floor/.test(t))) notes.push('the sump planner did not open empty: ' + JSON.stringify(s0 && { open: s0.open, pit: s0.sys.pit, fail: s0.fail }));
+    if (!placed || !placed.sys.pit || placed.sys.pit.x !== placed.want[0] || placed.sys.pit.z !== placed.want[1]) notes.push('a tap on the floor: ' + JSON.stringify(placed && { pit: placed.sys.pit, want: placed.want }));
+    if (!sug || !sug.ok || !sug.sys.pit || sug.sys.pump !== 'sd15') notes.push('the suggested sump: ' + JSON.stringify(sug && { fail: sug.fail, sys: sug.sys }));
+    if (!dragged || !sug || dragged.sys.pit.x !== sug.sys.pit.x + 1 || !moved || moved.sys.pit.x !== sug.sys.pit.x) notes.push('dragging the pit: ' + JSON.stringify({ was: sug && sug.sys.pit, dragged: dragged && dragged.sys.pit, back: moved && moved.sys.pit }));
+    if (!sec || sec.floats !== 4 || !/LEAD 80 cm/.test(sec.text) || !/trench comes in/.test(sec.text) || !/motor covered/.test(sec.text)) notes.push('the section: ' + JSON.stringify(sec));
+    if (!fl || !moved || Math.abs(fl.sys.floats.lead - (moved.sys.floats.lead + 0.1)) > 1e-6 || fl.fsel !== 'lead' || !flBack || flBack.sys.floats.lead !== moved.sys.floats.lead) notes.push('the LEAD float up and down: ' + JSON.stringify({ was: moved && moved.sys.floats, up: fl && fl.sys.floats, back: flBack && flBack.sys.floats }));
+    const draftSaved = await p.evaluate(() => JSON.stringify(PLCF.SUMP.draft(PLCF.game.save.factory)));
+    if (!flBack || draftSaved !== JSON.stringify(flBack.sys)) notes.push('the draft is not saved as you go');
+    if (!peek || !peek.on || peek.draft < 20 || peek.mode !== 'orbit' || !peek.bar) notes.push('the 3D look: ' + JSON.stringify(peek));
+    if (!tested || !tested.last.pass || tested.charts !== 2) notes.push('the sump test: ' + JSON.stringify(tested && { last: tested.last, charts: tested.charts }));
+    // Put it in service: the game reloads with your sump taking the water
+    const seen = new Set();
+    await step('put the sump in service', async () => {
+      await p.click('#sp-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /floor sump is in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    const live = await p.evaluate(() => { const G = PLCF.game, rt = G.LINE && G.LINE.sump, L = G.scene.sumpLive, hits = G.scene.clickables.map(m => m.userData && m.userData.action).filter(a => /^sh:/.test(a || '')).sort(); return { rt: !!rt, sum: rt ? rt.summary() : '', g: !!G.scene.sumpG, hoa: L ? L.hoa.length : 0, hits: hits.join(), row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Floor sump') || [])[1], open: PLCF.sumpPlan.isOpen() }; });
+    if (![...seen].some(t => /floor sump is in service/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    if (!live.rt || !live.g || live.hoa !== 2 || live.hits !== 'sh:P-301,sh:P-302,sh:hose,sh:silence' || live.row !== 'In service' || live.open) notes.push('after Put it in service: ' + JSON.stringify(live));
+    // in the hall: the hose on, P-301 off and back to Auto; the pit fills and a pump empties it
+    let hall = null;
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    const run = n => p.evaluate(n => { const M = PLCF.game.MACHINES, F = PLCF.faults; for (let i = 0; i < n; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); m.sim.events.length = 0; } const rt = PLCF.game.LINE.sump; return { h: rt.st.h, sum: rt.summary() }; }, n);
+    await step('the sump in the hall', async () => {
+      await p.evaluate(() => PLCF.game.press('factory', 'sh:hose', true)); await p.waitForTimeout(200);
+      const hoseSaid = /Washdown hose on/.test(await toasts());
+      const h0 = (await run(10)).h, r1 = await run(3000);
+      await p.evaluate(() => PLCF.game.press('factory', 'sh:P-301', true)); await p.waitForTimeout(200);
+      const offSaid = /P-301 switched OFF/.test(await toasts()), mode = await p.evaluate(() => PLCF.game.LINE.sump.read('P-301').hoa);
+      await p.evaluate(() => { PLCF.game.press('factory', 'sh:P-301', true); PLCF.game.press('factory', 'sh:P-301', true); }); await p.waitForTimeout(200);
+      const back = await p.evaluate(() => PLCF.game.LINE.sump.read('P-301').hoa);
+      // let it fill to LEAD: the lead pump starts and pumps it back down (fast forward the sump alone)
+      const cyc = await p.evaluate(() => { const rt = PLCF.game.LINE.sump, L = PLCF.game.LINE; let ran = false; for (let i = 0; i < 12000; i++) { rt.step(0.1, L); if (rt.st.run[0] || rt.st.run[1]) ran = true; } return { ran, h: rt.st.h, starts: rt.st.starts[0].length + rt.st.starts[1].length }; });
+      await p.evaluate(() => PLCF.game.press('factory', 'sh:hose', true));
+      {
+        await p.evaluate(() => { const G = PLCF.game, S3 = G.scene, rt = G.LINE.sump, pn = rt.g.panel; G.setMode('orbit'); S3.goal = null; Object.assign(S3.orbit, { theta: Math.atan2(pn.face[0], pn.face[1]) + 0.5, phi: 1.15, radius: 4.2 }); S3.orbit.target.set(pn.x, 1.1, pn.z); });
+        await p.waitForTimeout(1500); await p.screenshot({ path: path.join(OUT, 'sump-panel-3d.png') });
+        await p.evaluate(() => { const S3 = PLCF.game.scene, rt = PLCF.game.LINE.sump; Object.assign(S3.orbit, { theta: 0.6, phi: 0.95, radius: 9 }); S3.orbit.target.set((rt.g.pit.x + rt.ctx.start[0]) / 2, 0.8, (rt.g.pit.z + rt.ctx.start[1]) / 2); });
+        await p.waitForTimeout(1500); await p.screenshot({ path: path.join(OUT, 'sump-pit-3d.png') });
+      }
+      hall = { hoseSaid, rose: r1.h - h0, offSaid, mode, back, cyc };
+    });
+    if (!hall || !hall.hoseSaid || !(hall.rose > 0.01) || !hall.offSaid || hall.mode !== 'off' || hall.back !== 'auto' || !hall.cyc.ran || !(hall.cyc.starts >= 1)) notes.push('the sump in the hall: ' + JSON.stringify(hall));
+    // take it out of service: a contractor's pump again, the draft and its test stay
+    let after = null;
+    await step('take the sump out of service', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      await p.click('#ppln [data-sys=sump]'); await p.waitForTimeout(500);
+      const st = await p.evaluate(() => document.querySelector('#sp-status').textContent);
+      if (!/In service/.test(st)) notes.push('sump planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#sp-uninst').click(); document.querySelector('#sp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.LINE.sump))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ rt: !!PLCF.game.LINE.sump, g: !!PLCF.game.scene.sumpG, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Floor sump') || [])[1] }));
+    });
+    if (!after || after.rt || after.g || after.row !== 'Passed its sump test, not in service yet') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.sumpPlan.isOpen(), sump: !!PLCF.game.scene.sumpG }));
+      if (c.n || c.job || c.open || c.sump) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  sump       tap to place, suggested, drag the pit, LEAD float up and down in the section, 3D look, test ${tested && tested.last.pass ? 'passed' : '?'}, in service, hose and HOA in the hall${hall && hall.cyc ? ` (${hall.cyc.starts} pump starts)` : ''}, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

@@ -133,6 +133,7 @@
     // Part 3: the product piping (the draft, the system in service, its last water test)
     if (P.PIPE) P.PIPE.normSave(out);
     if (P.AIR) P.AIR.normSave(out); // Part 3b: your compressed air
+    if (P.SUMP) P.SUMP.normSave(out); // Part 3c: your floor sump
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -174,7 +175,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -406,6 +407,8 @@
     if (P.PIPE) P.PIPE.attach(M, f);
     // Part 3b: your compressed air in service feeds the machines (until then a rented compressor outside does)
     if (P.AIR) P.AIR.attach(M, f);
+    // Part 3c: your floor sump in service takes the water from the trench under the filler (until then a contractor's pump does)
+    if (P.SUMP) P.SUMP.attach(M, f);
     return M;
   }
   const fmtM = v => (Math.round(v * 10) / 10).toString().replace(/\.0$/, '') + ' m';

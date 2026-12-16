@@ -7,8 +7,14 @@
 //    sits on its curve, a centrifugal pump against a shut valve makes its shut-off head, and a lobe pump's relief valve holds
 //    the pressure just over its setting with all the flow going back to the tank
 //  - the suggested system passes every check and the water test, for each bottle size, and on 50 different line layouts
-//  - 26 beginner systems (the wrong pump, no relief valve, a check valve in backwards, a high suction, a ball valve, no gauge,
+//  - beginner systems (the wrong pump, no relief valve, a check valve in backwards, a high suction, a ball valve, no gauge,
 //    a valve out of reach...) pass or fail as they should, each for the right reason
+//  - (Part 3c) the heat exchangers: four packs whose numbers hang together (the brazed one isn't sanitary); the temperature
+//    model keeps its heat balance (what the drink gives up the ice water takes), a standing pipe warms toward the hall on its
+//    time constant; exchanger lessons (none, on a dead end, brazed, its ice-water valve shut or too low, no temperature
+//    transmitter, on the pump's suction, bare pipe after it); TT-101 and the valve press on the line; a shut ice-water valve
+//    makes warm drink foam out of the bottles (they leave low, the filler says why once, and it goes down the drain); a system
+//    put in service before Part 3c comes out of service until it has an exchanger
 //  - on the line: the filler draws from your system, a shut suction valve starves it (said once, not every scan), the
 //    Hand-Off-Auto switch, the tank level and a new batch; the HUD row through planned, tested and in service; Put it in
 //    service needs a passed test of the same system; a line with your piping makes good cases with full bottles, and a line
@@ -35,10 +41,15 @@ module.exports = function pipingChecks(P, check) {
   const sizesUp = PI.SIZE_IDS.every((s, i) => !i || (PI.SIZES[s].id > PI.SIZES[PI.SIZE_IDS[i - 1]].id && PI.SIZES[s].m > PI.SIZES[PI.SIZE_IDS[i - 1]].m));
   // the fill valve: Kv 2.94 m3/h passes 1.0 L/s at 1.5 bar (Q = Kv sqrt(dp), dp in bar)
   const kvQ = PI.FILL.kv * Math.sqrt(1.5) / 3.6;
+  // (Part 3c) heat exchangers: more plates take more heat out and lose less pressure; only the brazed one can't be opened to clean
+  const hxs = Object.entries(PI.HX), hxBad = hxs.filter(([, d]) => !(d.name && d.spec && d.teaches && d.price > 0 && d.UA > 0 && d.dp > 0 && d.dpw > 0 && d.L > 0)).map(([k]) => k);
+  const phe = ['phe15', 'phe25', 'phe41'].map(k => PI.HX[k]), pheUp = phe.every((d, i) => !i || (d.UA > phe[i - 1].UA && d.dp < phe[i - 1].dp && d.price > phe[i - 1].price));
+  const hxDirty = hxs.filter(([, d]) => !d.san).map(([k]) => k).join();
   check(G, 'parts catalog', Object.keys(PU).length === 11 && !pumpBad.length && !partBad.length && Object.keys(PI.VALVES).length === 14 && Object.keys(PI.TAPS).length === 8
     && dirty === 'ball,fs_paddle,gate,globe,pi_plain,solenoid' && Object.values(PU).filter(d => !d.san).map(d => d.kind).sort().join() === 'gear,metering,multistage,submersible'
-    && sizesUp && PI.SIZE_IDS.length === 5 && Math.abs(kvQ - 1.0) < 0.02 && Object.keys(PI.TANKS).length === 3,
-    pumpBad.length || partBad.length ? 'bad: ' + pumpBad.concat(partBad).join(', ') : `11 pumps (curves meet zero head at their top flow), ${Object.keys(PI.PARTS).length} valves, parts and instruments; not sanitary: ${dirty}; the fill valve passes ${kvQ.toFixed(2)} L/s at 1.5 bar`);
+    && sizesUp && PI.SIZE_IDS.length === 5 && Math.abs(kvQ - 1.0) < 0.02 && Object.keys(PI.TANKS).length === 3 && hxs.length === 4 && !hxBad.length && pheUp && hxDirty === 'bphe30',
+    pumpBad.length || partBad.length || hxBad.length ? 'bad: ' + pumpBad.concat(partBad, hxBad).join(', ') : `11 pumps (curves meet zero head at their top flow), ${Object.keys(PI.PARTS).length} valves, parts and instruments; not sanitary: ${dirty}; the fill valve passes ${kvQ.toFixed(2)} L/s at 1.5 bar; `
+      + `${hxs.length} heat exchangers (more plates: more heat out, less pressure lost${pheUp ? '' : ' NOT'}; not sanitary: ${hxDirty})`);
 
   // ---------- A saved system is cleaned up ----------
   const junk = { v: 7, eq: [
@@ -50,11 +61,14 @@ module.exports = function pipingChecks(P, check) {
     { id: 'P-103', kind: 'pump', model: 'nope', x: 1, z: 1 },                         // no such pump
     { id: 'X-101', kind: 'boiler', x: 1, z: 1 },                                      // no such kind
     { id: 'FD-101', kind: 'drain', x: 'a', z: 1 },                                    // no position
+    { id: 'E-101', kind: 'hx', model: 'phe25', x: 16.4, z: 3.1, rot: 6, set: { tv: 0.73 } }, // valve to the nearest 5%
+    { id: 'E-102', kind: 'hx', model: 'phe99', x: 1, z: 1 },                          // no such exchanger
+    { id: 'E-103', kind: 'hx', model: 'bphe30', x: 2, z: 2, set: { tv: 3 } },          // past wide open: back to 70%
     'junk'],
   runs: [
-    { id: 'L-101', a: { eq: 'T-101', port: 'out' }, b: { eq: 'P-101', port: 'suction' }, size: 7, h: 'sky', pick: 9,
+    { id: 'L-101', a: { eq: 'T-101', port: 'out' }, b: { eq: 'P-101', port: 'suction' }, size: 7, h: 'sky', pick: 9, ins: 0,
       parts: [{ id: 'HV-101', kind: 'bfly', s: 0.4, open: 3 }, { id: 'HV-102', kind: 'warp', s: 1 }, { id: 'XX-1', kind: 'ball', s: 1 }, { id: 'CHK-101', kind: 'check', s: 0.2, dir: -1 }, { id: 'PI-101', kind: 'pi_dia', s: -2 }] },
-    { id: 'L-102', a: { eq: 'P-101', port: 'discharge' }, b: { eq: 'filler', port: 'in' }, size: '1.5', h: 'high', pick: 1,
+    { id: 'L-102', a: { eq: 'P-101', port: 'discharge' }, b: { eq: 'filler', port: 'in' }, size: '1.5', h: 'high', pick: 1, ins: 'yes',
       parts: [{ id: 'PSV-101', kind: 'relief', s: 1, set: 40 }, { id: 'PSL-101', kind: 'ps', s: 2, set: 0.04 }, { id: 'FV-101', kind: 'control', s: 3, open: 0.333 }] },
     { id: 'L-103', a: { run: 'L-104', s: 1 }, b: { eq: 'T-101', port: 'in' } },       // a tee onto a run that isn't there
     { id: 'L-105', a: { run: 'L-106', s: 1 }, b: { eq: 'T-101', port: 'in' } },       // two tees on each other, in a circle
@@ -64,12 +78,14 @@ module.exports = function pipingChecks(P, check) {
   const want = { v: 1, eq: [
     { id: 'T-101', kind: 'tank', x: 15.5, z: 1, model: 't2000', rot: 1, opts: { lsl: 1, lsh: 0, lt: 0 } },
     { id: 'P-101', kind: 'pump', x: 15.5, z: 3, model: 'ad1', rot: 3, set: { air: 3.5 } },
-    { id: 'P-102', kind: 'pump', x: 9, z: 3, model: 'ad1', rot: 0, set: { air: 6 } }],
+    { id: 'P-102', kind: 'pump', x: 9, z: 3, model: 'ad1', rot: 0, set: { air: 6 } },
+    { id: 'E-101', kind: 'hx', x: 16.5, z: 3, model: 'phe25', rot: 2, set: { tv: 0.75 } },
+    { id: 'E-103', kind: 'hx', x: 2, z: 2, model: 'bphe30', rot: 0, set: { tv: 0.7 } }],
   runs: [
     { id: 'L-101', a: { eq: 'T-101', port: 'out' }, b: { eq: 'P-101', port: 'suction' }, size: '1.5', h: 'low', pick: -1,
       parts: [{ id: 'CHK-101', kind: 'check', s: 0.2, dir: -1 }, { id: 'HV-101', kind: 'bfly', s: 0.4, open: 1 }] },
     { id: 'L-102', a: { eq: 'P-101', port: 'discharge' }, b: { eq: 'filler', port: 'in' }, size: '1.5', h: 'high', pick: 1,
-      parts: [{ id: 'PSV-101', kind: 'relief', s: 1, set: 3, dir: 1 }, { id: 'PSL-101', kind: 'ps', s: 2, set: 0.5 }, { id: 'FV-101', kind: 'control', s: 3, open: 0.35 }] },
+      parts: [{ id: 'PSV-101', kind: 'relief', s: 1, set: 3, dir: 1 }, { id: 'PSL-101', kind: 'ps', s: 2, set: 0.5 }, { id: 'FV-101', kind: 'control', s: 3, open: 0.35 }], ins: 1 },
     { id: 'L-103', a: null, b: { eq: 'T-101', port: 'in' }, size: '1.5', h: 'low', pick: -1, parts: [] },
     { id: 'L-105', a: null, b: { eq: 'T-101', port: 'in' }, size: '1.5', h: 'low', pick: -1, parts: [] },
     { id: 'L-106', a: { run: 'L-105', s: 1 }, b: null, size: '1.5', h: 'low', pick: -1, parts: [] }] }; // the circle is cut at L-105
@@ -78,7 +94,7 @@ module.exports = function pipingChecks(P, check) {
   const cleanOK = eq(nj, want) && eq(PI.normSys(nj), nj) && eq(PI.normSys(base), base) && PI.normSys(null) === null && PI.normSys('x') === null
     && eq(round.pipes.product.draft, base) && eq(round.pipes.product.installed, base) && round.pipes.product.test.pass === true && round.pipes.product.at === '15.5,4.25' && !('junk' in round.pipes)
     && eq(bad1.pipes, { product: { installed: { v: 1, eq: [], runs: [] } } }) && !('pipes' in F.norm(clone(f5)));
-  check(G, 'saved system clean-up', cleanOK, cleanOK ? 'bad tags, kinds, models, sizes, heights, routes and settings fixed or dropped; tees to nowhere and in a circle cut loose; a save round trip keeps it'
+  check(G, 'saved system clean-up', cleanOK, cleanOK ? 'bad tags, kinds, models, sizes, heights, routes, insulation and settings (an exchanger\'s ice-water valve too) fixed or dropped; tees to nowhere and in a circle cut loose; a save round trip keeps it'
     : 'got ' + JSON.stringify(nj).slice(0, 400) + ' / ' + JSON.stringify(bad1.pipes));
 
   // ---------- The flow solver ----------
@@ -103,13 +119,36 @@ module.exports = function pipingChecks(P, check) {
   const B = solveAt(base, { fill: false }), pShut = (B.sol.H[B.net.at['filler.in']] - PI.FILL.inY) / PI.BAR, wantShut = (0.45 + 1.2 + PU.sc15.H0 - PI.FILL.inY) / PI.BAR;
   // a lobe pump with a relief valve back to the tank: against the shut fill valve the relief passes the pump's flow, just over its set pressure
   const lobe = clone(base); lobe.eq.find(e => e.id === 'P-101').model = 'sl4';
-  lobe.runs.push({ id: 'L-103', a: { run: 'L-102', s: 0.45 }, b: { eq: 'T-101', port: 'in' }, size: '1', h: 'high', pick: -1, parts: [{ id: 'PSV-101', kind: 'relief', s: 0.5, set: 2.3, dir: 1 }] });
+  lobe.runs.push({ id: 'L-104', a: { run: 'L-102', s: 0.45 }, b: { eq: 'T-101', port: 'in' }, size: '1', h: 'high', pick: -1, parts: [{ id: 'PSV-101', kind: 'relief', s: 0.5, set: 2.3, dir: 1 }] });
   const lob = PI.normSys(lobe), C2 = solveAt(lob, { fill: false }), rk = C2.net.links.findIndex(l => l.type === 'relief'), rl = C2.net.links[rk];
   const relP = (C2.sol.H[rl.a] - C2.sol.H[rl.b]) / PI.BAR, relQ = C2.sol.Q[rk], lobeQ = PU.sl4.q / 3600;
+  // (Part 3c) the heat exchanger's drink side loses its rated pressure drop (bar at 1 L/s) times the flow squared
+  const hk = net.links.findIndex(l => l.type === 'hx'), hl = net.links[hk], hxQ = Qs[hk] * 1000, hxDp = (Hs[hl.a] - Hs[hl.b]) / PI.BAR * Math.sign(hxQ), hxWant = PI.HX[hl.eq.model].dp * hxQ * hxQ;
   const solverOK = sol.ok && worstBal < 1e-7 && pipes >= 4 && worstPipe < 0.01 && Math.abs(made - curve) / curve < 0.01 && pIn > 1 && pIn < 2.5
-    && Math.abs(pShut - wantShut) < 0.03 && C2.sol.ok && relP > 2.3 && relP < 2.9 && Math.abs(relQ - lobeQ) / lobeQ < 0.03;
+    && Math.abs(pShut - wantShut) < 0.03 && C2.sol.ok && relP > 2.3 && relP < 2.9 && Math.abs(relQ - lobeQ) / lobeQ < 0.03 && hk >= 0 && Math.abs(hxDp - hxWant) / hxWant < 0.01;
   check(G, 'flow solver', solverOK, `flow balances to ${worstBal.toExponential(0)} m3/s at every joint; ${pipes} pipe lengths within ${(worstPipe * 100).toFixed(2)}% of Darcy-Weisbach; P-101 at ${qh.toFixed(1)} m3/h makes ${made.toFixed(2)} m (curve ${curve.toFixed(2)}); `
-    + `${pIn.toFixed(2)} bar at the filler; shut-off ${pShut.toFixed(2)} bar (${wantShut.toFixed(2)} by hand); a lobe pump's relief valve (set 2.3 bar) passes ${(relQ * 1000).toFixed(2)} of its ${(lobeQ * 1000).toFixed(2)} L/s at ${relP.toFixed(2)} bar`);
+    + `${pIn.toFixed(2)} bar at the filler; shut-off ${pShut.toFixed(2)} bar (${wantShut.toFixed(2)} by hand); a lobe pump's relief valve (set 2.3 bar) passes ${(relQ * 1000).toFixed(2)} of its ${(lobeQ * 1000).toFixed(2)} L/s at ${relP.toFixed(2)} bar; `
+    + `E-101 loses ${hxDp.toFixed(3)} bar at ${hxQ.toFixed(2)} L/s (${hxWant.toFixed(3)} from its rating)`);
+
+  // ---------- (Part 3c) The heat model ----------
+  // settled: what the drink gives up the ice water takes, and both agree with the effectiveness; more plates get colder
+  const H = PI.HEAT, heatBad = [];
+  for (const m of Object.keys(PI.HX)) for (const qL of [0.1, 0.3, 0.6, 1.2]) for (const tv of [0.1, 0.4, 0.7, 1]) {
+    const d = PI.HX[m], r = PI.hxSteady(d, qL, tv), qw = PI.iceFlow(d, tv) / 3.6, Cp = qL * H.cpP, Cw = qw * H.cpW;
+    const kwP = Cp * (H.tank - r.out), kwW = Cw * (r.wOut - H.ice), kwE = r.e * Math.min(Cp, Cw) * (H.tank - H.ice);
+    if (!(Math.abs(kwP - r.kw) < 1e-6 && Math.abs(kwW - r.kw) < 1e-6 && Math.abs(kwE - r.kw) < 1e-6 && r.e > 0 && r.e <= 1 && r.out >= H.ice && r.out < H.tank && r.wOut <= H.tank)) heatBad.push(`${m} ${qL} L/s ${tv}`);
+  }
+  const outs = ['phe15', 'phe25', 'phe41'].map(m => PI.hxSteady(PI.HX[m], 0.4, 0.7).out), colder = outs[0] > outs[1] && outs[1] > outs[2];
+  const shutOut = PI.hxSteady(PI.HX.phe25, 0.4, 0).out, standOut = PI.hxSteady(PI.HX.phe25, 0, 0.7).out;
+  const valveUp = [0, 0.2, 0.4, 0.6, 0.8, 1].map(tv => PI.iceFlow(PI.HX.phe25, tv)).every((q, i, a) => !i || q > a[i - 1]) && PI.iceFlow(PI.HX.phe25, 0) === 0;
+  // a standing pipe after the exchanger warms toward the hall on its time constant (the suggested L-103, insulated)
+  const hp0 = PI.heatPath(base, net), th0 = PI.heatState(hp0, 0.7, 0.3), t0 = th0.tF;
+  for (let i = 0, n = Math.round(hp0.tau); i < n; i++) PI.heatStep(th0, hp0, 0.7, 1, 0, 0);
+  const wantT = H.room + (t0 - H.room) * Math.exp(-Math.round(hp0.tau) / hp0.tau);
+  const heatOK = !heatBad.length && colder && shutOut === H.tank && standOut === H.ice && valveUp && hp0.l && hp0.l.id === 'E-101' && Math.abs(th0.tF - wantT) < 0.01 && hp0.runs.join() === 'L-103';
+  check(G, 'the heat model', heatOK, heatBad.length ? 'heat balance off: ' + heatBad.slice(0, 4).join(', ')
+    : `the drink's heat equals the ice water's in 64 settled cases; at 0.4 L/s the PHE-15, 25 and 41 give ${outs.map(t => t.toFixed(1)).join(', ')} °C; valve shut ${shutOut} °C, no flow ${standOut} °C; `
+      + `L-103 standing for ${Math.round(hp0.tau / 60)} min warms ${t0.toFixed(1)} to ${th0.tF.toFixed(2)} °C (${wantT.toFixed(2)} by hand)`);
 
   // ---------- The suggested system ----------
   const sugBad = [];
@@ -117,12 +156,12 @@ module.exports = function pipingChecks(P, check) {
     const f = job(size), c = PI.ctxOf(f), s = PI.suggest(c), C = PI.checks(s, c), r = PI.commission(s, c);
     if (!C.ok) sugBad.push(size + ': ' + C.checks.filter(x => !x.ok).map(x => x.text).join('; '));
     else if (!r.pass) sugBad.push(size + ' test: ' + r.lines.filter(x => !x.pass).map(x => x.text).join('; '));
-    else if (!(r.pAvg >= PI.FILL.lo && r.pAvg <= PI.FILL.hi && r.pMax < PI.FILL.max && r.minNPSH > 2 && r.sz === c.sizes.join())) sugBad.push(size + ` numbers: ${r.pAvg} bar, max ${r.pMax}, NPSH ${r.minNPSH}`);
+    else if (!(r.pAvg >= PI.FILL.lo && r.pAvg <= PI.FILL.hi && r.pMax < PI.FILL.max && r.minNPSH > 2 && r.sz === c.sizes.join() && r.tRun <= PI.HEAT.cold && r.tAfter <= PI.HEAT.cold && r.heat && r.heat.trace.length > 400)) sugBad.push(size + ` numbers: ${r.pAvg} bar, max ${r.pMax}, NPSH ${r.minNPSH}, ${r.tRun} °C, ${r.tAfter} °C after a stop`);
   }
   const ids = base.eq.map(e => e.id).concat(base.runs.map(r => r.id), base.runs.flatMap(r => r.parts.map(p => p.id))).sort().join();
   const bm = PI.bom(base, PI.geom(base, ctx)), rT = PI.commission(base, ctx);
-  check(G, 'suggested system', !sugBad.length && ids === 'CHK-101,HV-101,HV-102,L-101,L-102,P-101,PI-101,PT-101,T-101' && bm.total === bm.rows.reduce((a, r) => a + r.price, 0) && bm.total > 20000,
-    sugBad.length ? sugBad.join(' | ') : `passes every check and the water test for 500 mL, 1 L and both: ${rT.pAvg.toFixed(2)} bar at the filler while filling, ${rT.pMax.toFixed(2)} bar at most, NPSH ${rT.minNPSH.toFixed(1)} m; ${PI.money(bm.total)}`);
+  check(G, 'suggested system', !sugBad.length && ids === 'CHK-101,E-101,HV-101,HV-102,L-101,L-102,L-103,P-101,PI-101,PT-101,T-101,TT-101' && bm.total === bm.rows.reduce((a, r) => a + r.price, 0) && bm.total > 20000,
+    sugBad.length ? sugBad.join(' | ') : `passes every check and the water test for 500 mL, 1 L and both: ${rT.pAvg.toFixed(2)} bar at the filler while filling, ${rT.pMax.toFixed(2)} bar at most, NPSH ${rT.minNPSH.toFixed(1)} m; drink at ${rT.tRun.toFixed(1)} °C (${rT.tAfter.toFixed(1)} after a stop); ${PI.money(bm.total)}`);
   // on 50 different line layouts (S-patterns with the filler on the first, middle or last row, either way round)
   const splits = [[3, 2, 2], [3, 4], [4, 3], [2, 3, 2], [2, 2, 3], [2, 2, 2, 1], [1, 2, 2, 2], [3, 3, 1], [1, 3, 3]];
   const zsets = { 2: [[3, 12], [5, 14], [8, 18], [3, 19], [10, 19]], 3: [[3, 10, 17], [5, 12, 17], [2, 9, 19], [4, 11, 18]], 4: [[2, 7, 12, 17], [3, 8, 13, 19]] };
@@ -144,13 +183,26 @@ module.exports = function pipingChecks(P, check) {
   // ---------- The lessons ----------
   const pump = (s, m) => { s.eq.find(e => e.kind === 'pump').model = m; return s; };
   const part = (s, id) => s.runs.flatMap(r => r.parts).find(p => p.id === id);
-  const relief = (s, set) => { s.runs.push({ id: 'L-103', a: { run: 'L-102', s: 0.45 }, b: { eq: 'T-101', port: 'in' }, size: '1', h: 'high', parts: [{ id: 'PSV-101', kind: 'relief', s: 0.5, set, dir: 1 }] }); return s; };
+  const relief = (s, set) => { s.runs.push({ id: 'L-104', a: { run: 'L-102', s: 0.45 }, b: { eq: 'T-101', port: 'in' }, size: '1', h: 'high', parts: [{ id: 'PSV-101', kind: 'relief', s: 0.5, set, dir: 1 }] }); return s; };
+  // (Part 3c) the line without its heat exchanger: the pump's discharge pipe goes straight to the filler with all the parts
+  const run = (s, id) => s.runs.find(r => r.id === id);
+  const noHx = s => {
+    const L2 = run(s, 'L-102'), L3 = run(s, 'L-103');
+    L2.b = { eq: 'filler', port: 'in' }; L2.parts = L2.parts.concat(L3.parts); L2.parts.forEach((p, i) => { p.s = 0.25 + i * 0.3; });
+    s.runs = s.runs.filter(r => r !== L3); s.eq = s.eq.filter(e => e.kind !== 'hx'); return s;
+  };
+  // ... and with it on the pump's suction: tank, exchanger, pump, filler
+  const suctionHx = s => {
+    const ex = s.eq.find(e => e.kind === 'hx'); noHx(s); s.eq.push(ex);
+    run(s, 'L-101').b = { eq: 'E-101', port: 'in' };
+    s.runs.push({ id: 'L-104', a: { eq: 'E-101', port: 'out' }, b: { eq: 'P-101', port: 'suction' }, size: '2', h: 'low', parts: [] }); return s;
+  };
   // [name, change, passes?, what a failing line (or a note) must say]
   const lessons = [
     ['gear pump', s => pump(s, 'gp4'), false, /Not sanitary.*gear pump/, /Fit a relief valve back to the tank/],
     ['lobe pump, no relief valve', s => pump(s, 'sl4'), false, /\d+ bar reaches the pipe, rated 10 bar: a positive displacement pump/],
     ['lobe pump and a relief valve', s => relief(pump(s, 'sl4'), 2.3), true, /relief valve is open \d+% of the time/],
-    ['relief valve in backwards', s => { relief(pump(s, 'sl4'), 2.3); s.runs[2].parts[0].dir = -1; return s; }, false, /PSV-101 is in backwards, so it never opens/],
+    ['relief valve in backwards', s => { relief(pump(s, 'sl4'), 2.3); part(s, 'PSV-101').dir = -1; return s; }, false, /PSV-101 is in backwards, so it never opens/],
     ['pump too small (SC-07)', s => pump(s, 'sc07'), false, /Only 0\.\d+ bar at the fill valve/],
     ['pump too big (SC-40)', s => pump(s, 'sc40'), false, /above 2\.5 bar the drink sprays out/],
     ['multistage booster', s => pump(s, 'mb6'), false, /Not sanitary.*multistage/, /rated 4 bar/],
@@ -168,11 +220,21 @@ module.exports = function pipingChecks(P, check) {
     ['no discharge hand valve', s => { s.runs[1].parts = s.runs[1].parts.filter(p => p.id !== 'HV-102'); return s; }, false, /can't lock out P-101's discharge/],
     ['ball valve', s => { part(s, 'HV-101').kind = 'ball'; return s; }, false, /Not sanitary.*HV-101 \(ball valve\)/],
     ['plain gauge', s => { part(s, 'PI-101').kind = 'pi_plain'; return s; }, false, /Not sanitary.*PI-101 \(pressure gauge\)/],
-    ['no gauge', s => { s.runs[1].parts = s.runs[1].parts.filter(p => !/^P[IT]-/.test(p.id)); return s; }, false, /Add a pressure gauge or transmitter after P-101/],
+    ['no gauge', s => { s.runs.forEach(r => { r.parts = r.parts.filter(p => !/^P[IT]-/.test(p.id)); }); return s; }, false, /Add a pressure gauge or transmitter after P-101/],
     ['no low-level switch', s => { s.eq[0].opts.lsl = 0; return s; }, false, /Nothing stops P-101 running dry/],
     ['hand valve up high', s => { part(s, 'HV-102').s = 2.6; return s; }, false, /can't reach HV-102 \(2\.7 m up/],
     ['1 in discharge', s => { s.runs[1].size = '1'; return s; }, true, /L-102 2\.\d+ m\/s/],
-    ['pump on the filler', s => { s.eq[1].z = 5; return s; }, false, /In the way: P-101 is on the Filler/]];
+    ['pump on the filler', s => { s.eq[1].z = 5; return s; }, false, /In the way: P-101 is on the Filler/],
+    // (Part 3c) the heat exchanger
+    ['no heat exchanger', s => noHx(s), false, /put a plate heat exchanger between the pump and the filler/],
+    ['exchanger teed off on a dead end', s => { const ex = s.eq.find(e => e.kind === 'hx'); noHx(s); s.eq.push(ex); s.runs.push({ id: 'L-104', a: { run: 'L-102', s: 0.7 }, b: { eq: 'E-101', port: 'in' }, size: '1.5', h: 'high', parts: [] }); return s; },
+      false, /E-101 isn't on the drink's way to the filler/],
+    ['brazed exchanger', s => { s.eq[2].model = 'bphe30'; return s; }, false, /Not sanitary.*E-101 \(brazed heat exchanger: it can't be opened to clean\)/],
+    ['ice-water valve shut', s => { s.eq[2].set.tv = 0; return s; }, false, /reaches the filler at 18\.0 °C.*TV-101 is shut/],
+    ['small exchanger, valve at 20%', s => { s.eq[2].model = 'phe15'; s.eq[2].set.tv = 0.2; return s; }, false, /Open TV-101 further: at 20%/],
+    ['no temperature transmitter', s => { run(s, 'L-103').parts = run(s, 'L-103').parts.filter(p => p.id !== 'TT-101'); return s; }, false, /Add a temperature transmitter after E-101/],
+    ['exchanger on the suction', s => suctionHx(s), false, /E-101 is under a vacuum .* leak ice water into the drink/],
+    ['bare pipe after the exchanger', s => { delete run(s, 'L-103').ins; return s; }, true, /L-103 is bare: cold tube sweats and drips/]];
   const lessonBad = [];
   for (const [name, fn, pass, ...why] of lessons) {
     const s = PI.normSys(fn(clone(base))), r = PI.commission(s, ctx), said = r.lines.filter(l => !l.pass).map(l => l.text).concat(pass ? r.notes : []).join(' / ');
@@ -194,6 +256,19 @@ module.exports = function pipingChecks(P, check) {
   for (let i = 0; i < 700; i++) rt.fill(0.01, false, true); const refilled = rt.read('T-101').level;
   check(G, 'on the line: the runtime', ok1 && gIn > 2500 && starved === 1 && evShut === 1 && gShut < 0.05 * gIn && gBack > 0.9 * gIn && hoa[0] === 'off' && !offRun && hand === 'hand' && handRun && auto === 'auto' && !autoIdle && low && refilled > 0.8 && lv0 > 0.8,
     `${Math.round(gIn)} g in 10 s of fills; suction shut: ${Math.round(gShut)} g and ${starved} "no drink getting in" (said once); open again: ${Math.round(gBack)} g; Off stops it, Hand runs it with the filler stopped, Auto waits for the filler; a low tank calls a new batch (${Math.round(refilled * 100)}% again)`);
+
+  // (Part 3c) the drink's temperature on the line: TT-101 reads it, the press in the hall steps the ice-water valve 10% (round
+  // to shut after wide open), and with the ice water shut the drink warms until it foams
+  const rtH = PI.runtime(base, ctx);
+  for (let i = 0; i < 6000; i++) rtH.fill(0.01, i % 180 < 50, true);
+  const tt1 = rtH.read('TT-101'), e1 = rtH.read('E-101'), tvA = rtH.tv('E-101'), cold1 = rtH.drinkT(), foam1 = rtH.foam();
+  const stepsTV = [1, 2, 3, 4].map(() => rtH.tvStep('E-101'));
+  for (let i = 0; i < 30000; i++) rtH.fill(0.01, i % 180 < 50, true);
+  const tWarm = rtH.drinkT(), foamW = rtH.foam(), gushW = rtH.gush(), e2 = rtH.read('E-101'), tt2 = rtH.read('TT-101');
+  check(G, 'on the line: the drink\'s temperature', tt1.t <= PI.HEAT.cold && /°C$/.test(tt1.text) && Math.abs(tt1.t - cold1) < 1 && e1.kw > 5 && e1.qw > 0.3 && tvA === 0.7 && foam1 === 0
+    && eq(stepsTV, [0.8, 0.9, 1, 0]) && tWarm > 12.8 && foamW > 0.2 && gushW > 0.03 && e2.kw === 0 && e2.qw === 0 && tt2.t > 12.8,
+    `TT-101 reads ${tt1.text} (the filler gets ${cold1.toFixed(1)} °C, ${Math.round(e1.kw)} kW into ${e1.qw.toFixed(2)} L/s of ice water); the valve press goes ${stepsTV.map(v => Math.round(v * 100) + '%').join(', ')}; `
+      + `5 minutes with it shut: ${tWarm.toFixed(1)} °C at the filler, ${Math.round(foamW * 100)}% of the flow foams over, ${(gushW * 100).toFixed(1)}% gushes out after the valve shuts`);
 
   // ---------- The HUD row and Put it in service ----------
   const fh = clone(f5), rows = [];
@@ -237,6 +312,18 @@ module.exports = function pipingChecks(P, check) {
   const nStarve = sh.ev.filter(e => /no drink getting in/.test(e)).length, under = sh.cnt.bad; // the filler passes its supply's events on as its own
   check(G, 'a shut valve starves the filler', nStarve === 1 && !under && sh.cnt.a >= 2 && sh.stats.made < lineRes[0].made * 200 / 300,
     `${sh.stats.made} bottles in 200 s with HV-101 shut for a minute (${Math.round(lineRes[0].made * 200 / 300)} with it open), ${sh.cnt.a} good cases, ${under} bad, "no drink getting in" said ${nStarve} time${nStarve === 1 ? '' : 's'}`);
+  // (Part 3c) shut the ice-water valve at 1 s: warm drink foams out of the bottles, they leave the filler low and get thrown out,
+  // the filler says why (once), and the foam and the gushes go down the drain
+  const warm = runLine(inServ('500'), 240, (t, M) => { if (Math.abs(t - 1) < 0.005) M[0].line.product.st.tv['E-101'] = 0; });
+  const fW = warm.M.find(m => m.st === 'filler'), nWarm = warm.ev.filter(e => /foams out of the bottles/.test(e)).length, nLow = warm.ev.filter(e => /left the filler with/.test(e)).length;
+  const cold = runLine(inServ('500'), 120), fC0 = cold.M.find(m => m.st === 'filler');
+  check(G, 'warm drink foams out of the bottles', nWarm === 1 && nLow >= 5 && warm.stats.rejected >= 5 && !warm.cnt.bad && fW.sim.foamed > 1000 && warm.M[0].line.toDrain > 1 && !(fC0.sim.foamed > 0) && !cold.ev.some(e => /foams out|left the filler with/.test(e)),
+    `ice water shut: ${nLow} bottles left the filler low, the camera pushed ${warm.stats.rejected} off (${warm.cnt.bad} bad cases), ${(fW.sim.foamed / 1000).toFixed(1)} L foamed (${warm.M[0].line.toDrain.toFixed(1)} L down the drain), "foams out of the bottles" said ${nWarm} time${nWarm === 1 ? '' : 's'}; `
+      + `with it open: ${fC0.sim.foamed ? 'SOME' : 'no'} foam`);
+  // a system put in service before Part 3c (no exchanger) comes out of service, and the HUD says why
+  const fo = inServ('500'); fo.pipes.product.installed = PI.normSys(noHx(clone(base)));
+  const fo2 = F.norm(clone(fo)), rowO = PI.row(fo2), Mo = F.machines(fo2);
+  check(G, 'an older system needs an exchanger', !Mo[0].line.product && rowO[2] === 'bad' && /needs a heat exchanger now/.test(rowO[1]) && !PI.inService(fo2), `HUD "${rowO[1]}"`);
   // move the filler a metre: the piping comes out of service until it passes its water test again (the line goes back to the
   // temporary tote, and the HUD says so); a test where it stands now puts it back. A tank in a machine's way can't stay in service.
   const fm = inServ('500'); fm.layout = clone(fm.layout); fm.layout.m[2].x += 1; fm.plan = fm.layout;

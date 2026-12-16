@@ -79,10 +79,17 @@
         // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet
         const flow = L.product ? L.product.fill(dt, open, !!s.lights[0]) : B.FLOW;
         if (L.product && L.product.events.length) for (const e of L.product.events.splice(0)) s.events.push(e);
-        if (open && b) { b.fill += flow * dt; b.filling = true; }
-        else if (open && !b) { s.spilled += flow * dt; if (flow > 1) s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
+        // warm drink (your heat exchanger, step 6 Part 3c): part of the flow foams over the neck while the valve is open, and
+        // some gushes out after it shuts. It all goes down the trench drain (to your floor sump, when it is in service).
+        const T = L.product && L.product.drinkT ? L.product.drinkT() : null, foam = T === null ? 0 : L.product.foam();
+        if (open && b) { b.fill += flow * (1 - foam) * dt; b.filling = true; if (foam > 0) { s.foamed = (s.foamed || 0) + flow * foam * dt; L.toDrain = (L.toDrain || 0) + flow * foam * dt / 1000; } }
+        else if (open && !b) { s.spilled += flow * dt; L.toDrain = (L.toDrain || 0) + flow * dt / 1000; if (flow > 1) s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
         if (!open) s._ev.spill = false;
-        if (!open && b && b.filling) { b.filling = false; if (s.flt.drip) b.fill += 60; } // a sticky valve keeps dripping after it closes
+        if (!open && b && b.filling) {
+          b.filling = false; if (s.flt.drip) b.fill += 60; // a sticky valve keeps dripping after it closes
+          if (T !== null) { const gone = b.fill * L.product.gush(); if (gone > 0) { b.fill -= gone; s.foamed = (s.foamed || 0) + gone; L.toDrain = (L.toDrain || 0) + gone / 1000; } }
+        }
+        if (T !== null) { if (T > 8 && !s.warmSaid) { s.warmSaid = true; s.events.push(`The drink is ${T.toFixed(1)} °C at the filler: it foams out of the bottles. Carbonated drink only keeps its fizz at 6 °C or colder: check the heat exchanger's ice-water valve.`); } else if (T < 7) s.warmSaid = false; }
         for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0 }) },

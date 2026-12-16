@@ -47,6 +47,7 @@
     if (P.factoryPlan && P.factoryPlan.isOpen()) P.factoryPlan.close();
     if (P.machineBuilder && P.machineBuilder.isOpen()) P.machineBuilder.close();
     if (P.pipePlan && P.pipePlan.isOpen()) P.pipePlan.close();
+    if (P.sumpPlan && P.sumpPlan.isOpen()) P.sumpPlan.close();
     if (document.body.classList.contains('term') && g.closeTerm) g.closeTerm();
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     C = A.checks(S, ctx); vb = fitBox();
@@ -730,7 +731,7 @@
 
   // ---------- Input ----------
   function shell() {
-    return `<div class="fp-bar"><b>AIR</b><span class="fp-title">${esc(job().name)}: pipe the compressed air</span><span class="pp-views"><button data-sys="product" aria-pressed="false">Product</button><button data-sys="air" aria-pressed="true">Air</button></span><span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
+    return `<div class="fp-bar"><b>AIR</b><span class="fp-title">${esc(job().name)}: pipe the compressed air</span><span class="pp-views"><button data-sys="product" aria-pressed="false">Product</button><button data-sys="air" aria-pressed="true">Air</button>${P.sumpPlan ? '<button data-sys="sump" aria-pressed="false">Sump</button>' : ''}</span><span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
       <button id="ap-status" class="fp-status"></button><button id="ap-test" class="primary">Test it</button><button id="ap-install">Put it in service</button><button id="ap-3d">See it in 3D</button><button id="ap-close">Close</button></div>
       <div class="fp-main"><div class="fp-map pp-map">${view === 'plan' ? `<svg id="ap-svg" viewBox="${vb.map(n3).join(' ')}" preserveAspectRatio="xMidYMid meet" role="application" aria-label="Floor plan of the hall seen from above, with the door at the bottom and the compressor room at the top right. Tap a pad, a pipe or an air inlet; drag the floor to look round." tabindex="0">
         <g>${staticSVG()}</g><g id="ap-dyn"></g></svg>
@@ -744,7 +745,7 @@
     $('#ap-close').onclick = close; $('#ap-test').onclick = test; $('#ap-install').onclick = install; $('#ap-3d').onclick = look3D;
     $('#ap-status').onclick = () => { const c = $('#ap-results') || $('#ap-side .fp-checks'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
     el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
-    el.querySelectorAll('[data-sys]').forEach(b => b.onclick = () => { if (b.dataset.sys === 'product') toProduct(); });
+    el.querySelectorAll('[data-sys]').forEach(b => b.onclick = () => { if (b.dataset.sys === 'product') toProduct(); else if (b.dataset.sys === 'sump' && P.sumpPlan) { close(); P.sumpPlan.open(); } });
     el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const z = b.dataset.zoom; if (z === 'fit') { vb = fitBox(); setVB(); } else if (z === 'hall') { vb = FULL.slice(); setVB(); } else if (z === 'room') { vb = roomBox(); setVB(); } else zoom(+z); });
     const pid = $('#ap-pid');
     if (pid) pid.addEventListener('click', e => { const g = e.target.closest('[data-sel]'); if (!g) return; const i = g.dataset.sel.indexOf(':'); sel = { k: g.dataset.sel.slice(0, i), id: g.dataset.sel.slice(i + 1) }; conn = null; update(); });

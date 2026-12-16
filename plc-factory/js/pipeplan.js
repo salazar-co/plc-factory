@@ -27,6 +27,8 @@
   const pumpShort = m => { const d = PI.PUMPS[m]; return PI.PUMP_KINDS[d.kind] + ' ' + d.name.split(' ').pop(); };
   const sizeName = s => PI.SIZES[s].name;
   const PORT_NAME = { out: 'outlet', in: 'top inlet', suction: 'suction', discharge: 'discharge' };
+  const HX_PORT = { in: 'drink inlet', out: 'drink outlet' };
+  const portName = (kind, k) => kind === 'hx' ? HX_PORT[k] : kind === 'drain' ? 'drain' : PORT_NAME[k];
 
   // ---------- Open, close, look in 3D ----------
   function open() {
@@ -43,6 +45,7 @@
     if (P.factoryPlan && P.factoryPlan.isOpen()) P.factoryPlan.close();
     if (P.machineBuilder && P.machineBuilder.isOpen()) P.machineBuilder.close();
     if (P.airPlan && P.airPlan.isOpen()) P.airPlan.close();
+    if (P.sumpPlan && P.sumpPlan.isOpen()) P.sumpPlan.close();
     if (document.body.classList.contains('term') && g.closeTerm) g.closeTerm();
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     C = PI.checks(S, ctx); vb = fitBox();
@@ -161,6 +164,18 @@
       s += `<rect x="${n3(hoa[0] - 0.1)}" y="${n3(hoa[2] - 0.1)}" width="0.2" height="0.2" class="pp-hoa"/>`;
       const c = PI.local(e, [0.1, 0, 0]), side = PI.local(e, [0.1, 0, -0.7]), sx = side[0] - c[0], sz = side[2] - c[2];
       s += tag(c[0], c[2], e.id + ' · ' + PI.PUMPS[e.model].name.split(' ').pop(), 'pp-etag', 0.36, [[sx, sz + 0.12, Math.abs(sx) > 0.3 ? (sx > 0 ? 'start' : 'end') : 'middle'], [-sx, -sz + 0.12, Math.abs(sx) > 0.3 ? (sx > 0 ? 'end' : 'start') : 'middle'], [0, 0.95, 'middle'], [0, -0.75, 'middle']]);
+    } else if (e.kind === 'hx') {
+      // seen from above: the frame with its fixed and pressure plates, the plate pack between them, the drink's connections
+      // (your pipes) and the ice water's (its own drop from the header, with the control valve TV-1xx) on the fixed plate
+      const d = PI.HX[e.model], L = d.L, W0 = PI.HX_WATER, at = (x, z) => { const w = PI.local(e, [x, 0, z]); return n3(w[0]) + ' ' + n3(w[2]); };
+      const box = (x0, x1, z0, z1) => `M${at(x0, z0)} L${at(x1, z0)} L${at(x1, z1)} L${at(x0, z1)} Z`;
+      s = `<path d="${box(-L / 2 - 0.16, L / 2 + 0.12, -0.26, 0.26)}" class="pp-hxf"/><path d="${box(-L / 2, L / 2, -0.21, 0.21)}" class="pp-hxp"/>`;
+      let pl = ''; const n = Math.max(5, Math.round(L / 0.05));
+      for (let i = 1; i < n; i++) { const x = -L / 2 + L * i / n; pl += `M${at(x, -0.21)} L${at(x, 0.21)}`; }
+      s += `<path d="${pl}" class="pp-hxl"/><path d="M${at(-L / 2 - 0.16, -W0.z)} L${at(-L / 2 - W0.x0, -W0.z)}" class="pp-nozzle"/><path d="M${at(-L / 2 - 0.16, W0.z)} L${at(-L / 2 - W0.x0, W0.z)}" class="pp-hxw"/>`;
+      const tv = PI.local(e, PI.tvAt(d)); s += `<circle cx="${n3(tv[0])}" cy="${n3(tv[2])}" r="0.1" class="pp-tv"/>`;
+      const c = PI.local(e, [0, 0, 0]), side = PI.local(e, [0, 0, 0.75]), sx = side[0] - c[0], sz = side[2] - c[2];
+      s += tag(c[0], c[2], e.id + ' · ' + d.name.split(' ').pop(), 'pp-etag', 0.36, [[sx, sz + 0.12, Math.abs(sx) > 0.3 ? (sx > 0 ? 'start' : 'end') : 'middle'], [-sx, -sz + 0.12, Math.abs(sx) > 0.3 ? (sx > 0 ? 'end' : 'start') : 'middle'], [0, 0.85, 'middle'], [0, -0.65, 'middle']]);
     } else {
       s = `<rect x="${n3(e.x - 0.3)}" y="${n3(e.z - 0.3)}" width="0.6" height="0.6" class="pp-drain"/><path d="M${n3(e.x - 0.3)} ${n3(e.z - 0.3)} L${n3(e.x + 0.3)} ${n3(e.z + 0.3)} M${n3(e.x + 0.3)} ${n3(e.z - 0.3)} L${n3(e.x - 0.3)} ${n3(e.z + 0.3)}" class="pp-grate"/>`;
       s += tag(e.x, e.z, e.id + ' · floor drain', 'pp-etag', 0.36, [[0, 0.75, 'middle'], [0, -0.45, 'middle'], [0.45, 0.12, 'start'], [-0.45, 0.12, 'end']]);
@@ -182,9 +197,10 @@
     if (L) {
       const [a, b] = L, len = Math.hypot(b[0] - a[0], b[2] - a[2]), mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2, ang = Math.atan2(b[2] - a[2], b[0] - a[0]) * 180 / Math.PI;
       lab = `<path d="M-0.16 -0.13 L0.16 0 L-0.16 0.13 Z" class="pp-flow" transform="translate(${n3(a[0] + (b[0] - a[0]) * 0.72)} ${n3(a[2] + (b[2] - a[2]) * 0.72)}) rotate(${n3(ang)})"/>`;
-      if (len > 1.6 || isSel('run', id)) lab += tag(mx, mz, id + ' · ' + sizeName(r.size) + (r.h === 'high' ? ', high' : ''), 'pp-rtag', 0.3, around(b[0] - a[0], b[2] - a[2], 0.32));
+      if (len > 1.6 || isSel('run', id)) lab += tag(mx, mz, id + ' · ' + sizeName(r.size) + (r.h === 'high' ? ', high' : '') + (r.ins ? ', insulated' : ''), 'pp-rtag', 0.3, around(b[0] - a[0], b[2] - a[2], 0.32));
     }
-    return `<g class="${cls}" data-sel="run:${id}"><path d="${d}" class="pp-hit"/><path d="${d}" class="pp-pipe" style="stroke-width:${n3(w)}"/>${lab}</g>`;
+    const ins = r.ins ? `<path d="${d}" class="pp-insul" style="stroke-width:${n3(w + 0.14)}"/>` : '';
+    return `<g class="${cls}" data-sel="run:${id}"><path d="${d}" class="pp-hit"/>${ins}<path d="${d}" class="pp-pipe" style="stroke-width:${n3(w)}"/>${lab}</g>`;
   }
   function partSVG(p) {
     const d = p.def, x = p.pos[0], z = p.pos[2], flat = Math.hypot(p.vec[0], p.vec[2]) > 0.2, ang = flat ? Math.atan2(p.vec[2], p.vec[0]) * 180 / Math.PI : 0;
@@ -228,8 +244,8 @@
         const to = from === 'a' ? r.b : r.a; path.push({ r, rev: from === 'b', to });
         if (!to || to.run) break;
         if (to.eq === 'filler') { done = true; break; }
-        const e = eqs[to.eq]; if (!e || e.kind !== 'pump') break;
-        const op = to.port === 'suction' ? 'discharge' : 'suction';
+        const e = eqs[to.eq]; if (!e || (e.kind !== 'pump' && e.kind !== 'hx')) break;
+        const op = { suction: 'discharge', discharge: 'suction', in: 'out', out: 'in' }[to.port];
         const nx = at(e.id, op).find(x => x !== r && !path.some(q => q.r === x)); if (!nx) break;
         from = nx.a && nx.a.eq === e.id && nx.a.port === op ? 'a' : 'b'; r = nx;
       }
@@ -268,6 +284,21 @@
       if (d.fam === 'aodd') s += `<text x="${cx}" y="${y + 72}" class="pd-sm" text-anchor="middle">air ${esc(String((e.set && e.set.air) || d.air))} bar</text>`;
       return { s: `<g class="pd-g${selCls('eq', e.id)}" data-sel="eq:${e.id}">${s}</g>`, ports, w: 52 };
     }
+    // a plate heat exchanger (ISA: a box with the plates as a zigzag); the ice water goes in on the drink's outlet side
+    // (counterflow) and back up to the header, with its control valve TV-1xx on the supply
+    function hxSym(e, x0, y, inPort) {
+      const d = PI.HX[e.model], outPort = inPort === 'in' ? 'out' : 'in', ports = { [inPort]: [x0, y], [outPort]: [x0 + 64, y] }, num = e.id.slice(2), tv = PI.tvOf(e);
+      let s = `<line x1="${x0}" y1="${y}" x2="${x0 + 14}" y2="${y}" class="pd-ln"/><line x1="${x0 + 50}" y1="${y}" x2="${x0 + 64}" y2="${y}" class="pd-ln"/>`;
+      s += `<rect x="${x0 + 14}" y="${y - 34}" width="36" height="68" class="pd-eq"/><path d="M${x0 + 14} ${y - 24} L${x0 + 50} ${y - 12} L${x0 + 14} ${y} L${x0 + 50} ${y + 12} L${x0 + 14} ${y + 24}" class="pd-ln"/>`;
+      const sx = x0 + 42, rx = x0 + 22, top = y - 128, vy = y - 82;
+      s += `<path d="M${sx} ${y - 34} L${sx} ${top}" class="pd-iw"/><path d="M${rx} ${y - 34} L${rx} ${top}" class="pd-iw"/>`;
+      s += `<path d="M${sx - 4} ${top + 16} L${sx} ${top + 24} L${sx + 4} ${top + 16}" class="pd-ln"/><path d="M${rx - 4} ${top + 24} L${rx} ${top + 16} L${rx + 4} ${top + 24}" class="pd-ln"/>`;
+      s += `<g transform="translate(${sx} ${vy}) rotate(90)"><path d="M-11 -7 L11 7 L11 -7 L-11 7 Z" class="pd-v"/><line x1="0" y1="0" x2="0" y2="-16" class="pd-ln"/><path d="M-10 -16 A10 10 0 0 1 10 -16 Z" class="pd-v"/></g>`;
+      s += `<text x="${sx + 30}" y="${vy - 2}" class="pd-ptag">TV-${esc(num)}</text><text x="${sx + 30}" y="${vy + 11}" class="pd-sm">${tv <= 0.001 ? 'shut' : 'hand ' + Math.round(tv * 100) + '%'}</text>`;
+      s += `<text x="${sx + 4}" y="${top - 6}" class="pd-sm">ice water ${esc(PI.fC(PI.HEAT.ice).replace('.0 ', ' '))}</text><text x="${rx - 4}" y="${top - 6}" class="pd-sm" text-anchor="end">return</text>`;
+      s += `<text x="${x0 + 32}" y="${y + 52}" class="pd-tag" text-anchor="middle">${esc(e.id)}</text><text x="${x0 + 32}" y="${y + 66}" class="pd-sm" text-anchor="middle">${esc(d.spec)}</text>`;
+      return { s: `<g class="pd-g${selCls('eq', e.id)}" data-sel="eq:${e.id}">${s}</g>`, ports, w: 64 };
+    }
     function drainSym(e, x0, y) {
       const s = `<path d="M${x0 - 14} ${y} L${x0 + 14} ${y} L${x0 + 4} ${y + 16} L${x0 + 4} ${y + 30} M${x0 - 14} ${y} L${x0 - 4} ${y + 16} L${x0 - 4} ${y + 30}" class="pd-eq"/><text x="${x0}" y="${y + 46}" class="pd-tag" text-anchor="middle">${esc(e.id)}</text><text x="${x0}" y="${y + 60}" class="pd-sm" text-anchor="middle">floor drain</text>`;
       return { s: `<g class="pd-g${selCls('eq', e.id)}" data-sel="eq:${e.id}">${s}</g>`, ports: { in: [x0, y] }, w: 30 };
@@ -280,7 +311,7 @@
     // put a symbol so that the named port lands on (px, py); how far it reaches to the right of that point
     const symAt = (e, port, px, py) => !e ? [place(null, fillerSym(px, py)), 124]
       : e.kind === 'tank' ? (port === 'in' ? [place(e, tankSym(e, px - 36, py + 154)), 40] : [place(e, tankSym(e, px - 76, py)), 0])
-        : e.kind === 'pump' ? [place(e, pumpSym(e, px, py, port)), 52] : [place(e, drainSym(e, px, py)), 30];
+        : e.kind === 'pump' ? [place(e, pumpSym(e, px, py, port)), 52] : e.kind === 'hx' ? [place(e, hxSym(e, px, py, port)), 64] : [place(e, drainSym(e, px, py)), 30];
     const portXY = end => { if (!end || end.run) return null; const pe = placed[end.eq === 'filler' ? 'filler' : end.eq]; return pe ? pe.ports[end.port] || null : null; };
     const wOf = r => Math.max(150, 70 + 78 * r.parts.length);
     // a run drawn as a polyline: its parts spread along it, tees found by their metres along the real pipe
@@ -370,7 +401,7 @@
     }
     // 3. equipment with no pipes yet
     let ux = 60; const uy = maxY + 60;
-    for (const e of sys.eq) if (!placed[e.id]) { const sym = e.kind === 'tank' ? tankSym(e, ux, uy) : e.kind === 'pump' ? pumpSym(e, ux, uy, 'suction') : drainSym(e, ux + 15, uy); place(e, sym); ux += 150; maxY = Math.max(maxY, uy + 80); maxX = Math.max(maxX, ux + 60); }
+    for (const e of sys.eq) if (!placed[e.id]) { const sym = e.kind === 'tank' ? tankSym(e, ux, uy) : e.kind === 'pump' ? pumpSym(e, ux, uy, 'suction') : e.kind === 'hx' ? hxSym(e, ux, uy, 'in') : drainSym(e, ux + 15, uy); place(e, sym); ux += 150; maxY = Math.max(maxY, uy + 80); maxX = Math.max(maxX, ux + 60); }
     if (!placed.filler) { place(null, fillerSym(Math.max(ux, 60), uy)); maxY = Math.max(maxY, uy + 70); maxX = Math.max(maxX, ux + 200); }
     // title block
     const tw = 300, tx = maxX - tw, ty = maxY + 16;
@@ -394,6 +425,30 @@
     o.push(`<text x="${W - 12}" y="${n3(Yp(PI.FILL.lo) - 4)}" class="ch-lbl" text-anchor="end">the filler wants ${PI.FILL.lo.toFixed(1)}–${PI.FILL.hi.toFixed(1)} bar</text>`);
     return `<p class="mb-lab">Pressure at the fill valve during the test (bar; blue: fill valve open)</p><svg class="pp-chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Pressure at the fill valve over the test">${o.join('')}<text x="${W - 8}" y="${Hh - 8}" class="ch-ax" text-anchor="end">s</text></svg>`;
   }
+  // (Part 3c) the drink's temperature through the test: 5 minutes of fills, a 10 minute stop, 2 minutes again
+  function heatSVG(r) {
+    const h = r.heat, tr = h && h.trace; if (!tr || tr.length < 2) return '';
+    const W = 360, Hh = 170, L = 30, Rr = 46, Bt = 24, T0 = tr[tr.length - 1].t || 1, hi = Math.max(...tr.map(p => Math.max(p.f, p.x)));
+    const tmax = Math.max(10, Math.min(24, Math.ceil((hi + 1) / 2) * 2)), id = h.id || 'the exchanger';
+    const X = t => L + t / T0 * (W - L - Rr), Yt = v => 8 + (1 - Math.max(0, Math.min(tmax, v)) / tmax) * (Hh - 8 - Bt);
+    const o = [`<rect x="${L}" y="${n3(Yt(h.cold))}" width="${W - L - Rr}" height="${n3(Yt(0) - Yt(h.cold))}" class="ch-band"/>`];
+    o.push(`<rect x="${n3(X(h.stop[0]))}" y="8" width="${n3(X(h.stop[1]) - X(h.stop[0]))}" height="${Hh - 8 - Bt}" class="ch-stop"/><text x="${n3((X(h.stop[0]) + X(h.stop[1])) / 2)}" y="21" class="ch-ax" text-anchor="middle">line stopped</text>`);
+    for (let v = 0; v <= tmax; v += tmax > 12 ? 4 : 2) o.push(`<line x1="${L}" y1="${n3(Yt(v))}" x2="${W - Rr}" y2="${n3(Yt(v))}" class="ch-grid"/><text x="${L - 4}" y="${n3(Yt(v) + 4)}" class="ch-ax" text-anchor="end">${v}</text>`);
+    for (let t = 0; t <= T0; t += 120) o.push(`<text x="${n3(X(t))}" y="${Hh - 8}" class="ch-ax" text-anchor="middle">${t / 60}</text>`);
+    o.push(`<text x="${L + 4}" y="${n3(Yt(h.cold) - 4)}" class="ch-lbl">${h.cold} °C or colder keeps the fizz</text>`);
+    o.push(`<polyline points="${tr.map(p => n3(X(p.t)) + ',' + n3(Yt(p.x))).join(' ')}" class="ch-tx"/><polyline points="${tr.map(p => n3(X(p.t)) + ',' + n3(Yt(p.f))).join(' ')}" class="ch-tf"/>`);
+    // each line named at its end, kept apart
+    const end = tr[tr.length - 1]; let yf = Yt(end.f), yx = Yt(end.x);
+    if (Math.abs(yf - yx) < 12) { const m = (yf + yx) / 2, sg = end.f >= end.x ? -1 : 1; yf = m + sg * 6; yx = m - sg * 6; }
+    const xe = W - Rr + 4;
+    o.push(`<line x1="${xe}" y1="${n3(yf)}" x2="${xe + 8}" y2="${n3(yf)}" class="ch-tf"/><text x="${xe + 11}" y="${n3(yf + 4)}" class="ch-lbl">filler</text>`);
+    o.push(`<line x1="${xe}" y1="${n3(yx)}" x2="${xe + 8}" y2="${n3(yx)}" class="ch-tx"/><text x="${xe + 11}" y="${n3(yx + 4)}" class="ch-lbl">${esc(id)}</text>`);
+    for (let i = 0; i < tr.length - 1; i += 5) {
+      const p = tr[i], q = tr[Math.min(tr.length - 1, i + 5)], x0 = X(p.t), m = Math.floor(p.t / 60), sc = String(Math.round(p.t % 60)).padStart(2, '0');
+      o.push(`<rect x="${n3(x0)}" y="8" width="${n3(Math.max(1, X(q.t) - x0))}" height="${Hh - 8 - Bt}" class="ch-hov"><title>${m}:${sc}: ${p.f.toFixed(1)} °C at the filler, ${p.x.toFixed(1)} °C out of ${esc(id)}${p.open ? '' : ' (the line stopped)'}</title></rect>`);
+    }
+    return `<p class="mb-lab">The drink's temperature during the test (°C against minutes): at the filler, and out of ${esc(id)}</p><svg class="pp-chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Drink temperature at the filler and out of the heat exchanger over the test">${o.join('')}</svg>`;
+  }
   function curveSVG(pt) {
     const e = S.eq.find(q => q.id === pt.id); if (!e) return '';
     const d = PI.PUMPS[e.model], W = 360, Hh = 170, L = 34, Bt = 26, BAR = PI.BAR;
@@ -411,7 +466,8 @@
     for (let v = 0; v <= qmax + 1e-9; v += xt) o.push(`<text x="${n3(X(v))}" y="${Hh - 10}" class="ch-ax" text-anchor="middle">${v}</text>`);
     o.push(`<polyline points="${curve.map(([q, p]) => n3(X(q)) + ',' + n3(Yp(p))).join(' ')}" class="ch-curve"/>`);
     const lbl = ['filling', 'fill valve shut'];
-    pts.forEach((q, i) => o.push(`<circle cx="${n3(X(q.q))}" cy="${n3(Yp(q.p))}" r="4.5" class="ch-pt ${i ? 'shut' : 'open'}"/><text x="${n3(Math.min(W - 70, X(q.q) + 7))}" y="${n3(Math.max(14, Yp(q.p) - 6))}" class="ch-lbl">${lbl[i]}: ${q.p.toFixed(1)} bar</text>`));
+    // the filling point's label goes under the curve, the shut one's over it, so the two never sit on each other
+    pts.forEach((q, i) => o.push(`<circle cx="${n3(X(q.q))}" cy="${n3(Yp(q.p))}" r="4.5" class="ch-pt ${i ? 'shut' : 'open'}"/><text x="${n3(Math.min(W - 100, X(q.q) + 7))}" y="${n3(i ? Math.max(14, Yp(q.p) - 7) : Math.min(Hh - Bt - 4, Yp(q.p) + 16))}" class="ch-lbl">${lbl[i]}: ${q.p.toFixed(1)} bar</text>`));
     return `<p class="mb-lab">${esc(pt.id)} on its curve (pressure it adds, bar, against flow, m³/h)</p><svg class="pp-chart" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(pt.id)} pump curve with its operating points">${o.join('')}<text x="${W - 10}" y="${Hh - 10}" class="ch-ax" text-anchor="end">m³/h</text></svg>`;
   }
 
@@ -423,9 +479,9 @@
     else if (sel && sel.k === 'eq' && eqOf(sel.id)) s += eqCard(eqOf(sel.id));
     else if (sel && sel.k === 'run' && runOf(sel.id)) s += runCard(runOf(sel.id));
     else if (sel && sel.k === 'part' && findPart(sel.id)) s += partCard(findPart(sel.id));
-    else s += `<p class="help">${S.eq.length ? 'Tap a tank or pump to move it, turn it or pipe it. Tap a pipe to size it, raise it or add valves and instruments; tap a port (a small circle) to run a pipe from it.' : 'The drink comes from a tank and a pump to the filler\'s product inlet. Put them on the floor, then pipe them up. Or start from a suggested system and change it.'}</p>
+    else s += `<p class="help">${S.eq.length ? 'Tap a tank, pump or heat exchanger to move it, turn it or pipe it. Tap a pipe to size it, raise it, insulate it or add valves and instruments; tap a port (a small circle) to run a pipe from it.' : 'The drink comes from a tank and a pump to the filler\'s product inlet, through a heat exchanger that cools it on the way. Put them on the floor, then pipe them up. Or start from a suggested system and change it.'}</p>
       ${S.eq.length ? '' : '<button class="fp-start" id="pp-start">Start from a suggested system</button>'}`;
-    if (!conn) s += `<h3>Add equipment</h3><div class="mb-cat"><button data-add-eq="tank"><b>Product tank</b><small>from ${PI.money(PI.TANKS.t1000.price)}</small></button><button data-add-eq="pump"><b>Pump</b><small>from ${PI.money(Math.min(...Object.values(PI.PUMPS).map(p => p.price)))}</small></button><button data-add-eq="drain"><b>Floor drain</b><small>${PI.money(PI.DRAIN.price)}</small></button></div>`;
+    if (!conn) s += `<h3>Add equipment</h3><div class="mb-cat"><button data-add-eq="tank"><b>Product tank</b><small>from ${PI.money(PI.TANKS.t1000.price)}</small></button><button data-add-eq="pump"><b>Pump</b><small>from ${PI.money(Math.min(...Object.values(PI.PUMPS).map(p => p.price)))}</small></button><button data-add-eq="hx"><b>Heat exchanger</b><small>from ${PI.money(Math.min(...Object.values(PI.HX).map(h => h.price)))}</small></button><button data-add-eq="drain"><b>Floor drain</b><small>${PI.money(PI.DRAIN.price)}</small></button></div>`;
     s += `<h3>Checks</h3><ul class="fp-checks">${C.checks.map(c => `<li class="${c.ok ? 'y' : 'n'}">${esc(c.text)}</li>`).join('')}</ul>`;
     s += testHTML();
     const b = PI.bom(PI.normSys(S), C.g);
@@ -439,7 +495,7 @@
   }
   function connHTML() {
     const from = conn.from, u = used(), opts = [];
-    for (const e of S.eq) for (const k of PI.PORTS[e.kind]) { const key = e.id + '.' + k; if (!u[key] && !(from.eq && from.eq + '.' + from.port === key)) opts.push([key, `${e.id} ${e.kind === 'drain' ? 'drain' : PORT_NAME[k]}`]); }
+    for (const e of S.eq) for (const k of PI.PORTS[e.kind]) { const key = e.id + '.' + k; if (!u[key] && !(from.eq && from.eq + '.' + from.port === key)) opts.push([key, `${e.id} ${portName(e.kind, k)}`]); }
     if (!u['filler.in'] && from.eq !== 'filler') opts.push(['filler.in', 'The filler\'s product inlet']);
     return `<div class="fp-sel"><p><b>Run a pipe from ${esc(endName(from))}</b></p><p class="mb-small">Tap where it goes on the plan: a free port (yellow), the filler's product inlet, or another pipe to tee into it.</p>
       <div class="pp-dest">${opts.map(([k, t]) => `<button data-to="${k}">${esc(t)}</button>`).join('') || '<p class="mb-small">No free ports. Tee into a pipe on the plan instead.</p>'}</div>
@@ -449,7 +505,7 @@
     if (!e) return 'nothing (an open end)';
     if (e.run) return `a tee on ${e.run}, ${PI.fm(e.s)} along it`;
     if (e.eq === 'filler') return 'the filler\'s product inlet';
-    const q = eqOf(e.eq); return q ? `${q.id}'s ${q.kind === 'drain' ? 'drain' : PORT_NAME[e.port]}` : e.eq;
+    const q = eqOf(e.eq); return q ? `${q.id}'s ${portName(q.kind, e.port)}` : e.eq;
   }
   function eqCard(e) {
     const runsOn = S.runs.filter(r => [r.a, r.b].some(x => x && x.eq === e.id)).length;
@@ -465,10 +521,21 @@
       s += `<p class="mb-lab">Pump</p><div class="pp-pumps">${Object.keys(PI.PUMPS).map(k => `<button data-model="${k}" aria-pressed="${e.model === k}"><b>${esc(pumpShort(k))}</b><small>${esc(PI.PUMPS[k].spec)} · ${PI.money(PI.PUMPS[k].price)}</small></button>`).join('')}</div>`;
       if (d.fam === 'aodd') s += `<p class="mb-lab">Air regulator</p><p>${esc(String((e.set && e.set.air) || d.air))} bar of plant air into the pump (it can't push harder than this)</p><div class="fp-row"><button data-air="-0.5" aria-label="Air down half a bar">−</button><button data-air="0.5" aria-label="Air up half a bar">+</button></div>`;
       s += `<p class="mb-small">Its Hand-Off-Auto switch is on a post by the motor. In Auto it runs while the filler runs; Hand runs it always; Off stops it.</p>`;
+    } else if (e.kind === 'hx') {
+      const d = PI.HX[e.model], tv = PI.tvOf(e), tvTag = 'TV-' + e.id.slice(2), qw = PI.iceFlow(d, tv) / 3.6;
+      // what it would do at the job's pace: the drink it passes on average (the biggest bottle size, at the shift's rate)
+      const qMean = Math.max(...ctx.sizes) / 1000 * (ctx.rate || 480) / 900, est = PI.hxSteady(d, qMean, tv);
+      s += `<p><b>${esc(e.id)}</b> · ${esc(d.name)} (${esc(d.spec)}) · ${PI.money(d.price)}</p><p class="mb-small">${esc(d.teaches)} ${esc(PI.HX_TEXT)}</p>`;
+      s += `<p class="mb-lab">Exchanger</p><div class="pp-pumps">${Object.keys(PI.HX).map(k => `<button data-model="${k}" aria-pressed="${e.model === k}"><b>${esc(PI.HX[k].name.split(' ').pop())}</b><small>${esc(PI.HX[k].spec)} · ${PI.money(PI.HX[k].price)}</small></button>`).join('')}</div>`;
+      s += `<p class="mb-lab">${esc(tvTag)}, its ice-water valve (you set it by hand until Part 5's PID loop drives it)</p>
+        <p>${tv <= 0.001 ? 'Shut: no ice water goes through' : `${Math.round(tv * 100)}% open: ${qw.toFixed(2)} L/s of ${esc(PI.fC(PI.HEAT.ice).replace('.0 ', ' '))} ice water`}</p>
+        <div class="fp-row mb-chips"><button data-tv="-0.05" aria-label="Close it 5%">−5%</button>${[0, 0.5, 0.7, 1].map(v => `<button data-tvset="${v}" aria-pressed="${Math.abs(tv - v) < 0.01}">${v === 0 ? 'Shut' : v === 1 ? 'Open' : Math.round(v * 100) + '%'}</button>`).join('')}<button data-tv="0.05" aria-label="Open it 5%">+5%</button></div>
+        <p class="mb-small">At the job's pace (about ${qMean.toFixed(2)} L/s of drink on average) it would send the drink out at about ${esc(PI.fC(est.out))}: ${est.out <= PI.HEAT.cold ? `cold enough (${PI.HEAT.cold} °C or colder keeps the fizz)` : `too warm, it foams above ${PI.HEAT.cold} °C`}. The water test works it out properly, with the pipe after it.</p>`;
     } else s += `<p><b>${esc(e.id)}</b> · ${esc(PI.DRAIN.name)} · ${PI.money(PI.DRAIN.price)}</p><p class="mb-small">${esc(PI.DRAIN.teaches)}</p>`;
-    s += `<p class="mb-lab">Where</p><p>At ${n3(e.x)}, ${n3(e.z)} on the plan${e.kind !== 'drain' ? `, ${['outlet facing east', 'outlet facing south', 'outlet facing west', 'outlet facing north'][e.rot || 0].replace('outlet', e.kind === 'pump' ? 'suction' : 'outlet')}` : ''}.</p>
+    const facing = e.kind === 'hx' ? 'connections facing ' + ['west', 'north', 'east', 'south'][e.rot || 0] : ['outlet facing east', 'outlet facing south', 'outlet facing west', 'outlet facing north'][e.rot || 0].replace('outlet', e.kind === 'pump' ? 'suction' : 'outlet');
+    s += `<p class="mb-lab">Where</p><p>At ${n3(e.x)}, ${n3(e.z)} on the plan${e.kind !== 'drain' ? `, ${facing}` : ''}.</p>
       <div class="fp-row"><button data-mv="-0.5,0" aria-label="Move west half a metre">◀</button><button data-mv="0,-0.5" aria-label="Move north half a metre">▲</button><button data-mv="0,0.5" aria-label="Move south half a metre">▼</button><button data-mv="0.5,0" aria-label="Move east half a metre">▶</button>${e.kind !== 'drain' ? '<button id="pp-turn">Turn it</button>' : ''}</div>`;
-    s += `<p class="mb-lab">Pipes</p>${PI.PORTS[e.kind].map(k => { const u = used()[e.id + '.' + k]; return `<p class="pp-portline"><span>${esc(e.kind === 'drain' ? 'Drain' : PORT_NAME[k].replace(/^./, c => c.toUpperCase()))}:</span> ${u ? `<button data-pick="run:${u}">${esc(u)}</button>` : `<button data-from="${e.id}.${k}">Run a pipe from here</button>`}</p>`; }).join('')}`;
+    s += `<p class="mb-lab">Pipes</p>${PI.PORTS[e.kind].map(k => { const u = used()[e.id + '.' + k]; return `<p class="pp-portline"><span>${esc(portName(e.kind, k).replace(/^./, c => c.toUpperCase()))}:</span> ${u ? `<button data-pick="run:${u}">${esc(u)}</button>` : `<button data-from="${e.id}.${k}">Run a pipe from here</button>`}</p>`; }).join('')}`;
     s += `<div class="fp-row"><button id="pp-del" class="danger">${armed.del ? `Tap again: ${runsOn} pipe${runsOn > 1 ? 's' : ''} come${runsOn > 1 ? '' : 's'} out too` : 'Take it off'}</button></div>`;
     return `<div class="fp-sel">${s}</div>`;
   }
@@ -478,6 +545,7 @@
     let s = `<p><b>${esc(r.id)}</b> · ${esc(sizeName(r.size))} sanitary tube, ${r.h === 'high' ? 'overhead' : 'low along the floor'}${len ? ', ' + PI.fm(len) : ''}</p><p class="mb-small">From ${esc(endName(r.a))} to ${esc(endName(r.b))}.</p>`;
     s += `<p class="mb-lab">Size</p><div class="fp-row mb-chips">${PI.SIZE_IDS.map(k => `<button data-size="${k}" aria-pressed="${r.size === k}">${esc(sizeName(k))}</button>`).join('')}</div><p class="mb-small">${esc(sizeName(r.size))}: ${(PI.SIZES[r.size].id * 1000).toFixed(1)} mm inside, ${PI.money(PI.SIZES[r.size].m)} a metre. A bigger pipe loses less pressure and costs more.</p>`;
     s += `<p class="mb-lab">Height</p><div class="fp-row mb-chips"><button data-h="low" aria-pressed="${r.h === 'low'}">Low, 45 cm up</button><button data-h="high" aria-pressed="${r.h === 'high'}">High, 2.7 m up</button></div><p class="mb-small">${r.h === 'low' ? 'Low pipes are easy to reach, but you can\'t walk across them.' : 'High pipes keep the aisles clear; hand valves on them are out of reach, so put those on the drops.'}</p>`;
+    s += `<p class="mb-lab">Insulation</p><div class="fp-row mb-chips"><button data-ins="0" aria-pressed="${!r.ins}">Bare</button><button data-ins="1" aria-pressed="${!!r.ins}">Insulated, from ${PI.money(PI.INSUL)} a metre</button></div><p class="mb-small">${r.ins ? 'Closed-cell insulation with a jacket: cold drink stays cold while the line stands, and the tube doesn\'t sweat.' : 'Cold drink in bare tube warms while the line stands, and the tube sweats and drips on the floor. Insulate the pipe after a heat exchanger.'}</p>`;
     if (gr && gr.of > 1) s += `<div class="fp-row"><button data-route="${r.id}">Other route (${gr.pick + 1} of ${gr.of})</button></div>`;
     if (gr && gr.parts.length) s += `<p class="mb-lab">On it</p><div class="pp-dest">${gr.parts.map(p => `<button data-pick="part:${p.id}">${esc(p.id)} ${esc(short(p.def.name).toLowerCase())}, ${PI.fm(p.s)}</button>`).join('')}</div>`;
     s += `<p class="mb-lab">Add to this pipe</p>${KIND_GROUPS.map(([h, ks]) => `<p class="pp-grp">${esc(h)}</p><div class="mb-cat">${ks.map(k => `<button data-add-part="${k}"><b>${esc(short(PI.PARTS[k].name))}</b><small>${PI.money(PI.PARTS[k].price)}</small></button>`).join('')}</div>`).join('')}`;
@@ -500,7 +568,7 @@
     if (!last) return t ? `<h3>Water test</h3><p class="mb-meas ${t.pass ? 'y' : 'n'}">${t.pass ? 'This system passed its water test.' : 'This system failed its water test.'} Test it again to see the charts.</p>` : '';
     let s = `<h3 id="pp-results">Water test: ${last.pass ? 'passed' : 'failed'}</h3><ul class="fp-checks">${last.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('')}</ul>`;
     if (last.notes.length) s += `<p class="mb-lab">Notes</p><ul class="fp-notes">${last.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`;
-    s += traceSVG(last);
+    s += traceSVG(last) + heatSVG(last);
     for (const pt of last.points || []) s += curveSVG(pt);
     return s;
   }
@@ -554,6 +622,7 @@
     const id = PI.nextTag(S, PI.PREFIX[kind]), e = { id, kind, x: 0, z: 0, rot: ctx.filler.q.dir > 0 ? 1 : 3 };
     if (kind === 'tank') { e.model = 't2000'; e.opts = { lsl: 0, lsh: 0, lt: 0 }; }
     if (kind === 'pump') { e.model = 'sc15'; e.set = {}; }
+    if (kind === 'hx') { e.model = 'phe25'; e.set = { tv: PI.TV_DEF }; }
     [e.x, e.z] = freeSpot(e);
     edit(() => { S.eq.push(e); sel = { k: 'eq', id }; });
   }
@@ -652,9 +721,9 @@
 
   // ---------- Input ----------
   function shell() {
-    return `<div class="fp-bar"><b>PIPE</b><span class="fp-title">${esc(job().name)}: pipe the product to the filler</span>${P.airPlan ? '<span class="pp-views"><button data-sys="product" aria-pressed="true">Product</button><button data-sys="air" aria-pressed="false">Air</button></span>' : ''}<span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
+    return `<div class="fp-bar"><b>PIPE</b><span class="fp-title">${esc(job().name)}: pipe the product to the filler</span>${P.airPlan || P.sumpPlan ? `<span class="pp-views"><button data-sys="product" aria-pressed="true">Product</button>${P.airPlan ? '<button data-sys="air" aria-pressed="false">Air</button>' : ''}${P.sumpPlan ? '<button data-sys="sump" aria-pressed="false">Sump</button>' : ''}</span>` : ''}<span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
       <button id="pp-status" class="fp-status"></button><button id="pp-test" class="primary">Test it</button><button id="pp-install">Put it in service</button><button id="pp-3d">See it in 3D</button><button id="pp-close">Close</button></div>
-      <div class="fp-main"><div class="fp-map pp-map">${view === 'plan' ? `<svg id="pp-svg" viewBox="${vb.map(n3).join(' ')}" preserveAspectRatio="xMidYMid meet" role="application" aria-label="Floor plan round your line, seen from above, with the door at the bottom. Drag a tank or pump to move it, a valve along its pipe, or the floor to look round." tabindex="0">
+      <div class="fp-main"><div class="fp-map pp-map">${view === 'plan' ? `<svg id="pp-svg" viewBox="${vb.map(n3).join(' ')}" preserveAspectRatio="xMidYMid meet" role="application" aria-label="Floor plan round your line, seen from above, with the door at the bottom. Drag a tank, pump or heat exchanger to move it, a valve along its pipe, or the floor to look round." tabindex="0">
         <defs><marker id="pp-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#56626c"/></marker></defs>
         <g>${staticSVG()}</g><g id="pp-dyn"></g></svg>
         <div class="pp-zoom"><button data-zoom="0.8" aria-label="Zoom in">+</button><button data-zoom="1.25" aria-label="Zoom out">−</button><button data-zoom="fit">Fit</button><button data-zoom="hall">Hall</button></div>`
@@ -666,7 +735,7 @@
     $('#pp-close').onclick = close; $('#pp-test').onclick = test; $('#pp-install').onclick = install; $('#pp-3d').onclick = look3D;
     $('#pp-status').onclick = () => { const c = $('#pp-results') || $('#pp-side .fp-checks'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
     el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
-    el.querySelectorAll('[data-sys]').forEach(b => b.onclick = () => { if (b.dataset.sys === 'air' && P.airPlan) { close(); P.airPlan.open(); } });
+    el.querySelectorAll('[data-sys]').forEach(b => b.onclick = () => { if (b.dataset.sys === 'air' && P.airPlan) { close(); P.airPlan.open(); } else if (b.dataset.sys === 'sump' && P.sumpPlan) { close(); P.sumpPlan.open(); } });
     el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const z = b.dataset.zoom; if (z === 'fit') { vb = fitBox(); setVB(); } else if (z === 'hall') { vb = FULL.slice(); setVB(); } else zoom(+z); });
     const pid = $('#pp-pid');
     if (pid) pid.addEventListener('click', e => { const g = e.target.closest('[data-sel]'); if (!g) return; const [k, id] = g.dataset.sel.split(':'); sel = { k, id }; conn = null; update(); });
@@ -757,6 +826,9 @@
     s.querySelectorAll('[data-model]').forEach(b => b.onclick = () => { const e = sel && eqOf(sel.id); if (!e) return; edit(() => { e.model = b.dataset.model; if (e.kind === 'pump') e.set = PI.PUMPS[e.model].fam === 'aodd' ? { air: PI.PUMPS[e.model].air } : {}; unpick(e.id); }); });
     s.querySelectorAll('[data-opt]').forEach(b => b.onchange = () => { const e = sel && eqOf(sel.id); if (!e) return; edit(() => { e.opts = Object.assign({}, e.opts, { [b.dataset.opt]: b.checked ? 1 : 0 }); }); });
     s.querySelectorAll('[data-air]').forEach(b => b.onclick = () => { const e = sel && eqOf(sel.id); if (!e) return; edit(() => { const a = (e.set && e.set.air) || PI.PUMPS[e.model].air; e.set = { air: Math.max(1, Math.min(7, a + +b.dataset.air)) }; }); });
+    s.querySelectorAll('[data-tv]').forEach(b => b.onclick = () => { const e = sel && eqOf(sel.id); if (!e || e.kind !== 'hx') return; edit(() => { e.set = { tv: Math.round(Math.max(0, Math.min(1, PI.tvOf(e) + +b.dataset.tv)) * 20) / 20 }; }); });
+    s.querySelectorAll('[data-tvset]').forEach(b => b.onclick = () => { const e = sel && eqOf(sel.id); if (!e || e.kind !== 'hx') return; edit(() => { e.set = { tv: +b.dataset.tvset }; }); });
+    s.querySelectorAll('[data-ins]').forEach(b => b.onclick = () => { const r = sel && runOf(sel.id); if (r) edit(() => { if (+b.dataset.ins) r.ins = 1; else delete r.ins; }); });
     s.querySelectorAll('[data-size]').forEach(b => b.onclick = () => { const r = sel && runOf(sel.id); if (r) edit(() => { r.size = b.dataset.size; }); });
     s.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { const r = sel && runOf(sel.id); if (r) edit(() => { r.h = b.dataset.h; r.pick = -1; }); });
     s.querySelectorAll('[data-route]').forEach(b => b.onclick = () => { const r = runOf(b.dataset.route), gr = C.g.runs[b.dataset.route]; if (r && gr) edit(() => { r.pick = (gr.pick + 1) % gr.of; }); });

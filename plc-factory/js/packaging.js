@@ -67,6 +67,7 @@
     move(dt) {
       this.t += dt;
       if (this.air) this.air.step(dt, this); // your compressed air (step 6 Part 3b): the receiver and each machine's pressure
+      if (this.sump) this.sump.step(dt, this); // your floor sump (step 6 Part 3c): the water from the trench, the floats, the pumps
       this.feed(dt);
       const belt = this.items.filter(b => b.state === 'belt').sort((a, b) => b.x - a.x);
       let ahead = null;

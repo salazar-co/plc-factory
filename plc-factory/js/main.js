@@ -241,6 +241,7 @@
     if (P.machineBuilder && P.machineBuilder.isOpen()) return; // or while you build a machine
     if (P.pipePlan && P.pipePlan.isOpen()) return; // or while you pipe the product
     if (P.airPlan && P.airPlan.isOpen()) return; // or the air
+    if (P.sumpPlan && P.sumpPlan.isOpen()) return; // or the sump
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -361,6 +362,7 @@
     if (P.machineBuilder && P.machineBuilder.isOpen()) { P.machineBuilder.key(e); return; } // and so does the machine builder
     if (P.pipePlan && P.pipePlan.isOpen()) { P.pipePlan.key(e); return; } // and the piping planner
     if (P.airPlan && P.airPlan.isOpen()) { P.airPlan.key(e); return; } // and the air planner
+    if (P.sumpPlan && P.sumpPlan.isOpen()) { P.sumpPlan.key(e); return; } // and the sump planner
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -685,7 +687,7 @@
       const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers());
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -733,13 +735,16 @@
       const mine = inst && MACHINES.find(m => m.st === inst && m.yours);
       let piped = false; try { piped = sessionStorage.getItem('plcfactory.facpipe') === '1'; sessionStorage.removeItem('plcfactory.facpipe'); } catch (e) { /* ignore */ }
       let aired = false; try { aired = sessionStorage.getItem('plcfactory.facair') === '1'; sessionStorage.removeItem('plcfactory.facair'); } catch (e) { /* ignore */ }
-      const rt = LINE && LINE.product, art = LINE && LINE.air;
+      let sumped = false; try { sumped = sessionStorage.getItem('plcfactory.facsump') === '1'; sessionStorage.removeItem('plcfactory.facsump'); } catch (e) { /* ignore */ }
+      const rt = LINE && LINE.product, art = LINE && LINE.air, srt = LINE && LINE.sump;
       if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
       else if (mine) setTimeout(() => toast(`Your ${mine.short.toLowerCase()} is on the line as ${mine.name}, with the machine maker's program in its PLC. Start the line from the central HMI on the control desk.`, 'ok'), 700);
       else if (piped && rt) setTimeout(() => toast(`Your product piping is in service: ${rt.sys.eq.filter(e => e.kind === 'pump').map(e => e.id).join(' and ')} starts with the filler, in Auto. Its hand valves and its Hand-Off-Auto switch work in the hall.`, 'ok'), 700);
       else if (piped) setTimeout(() => toast('Your piping is saved, but it no longer fits the line as it stands, so the filler stays on its temporary tote. Open Pipe it to fix it.', 'warn'), 700);
       else if (aired && art) setTimeout(() => toast(`Your compressed air is in service: ${art.pl.cs.map(c => c.id).join(' and ')} in the compressor room ${art.pl.cs.length > 1 ? 'feed' : 'feeds'} the line through your header. Each compressor has an Auto/Off switch on its panel, and the ball valves on the drops work in the hall.`, 'ok'), 700);
       else if (aired) setTimeout(() => toast('Your air system is saved, but it no longer fits the line as it stands, so the rented compressor feeds the line. Open Pipe it, then Air, to fix it.', 'warn'), 700);
+      else if (sumped && srt) setTimeout(() => toast(`Your floor sump is in service: the trench under the filler runs to ${srt.sys.pit ? 'SP-301' : 'the pit'}, and ${P.SUMP.TAGS.pumps.join(' and ')} take turns on the floats. Their Hand-Off-Auto switches are on the panel CP-301 by the pit, and the washdown hose by the filler turns on and off.`, 'ok'), 700);
+      else if (sumped) setTimeout(() => toast('Your sump is saved, but it no longer fits the line as it stands, so a contractor\'s pump keeps the pit down. Open Pipe it, then Sump, to fix it.', 'warn'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
       else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);
