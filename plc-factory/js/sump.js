@@ -5,8 +5,8 @@
  * drain through the back wall. Four floats (OFF, LEAD, LAG, ALARM) run them from a packaged duplex panel on a post by the
  * pit: an alternator swaps the lead pump every cycle; each pump has a Hand-Off-Auto switch and a run light; a red beacon
  * and a horn go with the ALARM float.
- * The sump test: an hour in 1 s steps. Drips all the time (0.05 L/s), a washdown (1.2 L/s, two hoses) from minute 10 to
- * 30, and a bad batch dumped (3 L/s) from minute 40 to 50. On the line the water comes from the filler (what it spills,
+ * The sump test: an hour in 1 s steps. Drips all the time (0.05 L/s), the sanitation crew's washdown (four hoses, 3 L/s)
+ * from minute 10 to 30, and a 2,000 L bad batch dumped (5 L/s) from minute 40 to 47. On the line the water comes from the filler (what it spills,
  * what foams over), a relief line's floor drain, and the washdown hose by the filler.
  * Exposes PLCF.SUMP: the catalog, normSys, ctxOf, geom, flows (via plant), checks, commission, bom, suggest, runtime,
  * the save helpers (save.factory.pipes.sump), row, attach.

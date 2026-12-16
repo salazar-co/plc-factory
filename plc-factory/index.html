@@ -688,6 +688,32 @@ body.sppeek .views,body.sppeek .misc,body.sppeek .touchpad,body.sppeek #cross,bo
 .ch-run{fill:#4a9be0}.ch-limit{stroke:#ff6b6b;stroke-width:1.2;stroke-dasharray:4 3}
 @media (max-height:520px){#sp-peek{top:8px}#spln .fp-bar{padding:4px 10px;gap:6px}#spln .fp-bar b{font-size:18px}#spln .fp-title{display:none}#spln .fp-bar button{min-height:34px;padding:3px 8px}#spln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#spln .fp-main{flex-direction:column}#spln .fp-map{flex:none;height:52vh}#spln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#spln .fp-title{display:none}}
+/* Your control panels (step 6 Part 4a) */
+#cpln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#cpln[hidden]{display:none}
+body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,body.cpopen #cross,body.cpopen #prompt,body.cpopen #lookhint{display:none!important}
+#cp-mach{min-height:36px;padding:4px 8px;font-size:15px;max-width:44vw}
+.cp-map{position:relative;background:#10171c;border-radius:6px;margin:8px;padding:0}
+#cp-svg{flex:1;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}#cp-svg:focus-visible{outline:2px solid var(--y)}
+.cp-plate{fill:#2e373f;stroke:#9fb0bd;stroke-width:1.5}.cp-duct{fill:#4b555d;stroke:#1d2328}.cp-gland{stroke:#9fb0bd;stroke-width:4}
+.cp-box,.cp-cpu,.cp-card{fill:#1f2b35;stroke:#9fb0bd;stroke-width:1.2}.cp-cpu{fill:#21405e}.cp-card{fill:#1b3148}
+.cp-missing{fill:none!important;stroke:#ff8b8b!important;stroke-dasharray:4 3}.cp-fuse{fill:#22272b;stroke:#c9ced1;stroke-width:1.2}.cp-cart{fill:#e8d9a8;stroke:#111;stroke-width:.8}
+.cp-hot{cursor:pointer}.cp-name{fill:#fff;font:700 13px Inter,system-ui,sans-serif}.cp-small{fill:#e9eef2;font:600 11px Inter,system-ui,sans-serif}.cp-tiny{fill:#cfd9e0;font:600 9px Inter,system-ui,sans-serif}
+.cp-glbl{fill:#ffd23f;font:700 11px Inter,system-ui,sans-serif}.cp-tnum{fill:#111;font:700 8.5px Inter,system-ui,sans-serif;pointer-events:none}.cp-opt{fill:#ffd23f}
+.cp-int{fill:none;stroke:#4d8fe8;stroke-width:2}.cp-int.cp-0v{stroke:#9db7e8;stroke-dasharray:5 3}.cp-pre{stroke:#8a96a3;stroke-width:1;stroke-dasharray:2 2}
+.cp-term{cursor:pointer}.cp-term rect{fill:#d9dde0;stroke:#111;stroke-width:1}.cp-term.cp-p24 rect{fill:#ef9a9a}.cp-term.cp-p0 rect{fill:#90caf9}.cp-term.cp-out rect{fill:#ffcc80}
+.cp-term.cp-ai rect{fill:#a5d6a7}.cp-term.cp-spare rect{fill:#8a96a3}.cp-term.sel rect{stroke:#ffd23f;stroke-width:3}.cp-screw{fill:#9aa4ab;stroke:#333;stroke-width:.8}
+.cp-jump{stroke-width:3;fill:none}.cp-j24{stroke:#c62828}.cp-j0{stroke:#1565c0}.cp-warn{fill:#ef4a3f}.cp-warnt{fill:#fff;font:700 10px Inter,system-ui,sans-serif}
+.cp-dev rect{fill:#1f2b35;stroke:#9fb0bd;stroke-width:1.2}.cp-dev.cp-out rect{stroke:#ffab2e}.cp-dev.cp-ana rect{stroke:#36d070}.cp-dev.cp-nowire{opacity:.55}.cp-dev.cp-nowire rect{stroke-dasharray:3 3}
+.cp-wire{cursor:pointer}.cp-hit{fill:none;stroke:transparent;stroke-width:12;pointer-events:stroke}.cp-stubhit{fill:transparent}.cp-halo{fill:none;stroke:#ffd23f;stroke-width:7;opacity:.75;stroke-linecap:round}
+.cp-edge{fill:none;stroke:#e9eef2;stroke-width:3.8;stroke-linecap:round;opacity:.9}.cp-cond{fill:none;stroke-width:2.2;stroke-linecap:round}.cp-ferrule{stroke:#111;stroke-width:1}.cp-end{fill:#0d1317;stroke-width:2}
+.cp-tab{flex:1;overflow:auto;padding:6px}.cp-tab table{width:100%;border-collapse:collapse;font-size:13.5px}.cp-tab th{position:sticky;top:0;background:#141b21;color:var(--y);text-align:left;padding:6px;z-index:1}
+.cp-tab td{padding:4px 6px;vertical-align:middle;border-bottom:1px solid #ffffff10}.cp-tab tr.cp-last td,.cp-tab td[rowspan]{border-bottom:1px solid #ffffff30}.cp-tab td small{display:block;color:var(--mute);font-size:11.5px}
+.cp-tab select{width:100%;min-height:36px;padding:4px 6px;font-size:14px}.cp-tag{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#cfd9e0}.cp-nw td{opacity:.7}
+.cp-sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid #e9eef2aa}
+.cp-selcard{border-color:var(--y);background:#2c2a1b}.cp-io summary{cursor:pointer;color:var(--y);font-weight:700;margin:12px 0 6px}.cp-io td small{color:var(--mute)}
+@media (max-height:520px){#cpln .fp-bar{padding:4px 10px;gap:6px}#cpln .fp-bar b{font-size:18px}#cpln .fp-title{display:none}#cpln .fp-bar button{min-height:34px;padding:3px 8px}#cpln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#cpln .fp-bar{flex-wrap:wrap}#cpln .fp-main{flex-direction:column}#cpln .fp-map{flex:none;height:50vh}#cpln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#cpln .fp-title{display:none}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -778,6 +804,7 @@ body.sppeek .views,body.sppeek .misc,body.sppeek .touchpad,body.sppeek #cross,bo
   <script src="js/piping.js"></script>
   <script src="js/air.js"></script>
   <script src="js/sump.js"></script>
+  <script src="js/panel.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
@@ -800,6 +827,7 @@ body.sppeek .views,body.sppeek .misc,body.sppeek .touchpad,body.sppeek #cross,bo
 <script src="js/pipeplan.js"></script>
 <script src="js/airplan.js"></script>
 <script src="js/sumpplan.js"></script>
+<script src="js/panelplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

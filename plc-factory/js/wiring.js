@@ -159,6 +159,7 @@
   }
   // The circuit for a machine, rebuilt when its I/O list changes (the build bay)
   function net(m) {
+    if (m.panel && P.PANEL) return P.PANEL.net(m); // your own panel (step 6 Part 4): your wires, your parts
     const key = (m.layoutRev || 0) + ':' + Object.keys(m.io || {}).join(',');
     if (!m._net || m._netKey !== key) { m._net = build(m); m._netKey = key; flush(m); }
     return m._net;
@@ -195,7 +196,9 @@
   }
   const powered = m => !m.loto || m.loto.power !== false;
   // PS1's output. No control power (FU1 or FU2 blown on the 480 V side, see power.js) means no 24 V at all.
-  function psuV(m) { const e = elec(m); if (P.power && !P.power.ctrlOK(m)) return 0; return e.psuLow ? (e.dip > 0 ? V_DIP : V_LOW) : V_NOM; }
+  function psuRaw(m) { const e = elec(m); if (P.power && !P.power.ctrlOK(m)) return 0; return e.psuLow ? (e.dip > 0 ? V_DIP : V_LOW) : V_NOM; }
+  // A panel you built (panel.js): its PS1 can be in current limit, below what the supply would give
+  function psuV(m) { const v = psuRaw(m); return m.panel && m._pst && m._pst.V < v ? m._pst.V : v; }
 
   // ---------- Solver: node voltages from conductances (Gaussian elimination) ----------
   // els: [{a, b, g}], fixed: {node: volts}, inject: {node: amps}. Returns {node: volts}; nodes with no path to a fixed node are left out.
@@ -246,7 +249,7 @@
     for (const e of els) {
       const mode = M[e.id];
       let closed = false;
-      if (e.kind === 'dsw') { const lp = e.loop, act = !!st.raw[lp.k]; closed = !ohms && act && (!lp.three || sensorsOn.has(lp)) || (ohms && !lp.three && act); }
+      if (e.kind === 'dsw') { const lp = e.loop, act = !!st.raw[lp.k] !== !!e.inv; closed = !ohms && act && (!lp.three || sensorsOn.has(lp)) || (ohms && !lp.three && act); }
       if (e.kind === 'osw') closed = !ohms && !!st.cmd[e.loop.k];
       if (e.kind === 'sensor' && ohms && mode === 'dead') { /* a dead sensor reads open */ }
       const g = conductance(e, mode, closed, !!(st.inter && st.inter[e.id]));
@@ -326,6 +329,7 @@
   }
   // Inputs as the PLC card sees them. raw[k] = the field device passes current (a made contact, a sensor that sees something).
   function inputs(m, raw, dt) {
+    if (m.panel && P.PANEL) return P.PANEL.inputs(m, raw, dt);
     const e = elec(m); step(m, dt || 0.01);
     raw = held(m, raw);
     const N = net(m); sig(m);
@@ -343,6 +347,7 @@
   }
   // Outputs as they reach the field devices
   function outputs(m, cmd, dt) {
+    if (m.panel && P.PANEL) return P.PANEL.outputs(m, cmd, dt);
     const N = net(m); sig(m);
     const M = modes(m), bus = busState(m, M);
     const out = cmd.map(() => false);
@@ -675,7 +680,7 @@
     return out;
   }
 
-  const api = { loopAt, held, has, cx, breakAt, brokenAt, volts, nodeAt, elId: (m, a, w) => elId(net(m), a, w), LEGACY, devices, classifyIn, classifyOut, LOADS, LOAD_NAME, net, elec, modes, setFault, psuV, powered, solve, inputs, outputs, step, measure, points, pointName, note, nextHint, loopOf, causes, repairs, repair, anyFault, circuitFaults, worthBreaking, symptom, fmtR, inThr, V: { V_NOM, V_LOW, V_DIP, PULL_IN } };
+  const api = { loopAt, held, has, cx, breakAt, brokenAt, volts, nodeAt, elId: (m, a, w) => elId(net(m), a, w), LEGACY, devices, classifyIn, classifyOut, LOADS, LOAD_NAME, LOAD_R, R, SENSOR_MIN, flush, net, elec, modes, setFault, psuV, psuRaw, powered, solve, inputs, outputs, step, measure, points, pointName, note, nextHint, loopOf, causes, repairs, repair, anyFault, circuitFaults, worthBreaking, symptom, fmtR, inThr, V: { V_NOM, V_LOW, V_DIP, PULL_IN } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PLCF = Object.assign(root.PLCF || {}, { wiring: api });
 })(typeof window !== 'undefined' ? window : globalThis);

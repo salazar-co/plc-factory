@@ -450,7 +450,7 @@
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }

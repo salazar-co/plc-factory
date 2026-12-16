@@ -386,6 +386,8 @@
   // many products went past it) and the head (where the bottle was when the valve or chuck opened) for the explanations.
   function benchRun(b, size, opts) {
     const T = b.type, test = TESTS[T], s = bench(b, size), plc = new P.PLC();
+    // with opts.panel the maker's program runs through your own panel's wiring (step 6 Part 4)
+    const PN = P.PANEL || (root.PLCF && root.PLCF.PANEL), pm = opts && opts.panel && PN ? PN.benchMachine(b, opts.panel) : null;
     plc.load(vendorProgram(b));
     const script = test.script.slice(); let si = 0;
     const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' };
@@ -397,9 +399,10 @@
     for (let i = 0; i < n; i++) {
       const t = i / 100;
       while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) s[keys[k]] = st.set[k]; if (st.prop) Object.assign(s, st.prop); }
-      plc.setInputs(P.sfPad(s.inputs(), s)); plc.setAnalog(P.lx.ai(s));
+      const raw = P.sfPad(s.inputs(), s), ma = P.lx.ai(s);
+      plc.setInputs(pm ? PN.inputs(pm, raw, 0.01) : raw); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
       plc.scan(10);
-      s.applyOutputs(plc.O); s.setAO(plc.AO); s.step(0.01);
+      s.applyOutputs(pm ? PN.outputs(pm, plc.O, 0.01) : plc.O); s.setAO(plc.AO); s.step(0.01);
       // sensors: rising edges and products going past
       for (const d of sens) {
         const on = s.build.state(s, d); if (on && !mon.prev[d.id]) mon.edges[d.id] = (mon.edges[d.id] || 0) + 1; mon.prev[d.id] = on;
@@ -430,6 +433,7 @@
     for (let k = 1; k < mon.outT.length; k++) { const a = mon.outT[k - 1], c = mon.outT[k]; if (!(test.holds || []).some(([h0, h1]) => a < h1 && c > h0)) { nOut++; tOut += c - a; } }
     const perMin = tOut > 0 ? nOut / tOut * 60 * (test.per || 1) : 0;
     const run = { size, name: (T === 'palletizer' ? 'Cases of ' : '') + SZ[size] + ' bottles', pass, lines, why: pass ? [] : explain(b, s, mon, size), note: test.note ? test.note(s) : '', perMin, frames: mon.frames, seconds: test.seconds };
+    if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.concat(run.why); }
     return run;
   }
   // A replay frame: the products on the bench (x along the frame, what they are), the outputs, the devices' lights
@@ -537,7 +541,7 @@
 
   const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, H0, X0, X1, HMIN, HMAX, SZ,
     startBuild, makerBuild, normBuild, keyOf, runtime, seesItem, verdict, sizesOf, stopAt, queue, measure, rejectBit, vendorProgram, ioFor,
-    price, money, cm, fmtM, bench, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };
+    price, money, cm, fmtM, bench, benchRun, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };
   if (root.PLCF) root.PLCF.MK = MK;
   if (typeof module !== 'undefined' && module.exports) module.exports = { MK };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -12,6 +12,8 @@
 
   // ---------- Devices from the I/O map (the same circuit the meter reads: wiring.js) ----------
   const WR = P.wiring, devices = m => WR.devices(m);
+  // The 24 V parts: your own panel's (step 6 Part 4), else the machine maker's
+  const rat = m => { const PN = P.PANEL, s = m && m.panel; return { psu: '24 V DC ' + (s && PN && PN.PSU[s.psu] ? PN.fmtA(PN.PSU[s.psu].A) : '5 A'), f2: s && s.f2 && PN ? PN.fmtA(s.f2) : '2 A', f3: s && s.f3 && PN ? PN.fmtA(s.f3) : '4 A' }; };
   const SF = () => P.safety, hasSF = m => !!(SF() && m && SF().has(m)), NS = m => hasSF(m) ? 4 : 3;
 
   // ---------- Drawing helpers ----------
@@ -150,7 +152,7 @@
       s += T(tx - 8, 403, 'X1', { s: 9.5, a: 'end' }) + tp(tx, 406, 'pw:X1', { r: 3.6, mx: -8, ma: 'end', my: 14 }) + tp(tx + 24, 406, 'pw:X2', { r: 3.6, mx: 8, my: 14 }) + T(tx + 30, 401, 'X2', { s: 9.5 });
       s += L(tx + 24, 412, tx + 84, 412) + dot(tx + 24, 412) + ground(tx + 84, 412) + tp(tx + 84, 412, 'pw:PE', { r: 3.6, mx: 8, my: -4 }) + T(tx + 96, 432, 'PE', { s: 10, w: 1 });
     }
-    s += Rc(tx - 16, 420, 74, 56, { f: '#fff' }) + T(tx + 21, 442, 'PS1', { a: 'middle', w: 1 }) + T(tx + 21, 458, '24 V DC 5 A', { a: 'middle', s: 10 });
+    s += Rc(tx - 16, 420, 74, 56, { f: '#fff' }) + T(tx + 21, 442, 'PS1', { a: 'middle', w: 1 }) + T(tx + 21, 458, rat(m).psu, { a: 'middle', s: 10 });
     s += L(tx, 476, tx, 600) + L(tx + 36, 476, tx + 36, 620) + `<g data-p="psu" class="hot">` + Rc(tx - 16, 420, 74, 56, { f: 'transparent', c: 'transparent' }) + '</g>';
     s += T(tx - 6, 492, '+', { s: 12, w: 1, a: 'end' }) + T(tx + 42, 492, '−', { s: 12, w: 1 }) + TP(m, tx, 498, 'PS+', { mx: -8, ma: 'end' }) + TP(m, tx + 36, 498, '0V');
     s += L(tx, 600, tx - 20, 600) + L(tx + 36, 620, tx - 20, 620) + T(tx - 24, 604, '+24V  TO 200 (SH 2), 300 (SH 3)', { s: 10.5, w: 1, a: 'end' }) + T(tx - 24, 624, '0V  (DC COM)  TO SH 2, SH 3', { s: 10.5, w: 1, a: 'end' });
@@ -163,7 +165,7 @@
     let s = sheetFrame(m, 2, NS(m), 'PLC INPUTS  LOCAL SLOT 1');
     const rows = D.I, y0 = 160, ach = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)), rowH = Math.min(56, (ach.length ? 450 - 70 * ach.length : 450) / Math.max(1, rows.length)), mx = 760;
     s += T(70, 54, '+24V DC', { w: 1 }) + T(70, 70, 'FROM PS1 (SH 1)', { s: 10 }) + lineNo(y0 - 46, 200);
-    s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  2 A', { s: 10 }) + TP(m, 90, 88, 'F2:L', { mx: -8, ma: 'end' }) + TP(m, 90, 126, '200', { mx: -8, ma: 'end' });
+    s += L(90, 76, 90, 96) + Rc(84, 96, 12, 22, { f: '#fff' }) + T(104, 112, 'F2  ' + rat(m).f2, { s: 10 }) + TP(m, 90, 88, 'F2:L', { mx: -8, ma: 'end' }) + TP(m, 90, 126, '200', { mx: -8, ma: 'end' });
     s += L(90, 118, 90, y0 + rowH * (rows.length - 1)) + wireNo(108, y0 - 22, 200);
     s += Rc(mx, y0 - 30, 110, rowH * rows.length + 50, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 38, '5069-IB16  SLOT 1', { a: 'middle', w: 1, s: 11 }) + T(mx + 55, y0 - 54, '16 PT SINKING', { a: 'middle', s: 10 }) + T(mx + 118, y0 - 38, 'ALIAS FOR', { s: 9.5 }) + T(mx + 228, y0 - 38, 'TAG', { s: 9.5 });
     rows.forEach((d, i) => {
@@ -211,7 +213,7 @@
   function outputSheet(m, D, hl, marks) {
     let s = sheetFrame(m, 3, NS(m), 'PLC OUTPUTS  LOCAL SLOT 2');
     const rows = D.O, rowH = Math.min(52, 520 / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
-    s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  4 A', { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
+    s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  ' + rat(m).f3, { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
     s += TP(m, mx + 55, 72, 'F3:L', { mx: -8, ma: 'end' }) + TP(m, mx + 55, 106, '300', { mx: -8, ma: 'end' }) + TP(m, mx + 75, y0 - 40, 'VDC', { my: -6 });
     s += lineNo(y0 - 50, 300) + T(mx + 40, y0 - 46, '300', { s: 10.5, a: 'end' });
     s += Rc(mx, y0 - 40, 110, rowH * rows.length + 30, { f: '#eef1f4', w: 2 }) + T(mx + 55, y0 - 22, '5069-OB16  SLOT 2', { a: 'middle', w: 1, s: 11 }) + T(mx - 6, y0 - 22, 'Local:2:O.', { a: 'end', s: 9.5 }) + T(mx + 55, y0 - 8, 'VDC', { a: 'middle', s: 10 });

@@ -23,7 +23,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, sump, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, sump, panel, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -917,6 +917,114 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  sump       tap to place, suggested, drag the pit, LEAD float up and down in the section, 3D look, test ${tested && tested.last.pass ? 'passed' : '?'}, in service, hose and HOA in the hall${hall && hall.cyc ? ` (${hall.cyc.starts} pump starts)` : ''}, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // your control panels (Part 4a): the filler's panel from the maker's drawing, a wire on the wrong terminal by tapping, the failed
+  // I/O checkout, the wiring table, a passed test, Put it in service, the line runs on it, the prints, out of service
+  if (part('panel')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const S = () => p.evaluate(() => { const s = PLCF.panelPlan.state(); return { open: PLCF.panelPlan.isOpen(), type: s.type, view: s.view, sel: s.sel, w: Object.assign({}, s.sys.w), f2: s.sys.f2, status: document.querySelector('#cp-status').textContent, last: s.last ? { pass: s.last.pass, rows: s.last.checkout.rows.filter(r => !r.ok).map(r => r.text), runs: s.last.runs.map(r => r.pass) } : null }; });
+    // a tap on a part of the drawing, where it is on screen
+    const tapAt = sel => p.evaluate(sel => { const g = document.querySelector(sel), r = g.getBoundingClientRect(); for (const t of ['pointerdown', 'pointerup']) g.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, pointerId: 1, pointerType: 'mouse' })); }, sel);
+    const waitTest = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.panelPlan.state().testing)) break; } await p.waitForTimeout(200); };
+    let s0 = null, maker = null, wrong = null, failed = null, table = null, passed = null;
+    await step('wire the machines', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-wire'); await p.waitForTimeout(500);
+      s0 = await S();
+      await p.selectOption('#cp-mach', 'filler'); await p.waitForTimeout(300);
+      await p.click('#cp-start'); await p.waitForTimeout(400);
+      maker = await S();
+      await p.screenshot({ path: path.join(OUT, 'panel-maker.png') });
+      // tap PE1's black wire, then X1-5: the eye's signal on the next machine's handshake terminal
+      await tapAt('[data-w="PE_FILL:o"] .cp-stubhit'); await p.waitForTimeout(200);
+      const picked = (await S()).sel;
+      await tapAt('[data-t="X5"] rect'); await p.waitForTimeout(300);
+      wrong = await S(); wrong.picked = picked; wrong.badge = await p.evaluate(() => document.querySelectorAll('#cp-svg .cp-warn').length);
+      await p.screenshot({ path: path.join(OUT, 'panel-wrong.png') });
+      await p.click('#cp-test'); await waitTest();
+      failed = await S();
+      await p.screenshot({ path: path.join(OUT, 'panel-failed.png') });
+      // the wiring table: back on X1-3, and F2 down to 1 A
+      await p.click('[data-view=table]'); await p.waitForTimeout(300);
+      await p.selectOption('[data-ws="PE_FILL:o"]', 'X3'); await p.waitForTimeout(300);
+      await p.click('#cp-side [data-f2="1"]'); await p.waitForTimeout(300);
+      table = await S();
+      await p.screenshot({ path: path.join(OUT, 'panel-table.png') });
+      await p.click('#cp-test'); await waitTest();
+      passed = await S();
+      await p.evaluate(() => { const h = document.querySelector('#cp-results'); if (h) h.scrollIntoView(); }); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'panel-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'panel-phone-table.png') });
+      await p.click('[data-view=panel]'); await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'panel-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.type !== 'unscrambler' || Object.keys(s0.w).length || !/check/.test(s0.status)) notes.push('the planner did not open empty on the first machine: ' + JSON.stringify(s0));
+    if (!maker || maker.type !== 'filler' || Object.keys(maker.w).length !== 25 || !/Ready to test/.test(maker.status)) notes.push('the maker\'s drawing: ' + JSON.stringify(maker && { n: Object.keys(maker.w).length, status: maker.status }));
+    if (!wrong || wrong.picked !== 'PE_FILL:o' || wrong.w['PE_FILL:o'] !== 'X5' || wrong.sel || wrong.badge !== 1) notes.push('tap a wire, tap a terminal: ' + JSON.stringify(wrong && { picked: wrong.picked, to: wrong.w['PE_FILL:o'], badge: wrong.badge }));
+    if (!failed || !failed.last || failed.last.pass || !failed.last.rows.some(t => /DS_READY \(Pt07\) change instead/.test(t)) || failed.last.runs.length) notes.push('the failed test: ' + JSON.stringify(failed && failed.last));
+    if (!table || table.w['PE_FILL:o'] !== 'X3' || table.f2 !== 1) notes.push('the wiring table: ' + JSON.stringify(table && { to: table.w['PE_FILL:o'], f2: table.f2 }));
+    if (!passed || !passed.last || !passed.last.pass || !passed.last.runs.length || !passed.last.runs.every(Boolean) || !/Passed its test/.test(passed.status)) notes.push('the passed test: ' + JSON.stringify(passed && { last: passed.last, status: passed.status }));
+    // Put it in service: the game reloads with the filler on your panel
+    const seen = new Set();
+    await step('put the panel in service', async () => {
+      await p.click('#cp-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /runs on your control panel now/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /runs on your control panel now: PS1 5 A, F2 1 A, F3 4 A/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('the line on your panel', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.evaluate(() => PLCF.hmi.close());
+      // the line starts in the game's own loop: wait for it before fast-forwarding
+      for (let k = 0; k < 25; k++) { if (await p.evaluate(() => PLCF.game.LINE.stats.start != null)) break; await p.waitForTimeout(200); }
+      live = await p.evaluate(() => {
+        const G = PLCF.game, M = G.MACHINES, F = PLCF.faults, m = M.find(x => x.st === 'filler');
+        for (let i = 0; i < 9000; i++) for (const x of M) { x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(F.elecAI(x, PLCF.lx.ai(x.sim))); x.plc.scan(10); x.sim.applyOutputs(F.elecOut(x, x.plc.out(), 0.01)); x.sim.setAO(x.plc.AO); x.sim.step(0.01); }
+        for (const x of M) x.sim.events.length = 0;
+        return { panel: !!m.panel, f2: m.panel && m.panel.f2, others: M.filter(x => x.panel).length, made: G.LINE.stats.made, ro: (G.readout(m).find(r => r[0] === 'Control panel') || [])[1], row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Machine panels') || [])[1], v: PLCF.wiring.measure(m, '200', '0V', 'V').text };
+      });
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(x => x.st === 'filler'))); await p.waitForTimeout(500);
+      live.print = await p.evaluate(() => /F2\s+1 A/.test(document.querySelector('#prints').textContent));
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!live || !live.panel || live.f2 !== 1 || live.others !== 1 || !(live.made > 10) || live.ro !== 'Wired by you' || live.row !== '1 of 7 wired by you, the rest by the machine maker' || live.v !== '24.1 V DC' || !live.print) notes.push('the line on your panel: ' + JSON.stringify(live));
+    let after = null;
+    await step('take the panel out of service', async () => {
+      await p.evaluate(() => PLCF.panelPlan.open('filler')); await p.waitForTimeout(400);
+      const st = await p.evaluate(() => document.querySelector('#cp-status').textContent);
+      if (!/In service/.test(st)) notes.push('panel planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#cp-uninst').click(); document.querySelector('#cp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.find(x => x.st === 'filler').panel))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ panel: !!PLCF.game.MACHINES.find(x => x.st === 'filler').panel, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Machine panels') || [])[1] }));
+    });
+    if (!after || after.panel || after.row !== 'The machine maker\'s (1 of yours planned)') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.panelPlan.isOpen() }));
+      if (c.n || c.job || c.open) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  panel      the filler's panel from the maker's drawing, a wire tapped onto X1-5 and the failed checkout, the wiring table, test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service${live ? ` (the line made ${live.made} bottles on it)` : ''}, its prints, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

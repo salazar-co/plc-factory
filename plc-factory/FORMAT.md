@@ -337,6 +337,55 @@ the filler's events. `rt.read('SP-301')` gives the level, alarm and floats, `rt.
 in service a contractor's temporary pump keeps the pit down. The product system treats a pit in service as in its way. The
 HUD row "Floor sump" comes from `SUMP.row(f)`.
 
+### Your control panels (Part 4a)
+
+Each bottling machine's control panel can be your own (`js/panel.js`, DOM-free, `PLCF.PANEL`; the planner is
+`js/panelplan.js`, `PLCF.panelPlan`, opened by "Wire the machines" on the job panel). The I/O list stays the machine
+maker's (`BOTTLE.ioFor`, or `MK.ioFor` of your installed build), so the maker's program runs unchanged: your own I/O list
+comes with Part 5. The panel shop has wired each X1 terminal to its card point (numbered as on the prints: inputs in
+point order from X1-1, then the outputs; an HMI bit keeps its number as a spare terminal).
+
+A panel, saved per machine type in `save.factory.panels[type] = { draft, installed, at, test }`:
+
+```json
+{ "v": 1, "type": "filler", "psu": "p50", "f2": 2, "f3": 4, "ai": { "0": "mA" },
+  "dev": { "PE_FILL": "pnp", "START_PB": "no", "STOP_PB": "nc" },
+  "w": { "PE_FILL:p": "24", "PE_FILL:n": "0", "PE_FILL:o": "X3", "CONV:a": "X7", "CONV:b": "0", "WEIGHT:+": "24", "WEIGHT:-": "AI0" } }
+```
+
+- `psu`: PS1, one of `p06` `p13` `p25` `p50` `p100` (0.63 to 10 A); `f2`, `f3`: the fuses in amps (0.5, 1, 2, 4, 6, 10);
+  null until fitted (an empty fuse holder is an open circuit).
+- `dev`: a 3-wire sensor's output (`pnp` or `npn`; a new one is PNP) and a pushbutton's contact block (`no` or `nc`; a new
+  one is NO). `ai`: an IF8 channel's set-up, `mA` (4-20 mA) or `V` (0-10 V).
+- `w`: where each field wire is landed, by `TAG:wire`. Wires: a 3-wire sensor `p` (brown), `n` (blue), `o` (black); a
+  contact `p` (+24 V side) and `o` (to the input); a coil or light `a` (A1, from the output) and `b` (A2, to 0 V); the
+  transmitter `+` and `-`. Terminals: `24` (the +24 V row, wire 200 after F2), `0` (the 0 V row), `X1`..`Xn`, `AI0`..`AI7`.
+  A wire not in `w` is not landed.
+- `PANEL.normSys(p, type)` cleans one up (unknown parts, tags, wires and terminals dropped, keys sorted), `keyOf` is its
+  key, `suggest(f, type)` the machine maker's drawing, `empty(type)` nothing fitted.
+
+The circuit (`PANEL.net(m)` for a machine with `m.panel`; `wiring.js` `net`, `inputs` and `outputs` hand over to it) has
+the same node and part ids as `wiring.js`'s, with each field cable ending wherever you landed it (or on a loose end
+`L:k~`). Each scan it is cut at the buses (wire 200, the output card's VDC, 0 V, the input card's COM), each piece solved on
+its own with the buses held, and the answer remembered by its switch states. A pushbutton's contact block flips its
+contact (`inv`), an NPN sensor switches its black wire to 0 V, an LED segment passes no current backwards, a sensor needs
+10 V across brown and blue, a coil pulls in at 16 V either way round. A point whose job has no device on your build
+passes its signal straight through, as the maker's panel does. PS1 limits its current: above its rating its voltage falls
+to rating x the load's resistance (`m._pst.V`, which `wiring.psuV` reports). A fuse blows above 1.5 x its rating for
+0.3 s or 1.1 x for 10 s (`m.elec.f2`/`f3`, as for any blown fuse). `PANEL.ai(m, mA)` is what the IF8 reads: a
+transmitter needs + on the +24 V row and − on a current input; on a 0-10 V channel it reads 10.5. `faults.elecAI` routes
+the line's analog through it.
+
+The test (`PANEL.commission(f, type, sys)`): the checks (PS1 at least 1.25 x everything on at once, the controller,
+cards and HMI being 0.8 A; each fuse at least 1.25 x its load and no bigger than its wire, 4 A for F2's 22 AWG cordsets
+and 7 A for F3's 18 AWG wiring; every wire landed; one wire per X1 or AI terminal), the I/O checkout (switch on; each
+input operated on its own and each output forced on its own, with what the PLC saw and why, against the maker's drawing),
+then `MK.benchRun` with `{ panel }` for each bottle size. Its key is `keyOf(sys)` plus `ioKey(f, type)`, the machine's
+devices and their wires. Put it in service (`PANEL.install`) needs a passed test; `at` keeps the machine it was tested
+on. `factory.js` `machines()` calls `PANEL.attach(M, f)` after the builds: a machine gets `m.panel` while `at` matches
+its machine (a rebuilt machine with other devices puts it out of service). The prints draw your PS1, F2 and F3. The HUD
+row "Machine panels" comes from `PANEL.row(f)`; the machine readout says whose panel it has.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

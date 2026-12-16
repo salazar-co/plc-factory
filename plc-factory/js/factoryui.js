@@ -41,6 +41,7 @@
     else if (/^(av|cm):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
     else if (/^sh:/.test(action) && P.sumpHall) P.sumpHall.press(action);
     else if (action === 'sump' && P.sumpPlan) P.sumpPlan.open();
+    else if (action === 'wire' && P.panelPlan) P.panelPlan.open();
   }
   const bar = (tag, title) => `<div class="fc-bar"><b>${tag}</b><span>${esc(title)}</span><span class="sp"></span><button id="fc-close" class="primary">Close</button></div>`;
 
@@ -61,7 +62,7 @@
       <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
       <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
       <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
-      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}${job && job.layout && P.airPlan ? '<button id="fc-air">Pipe the air</button>' : ''}${job && job.layout && P.sumpPlan ? '<button id="fc-sump">Drain the floor</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}${job && job.layout && P.airPlan ? '<button id="fc-air">Pipe the air</button>' : ''}${job && job.layout && P.sumpPlan ? '<button id="fc-sump">Drain the floor</button>' : ''}${job && P.panelPlan ? '<button id="fc-wire">Wire the machines</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
     </div></div>`;
   }
   function bindJob() {
@@ -80,6 +81,7 @@
     const pp = $('#fc-pipe'); if (pp) pp.onclick = () => { close(); P.pipePlan.open(); };
     const pa = $('#fc-air'); if (pa) pa.onclick = () => { close(); P.airPlan.open(); };
     const ps = $('#fc-sump'); if (ps) ps.onclick = () => { close(); P.sumpPlan.open(); };
+    const pw = $('#fc-wire'); if (pw) pw.onclick = () => { close(); P.panelPlan.open(); };
     const c = $('#fc-clear');
     if (c) c.onclick = () => {
       const g = G(), onFloor = g.MACHINES.length > 0;

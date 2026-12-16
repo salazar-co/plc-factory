@@ -24,6 +24,7 @@ Object.assign(P, r('machinekit.js')); // step 6 part 2: the machines you build (
 Object.assign(P, r('piping.js')); // step 6 part 3: the product piping (tank, pumps, pipes, valves, instruments, flow model)
 Object.assign(P, r('air.js')); // step 6 part 3b: your compressed air (compressors, receiver, dryer, header, drops)
 Object.assign(P, r('sump.js')); // step 6 part 3c: your floor sump (trench, pit, duplex drain pumps on floats)
+Object.assign(P, r('panel.js')); // step 6 part 4a: your machines' control panels (24 V supply, fuses, every field wire)
 // factory.js looks the plant modules up at run time on PLCF, as in the browser (its stand-in machines are the bottling plant's)
 Object.assign(globalThis.PLCF, P);
 
