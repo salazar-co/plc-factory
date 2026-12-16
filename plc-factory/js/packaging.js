@@ -66,6 +66,7 @@
     }
     move(dt) {
       this.t += dt;
+      if (this.air) this.air.step(dt, this); // your compressed air (step 6 Part 3b): the receiver and each machine's pressure
       this.feed(dt);
       const belt = this.items.filter(b => b.state === 'belt').sort((a, b) => b.x - a.x);
       let ahead = null;
@@ -114,7 +115,9 @@
     get loc() { return this.x0; }
     lx(x) { return this.x0 + x; }
     once(key, cond, msg) { if (cond && !this._ev[key]) { this._ev[key] = true; this.events.push(msg); } if (!cond) this._ev[key] = false; }
-    hasAir() { return !this.dumped && !this.sfDump; } // sfDump: the safety dump valve YS1 has vented the air (safety circuit open)
+    hasAir() { return !this.dumped && !this.sfDump && (!this.line.air || this.line.air.bar(this.idx) >= 3); } // sfDump: the safety dump valve YS1 has vented the air (safety circuit open)
+    // the air pressure at the machine, bar: from your compressed air system (step 6 Part 3b), else the plant's steady 6 bar
+    airBar() { return this.dumped || this.sfDump ? 0 : this.line.air ? this.line.air.bar(this.idx) : 6; }
     next() { return this.line.stations[this.idx + 1] || null; }
     prev() { return this.line.stations[this.idx - 1] || null; }
     dsReady() { const n = this.next(); return n ? n.readyOut : !this.dsHold; }

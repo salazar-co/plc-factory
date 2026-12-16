@@ -22,7 +22,7 @@
     if (v === 'job') draft = Object.assign(F.defaults(), (G() && G().save.factory) || {}); // edit a copy until Save
     el.hidden = false; document.body.classList.add('facopen');
     render();
-    clearInterval(timer); timer = v === 'msb' ? setInterval(live, 500) : null;
+    clearInterval(timer); timer = v === 'msb' || v === 'air' ? setInterval(live, 500) : null;
     const f = el.querySelector('#fc-close'); if (f) f.focus();
   }
   function close() { el.hidden = true; document.body.classList.remove('facopen'); clearInterval(timer); timer = null; view = null; draft = null; }
@@ -36,7 +36,9 @@
     else if (action === 'plan' && P.factoryPlan) P.factoryPlan.open();
     else if (action === 'build' && P.machineBuilder) P.machineBuilder.open();
     else if (action === 'pipe' && P.pipePlan) P.pipePlan.open();
+    else if (action === 'air' && P.airPlan) P.airPlan.open();
     else if (/^(pv|hoa|tank):/.test(action) && P.pipeHall) P.pipeHall.press(action);
+    else if (/^(av|cm):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
   }
   const bar = (tag, title) => `<div class="fc-bar"><b>${tag}</b><span>${esc(title)}</span><span class="sp"></span><button id="fc-close" class="primary">Close</button></div>`;
 
@@ -57,7 +59,7 @@
       <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
       <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
       <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
-      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}${job && job.layout && P.airPlan ? '<button id="fc-air">Pipe the air</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
     </div></div>`;
   }
   function bindJob() {
@@ -74,6 +76,7 @@
     const pl = $('#fc-plan'); if (pl) pl.onclick = () => { close(); P.factoryPlan.open(); };
     const bm = $('#fc-build'); if (bm) bm.onclick = () => { close(); P.machineBuilder.open(); };
     const pp = $('#fc-pipe'); if (pp) pp.onclick = () => { close(); P.pipePlan.open(); };
+    const pa = $('#fc-air'); if (pa) pa.onclick = () => { close(); P.airPlan.open(); };
     const c = $('#fc-clear');
     if (c) c.onclick = () => {
       const g = G(), onFloor = g.MACHINES.length > 0;
@@ -107,7 +110,11 @@
       <span><small>kW</small> ${r.kw.toFixed(1)}</span><span><small>PF</small> ${r.pf === null ? '---' : r.pf.toFixed(2)}</span><span><small>Hz</small> ${r.hz.toFixed(2)}</span>
     </div><p class="help">Voltage unbalance ${r.unbalance.toFixed(2)} %. Motors want it under 1 %.</p>`;
   }
-  function live() { if (!isOpen() || view !== 'msb') return; const b = $('#fc-meter'); if (b) b.innerHTML = meterHTML(); }
+  function live() {
+    if (!isOpen()) return;
+    if (view === 'msb') { const b = $('#fc-meter'); if (b) b.innerHTML = meterHTML(); }
+    if (view === 'air') { const b = $('#fc-airlive'), rt = G().LINE && G().LINE.air; if (b && rt) b.innerHTML = airLive(rt); }
+  }
   function arcHTML() {
     const A = M.arc;
     return `<div class="fc-arc" role="img" aria-label="Arc flash label"><div class="hd">WARNING</div><div class="t">Arc Flash and Shock Hazard<br><small>Appropriate PPE required</small></div>
@@ -156,15 +163,29 @@
   }
 
   // ---------- The compressor room ----------
+  // Empty until your air is in service (Part 3b): then what the compressors are doing, the receiver, and the air at each machine
+  function airLive(rt) {
+    const A = P.AIR, R = rt.read('R-1'), st = c => c.mode === 'off' ? 'OFF' : c.trip ? 'TRIPPED' : c.state === 'load' || c.state === 'run' ? `making air, ${c.kw.toFixed(1)} kW` : c.state === 'unload' ? `unloaded, ${c.kw.toFixed(1)} kW` : 'stopped (Auto)';
+    return `<div class="fc-meter"><span><small>R-1 receiver</small> ${R.p.toFixed(2)} bar</span><span><small>The line draws</small> ${A.fls(rt.demand())}</span>${rt.pl.cs.map(c => `<span><small>${c.id}</small> ${esc(st(c))}</span>`).join('')}</div>
+      <table class="fc-feed"><thead><tr><th>Machine</th><th>At the machine</th><th>Into its regulator</th></tr></thead><tbody>${rt.users.map(s => `<tr><td>${esc(s.u.kind === 'mach' ? s.u.name : s.u.id)}</td><td>${s.p.toFixed(2)} bar</td><td>${s.pin.toFixed(2)} bar</td></tr>`).join('')}</tbody></table>`;
+  }
   function airHTML() {
+    const g = G(), f = g.save.factory, A = P.AIR, rt = g.LINE && g.LINE.air, row = A && f && f.layout ? A.row(f) : null, plan = f && f.layout && P.airPlan;
+    if (rt) return bar('AIR', 'Compressor room') + `<div class="fc-body"><div class="fc-in">
+      <p class="fc-lead">Your compressed air is in service: ${esc(rt.pl.cs.map(c => c.id + ', ' + c.d.name.toLowerCase() + ', ' + c.d.spec).join('; '))}.</p>
+      <div id="fc-airlive">${airLive(rt)}</div>
+      <div class="fc-acts">${rt.pl.cs.map(c => `<button data-cm="${c.id}">${c.id}: switch to ${c.mode === 'auto' ? 'OFF' : 'AUTO'}</button>`).join('')}${plan ? '<span class="sp"></span><button id="fc-airplan">Change the air plan</button>' : ''}</div>
+      <h3>In the hall</h3><p>Each compressor's Auto/Off switch is on its panel. The ball valve at the top of each drop shuts that machine's air: lock it shut before you work on the drop, and the machine's dump valve vents what is left in it.</p>
+    </div></div>`;
     return bar('AIR', 'Compressor room') + `<div class="fc-body"><div class="fc-in">
-      <p class="fc-lead">Empty, for now. The pads are poured and the air header is capped.</p>
+      <p class="fc-lead">${row && row[1] !== 'Not piped yet: a rented compressor outside feeds the line' ? 'Your air plan: ' + esc(row[1]).replace(/^./, c => c.toLowerCase()) + '. Until it is in service, a rented compressor outside feeds the line.' : 'Empty, for now. The pads are poured and the air header is capped. A rented compressor outside feeds the line until you put your own air in service.'}</p>
       <table class="fc-feed"><thead><tr><th>Pad</th><th>For</th></tr></thead><tbody>
         <tr><td>C-1, C-2</td><td>Two air compressors: one runs and one stands by, or both run at the peak</td></tr>
         <tr><td>R-1</td><td>The air receiver tank: it stores air, so the compressors don't start and stop all the time</td></tr>
         <tr><td>D-1</td><td>The air dryer: it takes the water out of the air before it gets to valves and cylinders</td></tr></tbody></table>
       <h3>The air header</h3><p>The blue pipe up high is the header that will carry air to the line. It is capped where it comes out of the room, and its isolation valve is closed: the lever is across the pipe.</p>
       <h3>When you pipe the factory</h3><p>You add up the air your machines use, pick the compressors and size the receiver, then run the header and a drop to each machine. Leaks, a wet dryer and low pressure then turn into breakdowns on your shifts.</p>
+      ${plan ? `<div class="fc-acts"><button class="primary" id="fc-airplan">${A.draft(f) ? 'Open your air plan' : 'Plan the compressed air'}</button></div>` : '<p class="help">Plan and build your line first: the air header runs to its machines.</p>'}
     </div></div>`;
   }
 
@@ -173,6 +194,10 @@
     el.innerHTML = view === 'job' ? jobHTML() : view === 'msb' ? msbHTML() : airHTML();
     $('#fc-close').onclick = close;
     if (view === 'job') bindJob();
+    if (view === 'air') {
+      const b = $('#fc-airplan'); if (b) b.onclick = () => { close(); P.airPlan.open(); };
+      el.querySelectorAll('[data-cm]').forEach(x => x.onclick = () => { if (P.airHall) P.airHall.press('cm:' + x.dataset.cm); render(); });
+    }
   }
 
   P.factoryUI = { open, close, isOpen, press, view: () => view, refresh: changed };

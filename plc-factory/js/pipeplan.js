@@ -42,6 +42,7 @@
     if (P.factoryUI && P.factoryUI.isOpen()) P.factoryUI.close();
     if (P.factoryPlan && P.factoryPlan.isOpen()) P.factoryPlan.close();
     if (P.machineBuilder && P.machineBuilder.isOpen()) P.machineBuilder.close();
+    if (P.airPlan && P.airPlan.isOpen()) P.airPlan.close();
     if (document.body.classList.contains('term') && g.closeTerm) g.closeTerm();
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     C = PI.checks(S, ctx); vb = fitBox();
@@ -651,7 +652,7 @@
 
   // ---------- Input ----------
   function shell() {
-    return `<div class="fp-bar"><b>PIPE</b><span class="fp-title">${esc(job().name)}: pipe the product to the filler</span><span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
+    return `<div class="fp-bar"><b>PIPE</b><span class="fp-title">${esc(job().name)}: pipe the product to the filler</span>${P.airPlan ? '<span class="pp-views"><button data-sys="product" aria-pressed="true">Product</button><button data-sys="air" aria-pressed="false">Air</button></span>' : ''}<span class="pp-views"><button data-view="plan">Plan</button><button data-view="pid">P&amp;ID</button></span><span class="sp"></span>
       <button id="pp-status" class="fp-status"></button><button id="pp-test" class="primary">Test it</button><button id="pp-install">Put it in service</button><button id="pp-3d">See it in 3D</button><button id="pp-close">Close</button></div>
       <div class="fp-main"><div class="fp-map pp-map">${view === 'plan' ? `<svg id="pp-svg" viewBox="${vb.map(n3).join(' ')}" preserveAspectRatio="xMidYMid meet" role="application" aria-label="Floor plan round your line, seen from above, with the door at the bottom. Drag a tank or pump to move it, a valve along its pipe, or the floor to look round." tabindex="0">
         <defs><marker id="pp-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#56626c"/></marker></defs>
@@ -665,6 +666,7 @@
     $('#pp-close').onclick = close; $('#pp-test').onclick = test; $('#pp-install').onclick = install; $('#pp-3d').onclick = look3D;
     $('#pp-status').onclick = () => { const c = $('#pp-results') || $('#pp-side .fp-checks'); if (c) c.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
     el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+    el.querySelectorAll('[data-sys]').forEach(b => b.onclick = () => { if (b.dataset.sys === 'air' && P.airPlan) { close(); P.airPlan.open(); } });
     el.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => { const z = b.dataset.zoom; if (z === 'fit') { vb = fitBox(); setVB(); } else if (z === 'hall') { vb = FULL.slice(); setVB(); } else zoom(+z); });
     const pid = $('#pp-pid');
     if (pid) pid.addEventListener('click', e => { const g = e.target.closest('[data-sel]'); if (!g) return; const [k, id] = g.dataset.sel.split(':'); sel = { k, id }; conn = null; update(); });

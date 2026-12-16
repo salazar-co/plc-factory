@@ -191,8 +191,9 @@
     const host = r => ['a', 'b'].map(k => r[k] && r[k].run).filter(Boolean);
     const byId = {}; out.runs.forEach(r => { byId[r.id] = r; });
     for (const r of out.runs) {
-      const seen = new Set([r.id]); let q = host(r).slice(), bad = false;
-      while (q.length && !bad) { const h = q.pop(); if (seen.has(h)) { bad = true; break; } seen.add(h); q.push(...host(byId[h])); }
+      // a circle: following the hosts leads back to this run (two tees on one host is fine: that is a loop of pipe)
+      const seen = new Set(); let q = host(r).slice(), bad = false;
+      while (q.length) { const h = q.pop(); if (h === r.id) { bad = true; break; } if (seen.has(h)) continue; seen.add(h); q.push(...host(byId[h])); }
       if (bad) for (const k of ['a', 'b']) if (r[k] && r[k].run) r[k] = null;
     }
     return out;
@@ -1012,6 +1013,7 @@
   function normSave(f) {
     const src = f && f.pipes; if (!src || typeof src !== 'object') { if (f) delete f.pipes; return f; }
     const o = {}, s = src.product;
+    if (src.air && typeof src.air === 'object') o.air = src.air; // the compressed air system (air.js cleans it up)
     if (s && typeof s === 'object') {
       const p = {}, d = normSys(s.draft), i = normSys(s.installed), t = s.test;
       if (d) p.draft = d; if (i) p.installed = i;

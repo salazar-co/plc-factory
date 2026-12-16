@@ -47,7 +47,8 @@
         if (O[1] && air) s.feedT += dt;
         const drop = s.hx(0.6); // where the unscrambler puts the bottles on the belt
         const clear = !L.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(drop)) < B.L + 0.02);
-        if (O[1] && air && s.hopper > 0 && s.feedT >= 0.75 && (clear || !s.v)) { // the star wheel waits for a gap on a moving belt
+        const cyc = s.line.air ? 0.75 * Math.max(1, 5 / Math.max(3, s.airBar())) : 0.75; // on low air the star wheel's cylinder is slow
+        if (O[1] && air && s.hopper > 0 && s.feedT >= cyc && (clear || !s.v)) { // the star wheel waits for a gap on a moving belt
           s.feedT = 0;
           s.hopper--;
           if (clear && s.v > 0) { L.newItem(s.lx(drop), { kind: 'bottle', L: B.L, size: L.size || 1000, fill: 0, rinsed: false, capped: false, capTight: false, label: null }); s.fed++; }
@@ -59,7 +60,7 @@
       sound: hiss },
     rinser: { air: true,
       init(s) { s.airT = 0; s.runT = 0; },
-      inputs(s, I) { I[2] = s.job('PE_RINSE', 2.5); I[3] = !s.dumped; },
+      inputs(s, I) { I[2] = s.job('PE_RINSE', 2.5); I[3] = !s.dumped && (!s.line.air || s.airBar() > 4); }, // AIR_OK: on above 4 bar (your compressed air, step 6 Part 3b)
       step(s, dt, O, air, L) {
         if (O[0]) s.runT += dt;
         const blow = O[1] && air && !s.flt.nozzle;
@@ -92,7 +93,7 @@
         const cx = s.hx(2.5), b = atX(s, cx, 0.03); // cx: the capping chuck
         if (O[1] && air && b && !b.capped) {
           if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
-          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !s.flt.clutch; } }
+          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !s.flt.clutch && s.airBar() >= 4.5; } } // below 4.5 bar the chuck slips
         }
         for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(cx + 0.5)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
         s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
@@ -142,8 +143,9 @@
           if (s.build && !s.grab && s.packT >= 0.75) s.grab = bottlesIn(s).filter(b => b.x - s.x0 >= s.build.hx - 1.1);
           if (s.packT >= 1.5) {
             const zone = s.grab ? s.grab.filter(b => b.state === 'belt') : bottlesIn(s).filter(b => b.x - s.x0 >= 2.3); // the gripper's 6 cups reach 1.1 m back from the end stop
-            const take = s.flt.vac ? zone.slice(0, 4) : zone;
-            if (s.flt.vac && zone.length > 4) { zone.slice(4).forEach(b => { b.state = 'drop'; b.t = 0; }); s.events.push('The robot dropped bottles on the way to the case. The vacuum on the gripper is weak.'); }
+            const weak = s.flt.vac || (s.line.air && s.airBar() < 4); // a split cup, or too little air for the vacuum generator
+            const take = weak ? zone.slice(0, 4) : zone;
+            if (weak && zone.length > 4) { zone.slice(4).forEach(b => { b.state = 'drop'; b.t = 0; }); s.events.push('The robot dropped bottles on the way to the case. The vacuum on the gripper is weak.'); }
             if (s.cases > 0 && take.length) {
               s.cases--;
               take.forEach(b => { b.state = 'packed'; });

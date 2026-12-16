@@ -271,8 +271,9 @@
     this.buildMSB();
     this.buildCompressorRoom();
     this.buildBoard();
-    // Part 3: your product piping, when it is in service (pipehall.js)
+    // Part 3: your product piping and your compressed air, when they are in service (pipehall.js, airhall.js)
     if (this.buildPipes) this.buildPipes();
+    if (this.buildAir) this.buildAir();
     // the aim boxes, where FACTORY.uses() says (the tests check you can reach each one)
     for (const u of F.uses()) this.hit(S, ID, u.action, u.size, u.at[0], u.at[1], u.at[2], u.name);
   };
@@ -325,18 +326,23 @@
     };
     pad('C-1', C.x0 + 1.4, C.z0 + 1.0, 1.6, 1.1); pad('C-2', C.x0 + 3.4, C.z0 + 1.0, 1.6, 1.1);
     pad('R-1', C.x1 - 1.3, C.z0 + 1.0, 1.3, 0, true); pad('D-1', C.x1 - 1.1, C.z0 + 3.2, 1.0, 0.8);
-    // the air header: blue aluminium pipe at high level, a closed isolation valve, and a cap where it comes out into the hall
+    // the air header: blue aluminium pipe at high level, a closed isolation valve, and a cap where it comes out into the hall.
+    // With your air in service (airhall.js) the cap is off, your header goes on from here and the valve is open.
+    const air = (this.machines || []).some(m => m.line && m.line.air);
     const pipeM = mat(0x2a6edb, { metalness: 0.35, roughness: 0.45 }), y = C.h - 0.45, zp = C.z1 - 0.6, x0 = C.x0 - 1.4, x1 = C.x1 - 0.8;
     const run = cyl(0.045, 0.045, x1 - x0, pipeM, 14); run.rotation.z = Math.PI / 2; g.add(at(run, (x0 + x1) / 2, y, zp));
     const drop = cyl(0.045, 0.045, y - 1.3, pipeM, 14); g.add(at(drop, x1, (y + 1.3) / 2, zp));
-    g.add(at(cyl(0.09, 0.09, 0.03, mat(0x7c858c, { metalness: 0.6 }), 18), x1, 1.3, zp)); // blind flange, where the dryer will connect
-    const cap = cyl(0.075, 0.075, 0.1, mat(0xd7dbde, { metalness: 0.5 }), 18); cap.rotation.z = Math.PI / 2; g.add(at(cap, x0 - 0.04, y, zp));
+    g.add(at(cyl(0.09, 0.09, 0.03, mat(0x7c858c, { metalness: 0.6 }), 18), x1, 1.3, zp)); // the flange where the dryer connects (blind until it does)
     const vx = C.x0 + 0.9; g.add(at(box(0.16, 0.13, 0.13, mat(0x9aa4ab, { metalness: 0.6 })), vx, y, zp));
-    g.add(at(box(0.04, 0.03, 0.26, mat(0xc0392b)), vx, y + 0.1, zp + 0.08)); // lever across the pipe: closed
-    const capTag = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.16), new THREE.MeshBasicMaterial({ map: plainSign('CAPPED', '#ffd23f', '#111', 256, 128), side: THREE.DoubleSide }));
-    g.add(at(capTag, x0 + 0.25, y - 0.2, zp + 0.06));
-    this.titleLabel(g, 'Compressor room', 'empty pads, the air header is capped', C.door[0] + dw / 2, C.h + 0.6, C.z1 - 0.5);
-    this.label(g, 'Air header', 'capped, isolation valve closed', x0 + 0.4, y + 0.45, zp);
+    if (air) g.add(at(box(0.26, 0.03, 0.04, mat(0xc0392b)), vx + 0.08, y + 0.1, zp)); // lever along the pipe: open
+    else {
+      const cap = cyl(0.075, 0.075, 0.1, mat(0xd7dbde, { metalness: 0.5 }), 18); cap.rotation.z = Math.PI / 2; g.add(at(cap, x0 - 0.04, y, zp));
+      g.add(at(box(0.04, 0.03, 0.26, mat(0xc0392b)), vx, y + 0.1, zp + 0.08)); // lever across the pipe: closed
+      const capTag = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.16), new THREE.MeshBasicMaterial({ map: plainSign('CAPPED', '#ffd23f', '#111', 256, 128), side: THREE.DoubleSide }));
+      g.add(at(capTag, x0 + 0.25, y - 0.2, zp + 0.06));
+    }
+    this.titleLabel(g, 'Compressor room', air ? 'your compressors, receiver and dryer' : 'empty pads, the air header is capped', C.door[0] + dw / 2, C.h + 0.6, C.z1 - 0.5);
+    this.label(g, 'Air header', air ? 'in service, isolation valve open' : 'capped, isolation valve closed', x0 + 0.4, y + 0.45, zp);
     this.fadeRoots.push(g);
   };
 
@@ -402,6 +408,7 @@
   // Every frame: in the overview, walls between the camera and the hall drop to a low stub (a doll's house view)
   S3.prototype.facUpdate = function (dt) {
     if (this.pipeUpdate) this.pipeUpdate(dt || 0);
+    if (this.airUpdate) this.airUpdate(dt || 0);
     const orbit = this.mode === 'orbit', cam = this.camera.position;
     if (this.roof) this.roof.visible = !orbit;
     for (const w of this.hallWalls || []) {

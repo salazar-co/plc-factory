@@ -191,6 +191,75 @@ The pump runs in Auto while the filler runs (Hand always, Off never), tanks drai
 problem (starved, cavitating, running dry) is said once through the filler's events. The HUD row "Product piping" comes
 from `PIPE.row(f)`.
 
+### Your compressed air (Part 3b)
+
+`js/air.js` (`PLCF.AIR`, no DOM, runs in Node) is the compressed air: the catalog, the saved system, where everything
+stands, the flow model, the compressor room (receiver and compressor controls), the checks, the air test, a suggested
+system, and the runtime that gives each machine its air. `js/airplan.js` is the planner (`PLCF.airPlan.open()`, from the
+product planner's Product | Air switch, or the compressor room panel's "Plan the compressed air"): the hall in world
+metres with the four pads in the compressor room, the parts on each drop listed beside it with their heights, the P&ID
+drawn from the same system, the air test with a receiver chart and a lowest-pressure-per-machine chart, and Put it in
+service. `js/airhall.js` draws it in the hall (compressors by kind with an Auto/Off switch and run light on the panel,
+the receiver with its gauge and drain, the dryer, the room piping out through the header stub, the aluminium header and
+drops with hanger rods, ball valves, filter-regulators with live gauges, filters and instruments) and handles the presses
+`av:HV-201` (open or shut a ball valve; the toast names the machines it feeds) and `cm:C-1` (Auto or Off).
+
+A system, saved in `save.factory.pipes.air` as `{ draft, installed, at, test: { pass, at, key, sz } }`:
+
+    { "v": 1,
+      "pads": { "C-1": { "model": "scr7", "set": 7.5 }, "C-2": null,
+                "R-1": { "model": "r500", "drain": "zero" }, "D-1": { "model": "ref30", "gp": 1, "coal": 1 } },
+      "runs": [{ "id": "CA-201", "a": { "to": "room" }, "b": { "to": "casepacker" }, "size": "40", "pick": -1,
+                 "parts": [{ "id": "PT-201", "kind": "pt", "s": 1.45 }, { "id": "HV-201", "kind": "ball", "d": 0.83, "open": 1 },
+                           { "id": "FR-201", "kind": "fr", "d": 0.63, "set": 5.5 }] },
+               { "id": "CA-202", "a": { "run": "CA-201", "s": 28.2 }, "b": { "to": "unscrambler" }, "size": "25", "pick": -1, "parts": [] }] }
+
+- `pads`: `C-1` and `C-2` take compressors (`COMPS`: screws `scr7` 7.5 kW 20 L/s and `scr11` 11 kW 30 L/s on load/unload,
+  `vsd15` 15 kW 12-42 L/s on a variable-speed drive, the oil-free scroll `scroll` 9 L/s and the shop piston `piston` 8 L/s at
+  50% duty, both start/stop) with `set`, the pressure it unloads or stops at (5.5-9.5 bar; it loads again 1 bar lower);
+  `R-1` a receiver (`r270` to `r2000` litres) with a `drain` (`manual`, `timer`, `zero` loss); `D-1` a dryer (`ref30`,
+  `ref60` refrigerated, `des30` desiccant, or `null`) with the room's general-purpose (`gp`) and coalescing (`coal`) filters.
+- `runs[]`: aluminium air pipe overhead at 3.4 m, `size` `20`, `25`, `40` or `63` mm, from end `a` to end `b`. An end is the
+  header outlet `{ to: 'room' }` (where the stub comes out of the compressor room), a machine's air inlet `{ to: 'capper' }`
+  (its type), an air-operated pump's air inlet `{ to: 'P-101' }`, or a tee on another run `{ run: 'CA-201', s: 28.2 }`.
+  Tags are `CA-2xx`; the parts' tags are in the 200s too. `pick` chooses one of the plan routes, -1 for the first clear one.
+- `parts[]`: `ball` (lockable ball valve, `open` 0 or 1), `fr` (filter-regulator, `set` bar), filters `coal`, `carbon`,
+  `sterile`, a `lube` lubricator (it fails the checks in a food plant), and instruments `pi`, `pt`, `psl` (with its `set`),
+  `drain` (drip leg), `ft` (thermal mass flow meter). A part has `s`, metres along the run from its `a` end, or `d`, metres
+  back from its `b` end: `AIR.anchor(sys, ctx)` (called by `AIR.setDraft`) saves the parts on the drop down to a machine
+  with `d`, so a machine that moves keeps its valve and regulator at the same height.
+- `AIR.normSys` cleans a saved system the same way every time; `AIR.normSave` cleans the whole slot.
+
+The flow model: a pipe loses dp = 450 q^1.85 L / (d^5 p1) bar (Atlas Copco: q in L/s of free air, L the length with every
+bend and tee as an equivalent length, d the inside diameter in mm, p1 bar absolute); a valve or filter loses K q^2. Each
+pattern of machines drawing air is solved once with the global gradient method (loops are fine) and cached. The room: the
+receiver's pressure follows dp/dt = (made - used) x 1.013 / V (V the receiver, the compressors and dryer, your pipes and the
+stub); a load/unload screw unloads at its setting, runs on unloaded for 6 minutes and then stops; a start/stop machine
+starts at its cut-in; the VSD holds 0.3 bar under its setting between 12 and 42 L/s; the piston's thermal trips after
+2 minutes of running over its duty. Each filter-regulator holds its setting while at least half a bar more comes in. The
+machines' air comes from their own outputs (`AIR.USE`: the unscrambler's jets, the rinser's air knife, the fill valve
+actuator, the capper's chuck, the labeler's reject pusher, the case packer's vacuum gripper and gate, and a bleed while
+each runs) and the leaks (`AIR.LEAK`, a little at every joint).
+
+`AIR.checks(sys, ctx)` are the live checks in the planner: a compressor, a receiver, a dryer, a coalescing filter after it
+for oil-injected compressors, every pipe joined at both ends and fed from the header outlet, a drop to every machine that
+uses air, a filter-regulator on each machine's drop with a ball valve ahead of it, every valve and regulator within reach at
+2 m or lower, oil-free and sterile air at the rinser, no lubricators, clear of the walls with room between the parts.
+`AIR.commission` is the air test: a leak-down with the line stopped, 5 minutes of the makers' air demand at the job's rate
+through every pipe (the pressure at each machine), then 25 more minutes of the room alone (how the compressors cycle). It
+passes when the checks pass, the leaks are 10% or less of what the compressors make, every machine keeps 5.0 bar or more,
+the header loses 0.1 bar or less on average, the compressors make the average plus 25%, nothing short-cycles or overheats,
+and the dryer is rated for all the compressors can push. `save.factory.pipes.air.test` counts only while its `key` matches
+the draft and the machines' places (`AIR.keyOf(draft) + '|' + ctx.key`).
+
+Put it in service (`AIR.install`) needs a passed test of the same draft; it copies the draft to `installed` and keeps the
+machines' places in `at`: a machine that moves takes the system out of service until it passes its air test again. On the
+line `factory.js` `machines()` calls `AIR.attach(M, f)`: `line.air` is `AIR.runtime(sys, ctx)`, stepped once a scan from
+the line's move. Each station asks `line.air.bar(idx)` for its pressure (`hasAir()` is 3 bar or more): the rinser's AIR_OK
+is on above 4 bar, the capper's chuck slips below 4.5 (loose caps), the case packer's vacuum is weak below 4, the
+unscrambler slows below 5. A shut valve on a drop, or the whole plant short of air, is said once. Without a system in
+service a rented compressor outside feeds every machine at 6 bar. The HUD row "Compressed air" comes from `AIR.row(f)`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

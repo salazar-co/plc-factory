@@ -621,6 +621,38 @@ body.pppeek .views,body.pppeek .misc,body.pppeek .touchpad,body.pppeek #cross,bo
 .pd-title rect{fill:#fff;stroke:#1d2a33;stroke-width:1.6}
 @media (max-height:520px){#pp-peek{top:8px}#ppln .fp-bar{padding:4px 10px;gap:6px}#ppln .fp-bar b{font-size:18px}#ppln .fp-title{display:none}#ppln .fp-bar button{min-height:34px;padding:3px 8px}#ppln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}.pp-zoom button{min-width:34px;min-height:34px}}
 @media (max-width:700px) and (min-height:521px){#ppln .fp-main{flex-direction:column}#ppln .fp-map{flex:none;height:52vh}#ppln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#ppln .fp-title{display:none}}
+/* Step 6 Part 3b: Pipe the air (the compressed air planner; it shares the product planner's look) */
+#apln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#apln[hidden]{display:none}
+body.apopen .views,body.apopen .readout,body.apopen .misc,body.apopen .touchpad,body.apopen #cross,body.apopen #prompt,body.apopen #lookhint,
+body.appeek .views,body.appeek .misc,body.appeek .touchpad,body.appeek #cross,body.appeek #prompt,body.appeek #lookhint{display:none!important}
+#ap-peek{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:47;display:flex;gap:10px;align-items:center;background:#0d1216ee;border:1px solid var(--y);border-radius:10px;padding:6px 8px 6px 14px;max-width:calc(100% - 20px);font-size:14px}
+#ap-peek[hidden]{display:none}#ap-peek button{white-space:nowrap;flex:none}
+#ap-svg,#ap-pid{flex:1;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+#ap-pid{background:#f4f1e8;border-radius:6px;touch-action:auto}
+#ap-svg:focus-visible{outline:2px solid var(--y)}
+.pp-mach.ap-noair{opacity:.45}.pp-mach.ap-uses{cursor:pointer}.ap-usel{fill:none;stroke:#ffd23f;stroke-width:.1}
+.ap-pad{cursor:pointer}.ap-padbase{fill:#2a3238;stroke:#9fb0bd;stroke-width:.04;stroke-dasharray:.16 .1}.ap-pad.full .ap-padbase{stroke-dasharray:none;fill:#3a434a}
+.ap-pad.sel .ap-padbase{stroke:#ffd23f;stroke-width:.1}.ap-pad.bad .ap-padbase{stroke:#ff4d4d;stroke-width:.1}
+.ap-comp{fill:#3d79b8;stroke:#e9eef2;stroke-width:.04}.ap-comp.k-vsd{fill:#2f5f8f}.ap-comp.k-scroll{fill:#2e8b57}.ap-comp.k-piston{fill:#b5651d}
+.ap-fan{fill:none;stroke:#e9eef2;stroke-width:.03}.ap-recv{fill:#aeb9c3;stroke:#e9eef2;stroke-width:.04}.ap-dry{fill:#d7dee4;stroke:#fff;stroke-width:.04}.ap-filt{fill:#9fb0bd;stroke:#fff;stroke-width:.02}
+.ap-rpipe{fill:none;stroke:#4da3ff;stroke-width:.08;stroke-linejoin:round}.ap-stub{fill:none;stroke:#4da3ff;stroke-width:.1}.ap-stubv{fill:#c0392b;stroke:#111;stroke-width:.02}
+.ap-run .pp-pipe{stroke:#4da3ff}.ap-dropm{fill:#0d1317;stroke:#4da3ff;stroke-width:.05}.ap-dropd{fill:#4da3ff}
+.ap-run.sel .ap-dropm{stroke:#ffd23f}.ap-run.bad .ap-dropm{stroke:#ff6b6b}
+.ap-stack{fill:#0d1317ee;stroke:#4da3ff88;stroke-width:.03}.ap-lead{stroke:#4da3ff99;stroke-width:.03;stroke-dasharray:.08 .06}.ap-rowhit{fill:transparent}
+.ap-stxt{fill:#e9eef2;font:600 .28px Inter,system-ui,sans-serif}.ap-srow{cursor:ns-resize}.ap-srow.sel .ap-stxt{fill:#ffd23f}.ap-srow.bad .ap-stxt{fill:#ff8b8b}
+.ap-srow.sel .ap-rowhit{fill:#ffd23f1f}.ap-srow.bad .ap-rowhit{fill:#ff4d4d22}
+.ap-reach{stroke:#ff6b6b;stroke-width:.025;stroke-dasharray:.1 .07}.ap-rtxt{fill:#ff8b8b;font:700 .2px Inter,system-ui,sans-serif}
+.ap-fr{fill:#e9eef2;stroke:#111;stroke-width:.03}.ap-frd{fill:none;stroke:#111;stroke-width:.03}.ap-ft{fill:#c0c7ce;stroke:#111;stroke-width:.03}
+.ap-flt{fill:#58c4dd;stroke:#111;stroke-width:.03}.ap-flt.lube{fill:#e67e22}.ap-ltr{fill:#111;font-weight:800;font-family:Inter,system-ui,sans-serif}
+.ap-part.sel .ap-fr,.ap-part.sel .ap-flt,.ap-part.sel .ap-ft,.ap-srow.sel .ap-fr,.ap-srow.sel .ap-flt,.ap-srow.sel .pp-vb{stroke:#fff;stroke-width:.06}
+.ap-part.bad .ap-fr,.ap-part.bad .ap-flt,.ap-srow.bad .ap-fr,.ap-srow.bad .ap-flt,.ap-srow.bad .pp-vb{fill:#ff6b6b}
+.pp-port.ap-out circle:not(.pp-phit){fill:#4da3ff;stroke:#fff;stroke-width:.05}.pp-port.bad circle:not(.pp-phit){stroke:#ff4d4d;stroke-width:.08}
+.ap-use td small{display:block;color:var(--mute);font-size:11.5px}
+.ch-bar{fill:#7fc4ff}.ch-bar.low{fill:#ff6b6b}.ch-ref{stroke:#e9eef2;stroke-width:1.2;stroke-dasharray:4 3;opacity:.7}.ch-hov{fill:transparent}.ch-hov:hover{fill:#ffffff14}
+.pd-empty{stroke-dasharray:5 4;fill:#f4f1e8}.pd-room{fill:none;stroke:#1d2a33;stroke-width:1.2;stroke-dasharray:8 5}
+@media (max-height:520px){#ap-peek{top:8px}#apln .fp-bar{padding:4px 10px;gap:6px}#apln .fp-bar b{font-size:18px}#apln .fp-title{display:none}#apln .fp-bar button{min-height:34px;padding:3px 8px}#apln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#apln .fp-main{flex-direction:column}#apln .fp-map{flex:none;height:52vh}#apln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#apln .fp-title{display:none}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -646,7 +678,7 @@ body.pppeek .views,body.pppeek .misc,body.pppeek .touchpad,body.pppeek #cross,bo
     <div id="stage3d"></div>
     <div class="hud readout"><b id="ro-name"></b><dl id="ro"></dl></div>
     <div class="hud views">
-      <button id="m-walk" aria-pressed="true">Walk</button><button id="m-view" aria-pressed="true" title="Switch first / third person (V)">3rd person</button><button id="m-orbit" aria-pressed="false">Overview</button><button id="labels" aria-pressed="true" title="Cycle labels: near, all, off">Labels: near</button><button id="open-term">Open terminal</button><button id="plan-line" title="Lay out your line on the floor plan">Plan the line</button><button id="build-mach" title="Build the machines of your line from parts">Build machines</button><button id="pipe-it" title="Pipe the product from a tank and pump to the filler">Pipe it</button><span id="cells" hidden><button id="c-prev" aria-label="Previous cell">◀ Cell</button><button id="c-next" aria-label="Next cell">Cell ▶</button></span>
+      <button id="m-walk" aria-pressed="true">Walk</button><button id="m-view" aria-pressed="true" title="Switch first / third person (V)">3rd person</button><button id="m-orbit" aria-pressed="false">Overview</button><button id="labels" aria-pressed="true" title="Cycle labels: near, all, off">Labels: near</button><button id="open-term">Open terminal</button><button id="plan-line" title="Lay out your line on the floor plan">Plan the line</button><button id="build-mach" title="Build the machines of your line from parts">Build machines</button><button id="pipe-it" title="Pipe the product to the filler, and the compressed air to the machines">Pipe it</button><span id="cells" hidden><button id="c-prev" aria-label="Previous cell">◀ Cell</button><button id="c-next" aria-label="Next cell">Cell ▶</button></span>
     </div>
     <div class="hud" id="cross"></div>
     <div class="hud" id="prompt" hidden></div>
@@ -709,10 +741,12 @@ body.pppeek .views,body.pppeek .misc,body.pppeek .touchpad,body.pppeek #cross,bo
   <script src="js/factory.js"></script>
   <script src="js/machinekit.js"></script>
   <script src="js/piping.js"></script>
+  <script src="js/air.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
 <script src="js/pipehall.js"></script>
+<script src="js/airhall.js"></script>
 <script src="js/ladder.js"></script>
 <script src="js/trend.js"></script>
 <script src="js/main.js"></script>
@@ -727,6 +761,7 @@ body.pppeek .views,body.pppeek .misc,body.pppeek .touchpad,body.pppeek #cross,bo
 <script src="js/factoryplan.js"></script>
 <script src="js/machinebuilder.js"></script>
 <script src="js/pipeplan.js"></script>
+<script src="js/airplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

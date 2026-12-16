@@ -8,7 +8,9 @@
 // drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing); the machine builder
 // (build the filler from parts, a failed test and its replay, a passed one, Install it, the line runs with it, take it off); the product
 // piping (the suggested system, the P&ID, the 3D look, phone size and a pinch, the water test, Put it in service, the line runs on it,
-// a hand valve shut in the hall starves the filler, the Hand-Off-Auto switch, out of service again). Then the player's technician
+// a hand valve shut in the hall starves the filler, the Hand-Off-Auto switch, out of service again); the compressed air (the suggested
+// system, a filter moved on its drop, the P&ID, the 3D look, phone size and a pinch, the air test and its charts, Put it in service, the
+// line runs on it, a ball valve shut in the hall starves a machine, the compressor switched off, the air panel, out of service). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -21,7 +23,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -592,6 +594,164 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  pipe       suggested, pump moved and back, P&ID ${pid ? pid.tags : 0} tags, 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed ' + tested.last.p.toFixed(2) + ' bar' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-101 shut ${shut ? 'starved the filler' : '?'}, out of service${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // Part 3b, the compressed air (airplan.js, airhall.js): the planner opened from the product planner's Air switch, the
+  // suggested system, a filter lowered and raised in a drop's list, the P&ID, the 3D look at the draft, phone size with a
+  // pinch, the air test and its charts, Put it in service; the compressor room, header and drops in the hall; the line runs
+  // on your air; a ball valve shut in the hall starves the unscrambler (said once); the compressor switched off and back
+  // to Auto; the air panel; take it out of service; clear the job
+  if (part('air')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const S = () => p.evaluate(() => { const s = PLCF.airPlan.state(); return { open: PLCF.airPlan.isOpen(), sys: JSON.parse(JSON.stringify(s.sys)), ok: s.C.ok, fail: s.C.checks.filter(c => !c.ok).map(c => c.text), sel: s.sel, view: s.view, testing: s.testing, last: s.last ? { pass: s.last.pass, lines: s.last.lines.filter(l => !l.pass).map(l => l.text), low: Math.min(...s.last.users.map(u => u.min)) } : null }; });
+    const tap = sel => p.evaluate(sel => { const g = document.querySelector(sel); g.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 })); g.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 })); }, sel);
+    const partOf = (sys, id) => sys.runs.flatMap(r => r.parts).find(q => q.id === id);
+    let s0 = null, sug = null, lowered = null, raised = null, pid = null, peek = null, pinch = null, tested = null;
+    await step('pipe the air', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      await p.click('#ppln [data-sys=air]'); await p.waitForTimeout(500);
+      s0 = await S();
+      await p.screenshot({ path: path.join(OUT, 'air-empty.png') });
+      await p.click('#ap-start'); await p.waitForTimeout(500);
+      sug = await S();
+      await p.screenshot({ path: path.join(OUT, 'air-plan.png') });
+      await p.click('#apln [data-zoom=room]'); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'air-room.png') });
+      await p.click('#apln [data-zoom=fit]'); await p.waitForTimeout(200);
+      // the rinser's sterile filter in its drop's list: 5 cm down, then back up
+      await tap('[data-sel="part:F-203"]'); await p.waitForTimeout(200);
+      await p.click('#ap-side [data-ph="-0.05"]'); await p.waitForTimeout(200);
+      lowered = await S();
+      await p.click('#ap-side [data-ph="0.05"]'); await p.waitForTimeout(200);
+      raised = await S();
+      await p.screenshot({ path: path.join(OUT, 'air-part.png') });
+      // the P&ID drawn from it
+      await p.click('#apln [data-view=pid]'); await p.waitForTimeout(400);
+      pid = await p.evaluate(() => { const tx = [...document.querySelectorAll('#ap-pid text')].map(x => x.textContent), t = tx.join(' '); return { tags: ['C-1', 'R-1', 'D-1', 'HV-201', 'HV-206', 'FR-204', 'F-203', 'RINSER', 'CASE PACKER'].filter(k => t.includes(k)).length, bubble: tx.includes('PT') && tx.includes('201'), line: /40-CA-201/.test(t) }; }); // an instrument's tag sits in its bubble on two lines
+      await p.screenshot({ path: path.join(OUT, 'air-pid.png') });
+      await p.click('#apln [data-view=plan]'); await p.waitForTimeout(300);
+      // the draft in 3D
+      await p.click('#ap-3d'); await p.waitForTimeout(1800);
+      peek = await p.evaluate(() => { const S3 = PLCF.game.scene; return { on: PLCF.airPlan.peeking(), draft: S3.airDraft ? S3.airDraft.children.length : 0, mode: S3.mode, bar: !document.querySelector('#ap-peek').hidden }; });
+      await p.screenshot({ path: path.join(OUT, 'air-3d-draft.png') });
+      await p.click('#ap-back'); await p.waitForTimeout(300);
+      // phone size, and a two-finger pinch on the plan
+      await p.setViewportSize({ width: 915, height: 412 }); await p.waitForTimeout(500);
+      await p.click('#apln [data-zoom=fit]'); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'air-phone.png') });
+      pinch = await p.evaluate(() => {
+        const svg = document.querySelector('#ap-svg'), r = svg.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, w0 = PLCF.airPlan.state().vb[2];
+        const ev = (t, id, x, y) => svg.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: id, pointerType: 'touch', clientX: x, clientY: y, isPrimary: id === 11 }));
+        ev('pointerdown', 11, cx - 30, cy); ev('pointerdown', 12, cx + 30, cy);
+        for (let i = 1; i <= 5; i++) { ev('pointermove', 11, cx - 30 - i * 12, cy); ev('pointermove', 12, cx + 30 + i * 12, cy); }
+        ev('pointerup', 11, cx - 90, cy); ev('pointerup', 12, cx + 90, cy);
+        return { w0, w1: PLCF.airPlan.state().vb[2] };
+      });
+      await p.click('#apln [data-zoom=fit]');
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+      // the air test, and its two charts
+      await p.click('#ap-test');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); const t = await S(); if (!t.testing && t.last) { tested = t; break; } }
+      await p.waitForTimeout(300);
+      if (tested) tested.charts = await p.evaluate(() => document.querySelectorAll('#ap-side .pp-chart').length);
+      await p.evaluate(() => { const c = document.querySelector('#ap-side .pp-chart'); if (c) c.scrollIntoView(); });
+      await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'air-tested.png') });
+    });
+    if (!s0 || !s0.open || s0.sys.runs.length || !s0.fail.some(t => /Put a compressor on C-1/.test(t))) notes.push('the air planner did not open on an empty system: ' + JSON.stringify(s0 && { open: s0.open, runs: s0.sys.runs.length, fail: s0.fail }));
+    if (!sug || !sug.ok || sug.sys.runs.length !== 6 || !sug.sys.pads['C-1']) notes.push('the suggested system: ' + JSON.stringify(sug && { fail: sug.fail, runs: sug.sys.runs.length }));
+    const f0 = sug && partOf(sug.sys, 'F-203'), f1 = lowered && partOf(lowered.sys, 'F-203'), f2 = raised && partOf(raised.sys, 'F-203');
+    if (!f0 || !f1 || !f2 || !(Math.abs(f1.d - (f0.d - 0.05)) < 1e-6) || f2.d !== f0.d || !lowered.sel || lowered.sel.id !== 'F-203') notes.push('the sterile filter down and up in its drop: ' + JSON.stringify({ f0, f1, f2, sel: lowered && lowered.sel }));
+    const draftSaved = await p.evaluate(() => JSON.stringify(PLCF.AIR.draft(PLCF.game.save.factory)));
+    if (!raised || draftSaved !== JSON.stringify(raised.sys)) notes.push('the draft is not saved as you go');
+    if (!pid || pid.tags !== 9 || !pid.bubble || !pid.line) notes.push('the P&ID: ' + JSON.stringify(pid));
+    if (!peek || !peek.on || peek.draft < 50 || peek.mode !== 'orbit' || !peek.bar) notes.push('the 3D look: ' + JSON.stringify(peek));
+    if (!pinch || !(pinch.w1 < pinch.w0 * 0.6)) notes.push('pinch to zoom: ' + JSON.stringify(pinch));
+    if (!tested || !tested.last.pass || !(tested.last.low >= 5) || tested.charts !== 2) notes.push('the air test: ' + JSON.stringify(tested && { last: tested.last, charts: tested.charts }));
+    // Put it in service: the game reloads with the line on your air
+    const seen = new Set();
+    await step('put the air in service', async () => {
+      await p.click('#ap-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /compressed air is in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    const live = await p.evaluate(() => { const G = PLCF.game, rt = G.LINE && G.LINE.air, L = G.scene.airLive, hits = G.scene.clickables.map(m => m.userData && m.userData.action).filter(a => /^(av|cm):/.test(a || '')); return { rt: !!rt, sum: rt ? rt.summary() : '', g: !!G.scene.airG, comps: L ? L.comps.length : 0, gauges: L ? L.gauges.length : 0, valves: L ? L.valves.length : 0, hits: hits.sort().join(), row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Compressed air') || [])[1], open: PLCF.airPlan.isOpen() }; });
+    if (![...seen].some(t => /compressed air is in service/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    if (!live.rt || !live.g || live.comps !== 1 || live.gauges < 7 || live.valves !== 6 || live.hits !== 'av:HV-201,av:HV-202,av:HV-203,av:HV-204,av:HV-205,av:HV-206,cm:C-1' || live.row !== 'In service' || live.open) notes.push('after Put it in service: ' + JSON.stringify(live));
+    // the line runs on it for 2 game minutes; HV-202 shut in the hall; C-1 switched off and back to Auto
+    let made = null, shut = null, comp = null, panel = null;
+    const run = n => p.evaluate(n => {
+      const M = PLCF.game.MACHINES, F = PLCF.faults, ev = [];
+      for (let i = 0; i < n; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); for (const e of m.sim.events) ev.push(e); m.sim.events.length = 0; }
+      const s = PLCF.game.LINE.stats, rt = PLCF.game.LINE.air; return { made: s.made, bad: s.bad, ev, sum: rt.summary(), p: rt.read('R-1').p };
+    }, n);
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    await step('run on your air', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await run(12000);
+      // the compressor room, and the rinser's drop
+      await p.evaluate(() => { const G = PLCF.game, S3 = G.scene, H = PLCF.FACTORY.HALL.comp; G.setMode('orbit'); S3.goal = null; Object.assign(S3.orbit, { theta: 2.7, phi: 1.05, radius: 9 }); S3.orbit.target.set((H.x0 + H.x1) / 2, 1, (H.z0 + H.z1) / 2); });
+      await p.waitForTimeout(1500); await p.screenshot({ path: path.join(OUT, 'air-room-3d.png') });
+      await p.evaluate(() => { const S3 = PLCF.game.scene, u = PLCF.AIR.ctxOf(PLCF.game.save.factory).users.find(x => x.id === 'rinser'); Object.assign(S3.orbit, { theta: 0.4, phi: 1.2, radius: 5 }); S3.orbit.target.set(u.x, 1.8, u.z); });
+      await p.waitForTimeout(1500); await p.screenshot({ path: path.join(OUT, 'air-drop-3d.png') });
+      await p.evaluate(() => PLCF.game.press('factory', 'av:HV-202', true)); await p.waitForTimeout(300);
+      const said = await toasts();
+      const r = await run(1500);
+      shut = { valve: await p.evaluate(() => PLCF.game.LINE.air.valveOpen('HV-202')), said: /HV-202 shut: the Bottle unscrambler has no air now/.test(said), noAir: r.ev.filter(e => /No air at the Bottle unscrambler: a valve on its drop is shut/.test(e)).length, bar: await p.evaluate(() => PLCF.game.LINE.air.read('unscrambler').p) };
+      await p.evaluate(() => PLCF.game.press('factory', 'av:HV-202', true)); await p.waitForTimeout(200);
+      shut.reopened = await p.evaluate(() => PLCF.game.LINE.air.valveOpen('HV-202'));
+      await p.evaluate(() => PLCF.game.press('factory', 'cm:C-1', true)); await p.waitForTimeout(200);
+      const offSaid = /C-1 switched OFF/.test(await toasts()), p0 = (await run(10)).p, r2 = await run(3000);
+      comp = { offSaid, mode: await p.evaluate(() => PLCF.game.LINE.air.read('C-1').mode), fell: p0 - r2.p, sum: r2.sum };
+      // the air panel in the compressor room
+      await p.evaluate(() => PLCF.factoryUI.open('air')); await p.waitForTimeout(700);
+      panel = await p.evaluate(() => { const l = document.querySelector('#fc-airlive'); return { live: !!l, text: l ? l.textContent : '', rows: document.querySelectorAll('#fc-airlive tr').length, sw: !!document.querySelector('[data-cm="C-1"]') }; });
+      await p.screenshot({ path: path.join(OUT, 'air-panel.png') });
+      await p.evaluate(() => PLCF.factoryUI.close());
+      await p.evaluate(() => PLCF.game.press('factory', 'cm:C-1', true)); await run(10);
+      comp.back = await p.evaluate(() => PLCF.game.LINE.air.read('C-1').mode);
+    });
+    if (!made || !(made.made > 40) || made.bad || made.ev.some(e => /air/i.test(e)) || !/at the receiver, C-1 (loaded|unloaded)/.test(made.sum)) notes.push('the line run on your air: ' + JSON.stringify(made && { made: made.made, bad: made.bad, sum: made.sum, ev: made.ev.slice(0, 3) }));
+    if (!shut || shut.valve !== 0 || !shut.said || shut.noAir !== 1 || shut.bar !== 0 || shut.reopened !== 1) notes.push('HV-202 shut in the hall: ' + JSON.stringify(shut));
+    if (!comp || !comp.offSaid || comp.mode !== 'off' || !(comp.fell > 0.3) || !/C-1 off/.test(comp.sum) || comp.back !== 'auto') notes.push('C-1 switched off: ' + JSON.stringify(comp));
+    if (!panel || !panel.live || !/R-1/.test(panel.text) || panel.rows < 7 || !panel.sw) notes.push('the air panel: ' + JSON.stringify(panel));
+    // take it out of service: the rented compressor feeds the line again, the draft and its test stay
+    let after = null;
+    await step('take the air out of service', async () => {
+      await p.click('#pipe-it'); await p.waitForTimeout(500);
+      await p.click('#ppln [data-sys=air]'); await p.waitForTimeout(500);
+      const st = await p.evaluate(() => document.querySelector('#ap-status').textContent);
+      if (!/In service/.test(st)) notes.push('air planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#ap-uninst').click(); document.querySelector('#ap-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.LINE.air))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ rt: !!PLCF.game.LINE.air, g: !!PLCF.game.scene.airG, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Compressed air') || [])[1] }));
+    });
+    if (!after || after.rt || after.g || after.row !== 'Passed its air test, not in service yet') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.airPlan.isOpen(), air: !!PLCF.game.scene.airG }));
+      if (c.n || c.job || c.open || c.air) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  air        suggested, a filter down and up, P&ID ${pid ? pid.tags : 0} tags, 3D look, pinch ${pinch ? (pinch.w0 / pinch.w1).toFixed(1) + 'x' : '?'}, test ${tested && tested.last.pass ? 'passed (' + tested.last.low.toFixed(2) + ' bar at the lowest machine)' : '?'}, in service, ${made ? `made ${made.made}` : 'not run'}, HV-202 shut ${shut && shut.noAir === 1 ? 'starves the unscrambler' : '?'}, C-1 off ${comp ? '-' + comp.fell.toFixed(2) + ' bar' : '?'}, out of service${notes.length ? ': ' + notes.join('; ') : ''}${errs.length > e0 ? ' ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

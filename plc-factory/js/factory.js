@@ -83,7 +83,7 @@
       { action: 'msb', at: [mx - sw, 1.3, H.z0 + m.d + 0.3], size: 1.1, name: 'Look at the main switchboard (MSB-1)' },
       { action: 'msb', at: [mx + sw, 1.3, H.z0 + m.d + 0.3], size: 1.1, name: 'Look at the main switchboard (MSB-1)' },
       { action: 'compressor', at: [cd, 1.2, c.z1 + 0.4], size: 1.2, name: 'Look into the compressor room' },
-      { action: 'compressor', at: [c.x0 - 1.2, c.h - 0.45, c.z1 - 0.6], size: 0.7, name: 'Air header (capped)' }];
+      { action: 'compressor', at: [c.x0 - 1.2, c.h - 0.45, c.z1 - 0.6], size: 0.7, name: 'Air header: look into the compressor room' }];
   }
 
   // ---------- Main switchboard ----------
@@ -132,6 +132,7 @@
     if (P.MK) P.MK.normSave(out);
     // Part 3: the product piping (the draft, the system in service, its last water test)
     if (P.PIPE) P.PIPE.normSave(out);
+    if (P.AIR) P.AIR.normSave(out); // Part 3b: your compressed air
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -173,7 +174,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -403,6 +404,8 @@
     });
     // Part 3: your product piping in service feeds the filler (until then it fills from a temporary tote and hose)
     if (P.PIPE) P.PIPE.attach(M, f);
+    // Part 3b: your compressed air in service feeds the machines (until then a rented compressor outside does)
+    if (P.AIR) P.AIR.attach(M, f);
     return M;
   }
   const fmtM = v => (Math.round(v * 10) / 10).toString().replace(/\.0$/, '') + ' m';

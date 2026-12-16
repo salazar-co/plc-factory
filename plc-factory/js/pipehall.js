@@ -355,5 +355,6 @@
       else g.toast(`${id}: ${Math.round(r.level * 100)}% full, about ${r.litres.toLocaleString('en-US')} L. A new batch comes from the syrup room when it gets low.`);
     }
   }
-  P.pipeHall = { press };
+  // the helpers airhall.js builds with too
+  P.pipeHall = { press, kit: { tube, alongPipe, face: () => FACE || (FACE = gaugeFace()) } };
 })(window);
