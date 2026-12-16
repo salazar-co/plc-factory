@@ -22,7 +22,7 @@
         { id: 'both', name: 'Both sizes', fill: 0, note: 'a recipe on the HMI picks the size' }],
       rates: [300, 480, 720, 960],
       rateNotes: { 300: 'An easy pace for your first line.', 480: 'About what the bottling plant makes.',
-        720: 'Fast: the filler will likely need two heads.', 960: 'Very fast: the filler and capper will need several heads.' },
+        720: 'Fast: needs a filler with 2 or 4 fill valves and a twin-chuck capper.', 960: 'Very fast: a 2- or 4-valve filler and a twin-chuck capper, and the case packer has to keep up.' },
       steps: [
         { id: 'unscramble', name: 'Unscramble', does: 'Stands the empty bottles up and feeds them single file' },
         { id: 'rinse', name: 'Rinse', does: 'Blows each bottle out with ionised air' },
@@ -375,14 +375,30 @@
     links.forEach((k, i) => { if (k) k.holds = Math.floor(k.len / pitch); });
     if (m[0]) notes.push(`Forklift from the receiving dock to the ${cat[0].name}: about ${Math.round(Math.abs(m[0].x - HALL.x0) + Math.abs(m[0].z - HALL.recv.z))} m`);
     if (m[n - 1]) { const [ex, ez] = outfeed(m[n - 1]); notes.push(`Forklift from the ${cat[n - 1].name} to the shipping dock: about ${Math.round(Math.abs(HALL.x1 - ex) + Math.abs(HALL.ship.z - ez))} m`); }
-    const top = product('bottles').ideal;
-    if (f && f.rate) notes.push(f.rate > top ? `This line's machines make about ${top} bottles a shift at most, less than your target of ${f.rate}. Faster machines (more fill valves, twin cappers) come to the machine builder in a later update.` : `This line's machines make about ${top} bottles a shift at most, enough for your target of ${f.rate}.`);
+    if (f && f.rate) { const t = lineTop(f); notes.push(t.top < f.rate * 0.95 ? `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, less than your target of ${f.rate}. ${t.next}` : `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, enough for your target of ${f.rate}.`); }
     const conv = links.reduce((s, k) => s + (k ? k.len : 0), 0);
     if (placed > 1) notes.push(`Conveyor between the machines: ${Math.round(conv)} m in all`);
     const ok = checks.every(c => c.ok);
     const plan = placed === n ? { place: m.map(q => [q.x, q.z, q.dir > 0 ? 0 : Math.PI]), ext: {}, turns: {} } : null;
     if (plan) links.forEach((k, i) => { if (k) { plan.ext[i] = k.len; plan.turns[i] = k.pts.map(p => p.slice()); } });
     return { ok, checks, notes, links, linkOpts, layout: L, bad, plan, placed, n, cat, walk: W };
+  }
+  // What the line can make in a shift with the filler and capper heads installed (step 6 Part 4b), measured on the line
+  // after warm-up, [1 L, 500 mL]: one fill valve and one chuck stop and start the whole line for every bottle; a fast
+  // filler alone or a twin capper alone moves the bottleneck next door; with both the case packer sets the pace.
+  const TOPS = { '00': [380, 470], '10': [590, 590], '01': [480, 640], '11': [970, 970] };
+  function lineTop(f) {
+    const fast = t => (P.MK && f && f.installed && f.installed[t] && P.MK.headOf(f.installed[t]).n > 1) ? 1 : 0;
+    const fi = fast('filler'), ca = fast('capper');
+    const at = k => { const r = TOPS[k]; return f && f.size === '500' ? r[1] : f && f.size === '1000' ? r[0] : Math.min(r[0], r[1]); };
+    const top = at('' + fi + ca), goal = (f && f.rate || 0) * 0.95;
+    const heads = (fi ? 'a fast filler' : 'a one-valve filler') + (ca ? ' and a twin capper' : ' and a one-chuck capper');
+    // the smallest change that reaches the target
+    const up = ['' + 1 + ca, '' + fi + 1, '11'].filter(k => k !== '' + fi + ca).find(k => at(k) >= goal);
+    const what = { filler: 'a filler with 2 or 4 fill valves', capper: 'a twin-chuck capper' };
+    const next = !up ? 'Past this the case packer sets the pace.'
+      : `Build and install ${[+up[0] > fi ? what.filler : '', +up[1] > ca ? what.capper : ''].filter(Boolean).join(' and ')} in the machine builder (about ${at(up)} a shift).`;
+    return { top, heads, next, fast: { filler: !!fi, capper: !!ca } };
   }
   function list(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 
@@ -412,13 +428,15 @@
     if (P.SUMP) P.SUMP.attach(M, f);
     // Part 4a: your own control panels in service (until then each machine has the machine maker's panel)
     if (P.PANEL) P.PANEL.attach(M, f);
+    // Part 4b: OEE counts against your target pace once it is faster than the plant's (one case every 11 s)
+    if (M[0] && f.rate) M[0].line.opts.ideal = Math.min(B.B.IDEAL_S, Math.round(SHIFT_S * B.B.CASE / f.rate * 10) / 10);
     return M;
   }
   const fmtM = v => (Math.round(v * 10) / 10).toString().replace(/\.0$/, '') + ' m';
   const built = f => !!(f && f.layout && validate(f, f.layout).ok);
 
   const FACTORY = { SHIFT_S, PRODUCTS, HALL, MSB, meter, product, obstacles, uses, feeders, defaults, norm, takt, perMin, fmtS, sizeOf, sizeLabel, rateText, steps, board, readout,
-    MACH, WALK, DESK_BLOCK, catalog, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM };
+    MACH, WALK, DESK_BLOCK, catalog, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
   P.FACTORY = FACTORY;
   if (P.PLANTS) { const pl = P.PLANTS.find(x => x.id === 'factory'); if (pl) pl.built = true; }
   if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY };

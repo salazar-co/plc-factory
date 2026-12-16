@@ -23,7 +23,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, pipe, air, sump, panel, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -456,6 +456,92 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  build      filler: eye at the valve ${failed && failed.last && !failed.last.pass ? 'failed' : '?'}, at 2.545 m ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, installed (${inst.kit} device in 3D), ${made ? `made ${made.made}, ${made.onLine} on the line` : 'not run'}, taken off${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
+  // Part 4b, the faster heads: a 960-a-shift job; the filler changed to 2 valves and the capper to 2 chucks in the builder,
+  // laid out from the maker's drawing, tested and installed; the 3D has their valves and chucks; the line runs with them;
+  // the layout note says what they make
+  if (part('heads')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) {
+      await p.evaluate(() => { const r = document.querySelector('input[name=fc-size][value=both]'); if (r) r.click(); const q = document.querySelector('input[name=fc-rate][value="960"]'); if (q) q.click(); });
+      await p.click('#fc-save'); await p.waitForTimeout(400);
+    }
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(1000);
+    }
+    const rate = await p.evaluate(() => PLCF.game.save.factory.rate);
+    if (rate !== 960) notes.push('job rate ' + rate);
+    const S = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { T: s.type, m: s.build.head.m || null, x: s.build.head.x, dev: s.build.dev.map(d => d.job + '@' + d.x).join(' '), last: s.last ? { pass: s.last.pass, per: s.last.runs.map(r => r.perMin.toFixed(1)).join('/') } : null, testing: !!s.testing, play: !!(s.play && s.play.on) }; });
+    const waitTest = async () => { for (let k = 0; k < 80; k++) { await p.waitForTimeout(250); const b = await S(); if (!b.testing && b.last) return b; } return S(); };
+    const res = {};
+    const buildOne = async (type, model) => {
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      await p.click(`[data-type=${type}]`); await p.waitForTimeout(200);
+      await p.click('[data-sel-head]'); await p.waitForTimeout(150);
+      const chips = await p.evaluate(() => [...document.querySelectorAll('#mb-side [data-model]')].map(b => b.dataset.model).join());
+      await p.click(`[data-model=${model}]`); await p.waitForTimeout(200);
+      const a = await S();
+      if (a.m !== model) notes.push(`${type}: the model chip gave ${a.m}`);
+      await p.click('#mb-maker'); await p.waitForTimeout(100);
+      if ((await S()).dev === a.dev && a.dev) await p.click('#mb-maker');
+      await p.waitForTimeout(200);
+      await p.click('#mb-test'); const b = await waitTest(); await p.waitForTimeout(1200);
+      await p.screenshot({ path: path.join(OUT, `heads-${type}.png`) });
+      if (b.play) await p.click('#mb-stopw');
+      res[type] = { chips, m: b.m, dev: b.dev, last: b.last };
+      if (!b.last || !b.last.pass) notes.push(`${type} ${model}: the test ${JSON.stringify(b.last)} with ${b.dev}`);
+      // Install it: the game reloads with it on the line
+      await p.click('#mb-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(t => !!(PLCF.game && PLCF.game.LINE && PLCF.game.MACHINES.some(m => m.st === t && m.yours)), type)) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    };
+    await step('fast filler', () => buildOne('filler', 'v2'));
+    await step('twin capper', () => buildOne('capper', 'c2'));
+    if (res.filler && res.filler.chips !== 'v1,v2,v4') notes.push('filler models: ' + res.filler.chips);
+    if (res.capper && res.capper.chips !== 'c1,c2') notes.push('capper models: ' + res.capper.chips);
+    const inst = await p.evaluate(() => {
+      const G = PLCF.game, F = PLCF.FACTORY, out = {};
+      for (const t of ['filler', 'capper']) { const m = G.MACHINES.find(x => x.st === t), v = G.scene.views.find(x => x.m === m); out[t] = { yours: !!m.yours, n: m.sim.build && m.sim.build.n, heads: v ? v.heads : -1, io2: Object.values(m.io).some(x => x.tag === (t === 'filler' ? 'FILL2' : 'CHUCK2')) }; }
+      const f = G.save.factory, val = F.validate(f, f.layout); out.note = val.notes.find(n => /a shift at most/.test(n)) || '';
+      out.ideal = G.LINE.opts.ideal;
+      return out;
+    });
+    if (!inst.filler.yours || inst.filler.n !== 2 || !inst.filler.io2 || !inst.capper.yours || inst.capper.n !== 2 || !inst.capper.io2) notes.push('installed: ' + JSON.stringify(inst));
+    if (!/fast filler and a twin capper, this line makes about 970/.test(inst.note)) notes.push('layout note: ' + inst.note);
+    if (inst.ideal !== 5.6) notes.push('OEE pace ' + inst.ideal);
+    let made = null;
+    await step('run with the fast heads', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults;
+        for (let i = 0; i < 18000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        for (const m of M) m.sim.events.length = 0;
+        const s = PLCF.game.LINE.stats; return { made: s.made, bad: s.bad, good: s.good };
+      });
+      if (!(made.made > 120) || made.bad) notes.push('the line run: ' + JSON.stringify(made));
+      await p.evaluate(() => { const G = PLCF.game, S = G.scene, v = S.views.find(x => x.m.st === 'filler'); G.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.3, 0, 0)); Object.assign(S.orbit, { theta: 0.3 + v.g.rotation.y, phi: 1.2, radius: 3.6 }); S.orbit.target.set(c.x, 1.2, c.z); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'heads-3d.png') });
+    });
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  heads      2-valve filler ${res.filler && res.filler.last ? res.filler.last.per : '?'} and twin capper ${res.capper && res.capper.last ? res.capper.last.per : '?'} a minute on the bench, installed (3D ${inst.filler.heads} valves, ${inst.capper.heads} chucks), ${made ? `made ${made.made} in 3 min, ${made.bad} bad` : 'not run'}${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
   // Part 3, the product piping (pipeplan.js, pipehall.js): the suggested system, a pump moved with the keys, the P&ID, the 3D
   // look at the draft, phone size with a pinch, the water test, Put it in service; the hall has the tank, pump, pipes and gauges;
   // the line runs on your piping; a hand valve shut in the hall starves the filler; the Hand-Off-Auto switch; take it out of service
@@ -536,7 +622,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.screenshot({ path: path.join(OUT, 'pipe-temp-chart.png') });
     });
     if (!sug || !sug.ok || sug.sys.eq.length !== 3 || sug.sys.runs.length !== 3) notes.push('the suggested system: ' + JSON.stringify(sug && { fail: sug.fail, eq: sug.sys.eq.length }));
-    if (!hxc || hxc.card.models !== 4 || !hxc.card.tv || hxc.tvUp !== 0.75 || hxc.tvBack !== 0.7 || hxc.ins !== 'true') notes.push('the heat exchanger card: ' + JSON.stringify(hxc));
+    if (!hxc || hxc.card.models !== 5 || !hxc.card.tv || hxc.tvUp !== 0.75 || hxc.tvBack !== 0.7 || hxc.ins !== 'true') notes.push('the heat exchanger card: ' + JSON.stringify(hxc));
     if (!chart || chart.f < 2 || chart.x < 2 || chart.hov < 50 || !/line stopped/.test(chart.text) || !/E-101/.test(chart.text)) notes.push('the temperature chart: ' + JSON.stringify(chart && { f: chart.f, x: chart.x, hov: chart.hov }));
     const p0 = sug && sug.sys.eq.find(e => e.id === 'P-101'), p1 = moved && moved.sys.eq.find(e => e.id === 'P-101'), p2 = back && back.sys.eq.find(e => e.id === 'P-101');
     if (!p1 || p1.x !== p0.x + 1 || !p2 || p2.x !== p0.x || !back.ok) notes.push('moving the pump with the arrows: ' + JSON.stringify({ p0, p1, p2 }));

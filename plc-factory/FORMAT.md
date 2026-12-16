@@ -386,6 +386,36 @@ on. `factory.js` `machines()` calls `PANEL.attach(M, f)` after the builds: a mac
 its machine (a rebuilt machine with other devices puts it out of service). The prints draw your PS1, F2 and F3. The HUD
 row "Machine panels" comes from `PANEL.row(f)`; the machine readout says whose panel it has.
 
+### Faster heads (Part 4b)
+
+The filler and the capper come in head models (`MK.MODELS[type]`, the first is the stand-in's): fillers `v1` (1 valve),
+`v2` and `v4` (inline net-weight fillers, 2 or 4 valves), cappers `c1` and `c2` (inline twin-chuck). A build saves its
+model as `head.m` (left out for the stand-in's head, so older saves are unchanged); `MK.headOf(b)` gives the model,
+`MK.jobsOf(b)` its jobs. An inline head's `head.x` is valve (chuck) 1, the one nearest the outfeed; valve k is at
+`MK.valveAt(x, k)` = x − (k − 1) × 0.21 m, and the exit pin, part of the head, is at `MK.pinAt(x)` = x + 0.05.
+
+An inline head keeps its belt running. Its placed devices: `IN_GATE` (a gate, O:0/2) holds the next bottle once n are
+counted in by `PE_COUNT` (I:0/2); `ZONE_FULL` sits over valve n; `PE_OUT` (I:0/6) counts them out 6 to 21 cm past the
+exit pin `OUT_GATE` (O:0/3). The maker's program (`BOTTLE.inlineProgram(type, n)`, or `program(type, { n })`) counts n in
+(CTU C5:0, gate shut at DN), waits 0.3 s with the zone full (T4:0), fills each valve to its own weight (filler: FILLk,
+WEIGHTk on I:1.(k − 1), FULLk on B3:0/k) or caps each until TORQUE_OKk or 2 s (capper: CHUCKk, CAPPEDk), then latches
+RELEASE (B3:0/5): the exit pin drops and the gate opens together, and n are counted out (CTU C5:1) before the pin comes
+back up. The extra points are spare points on the same three cards (`BOTTLE.headOut(k)`: valve 1 on O:0/1, valve k > 1 on
+O:0/(6 + k); `torqueIn(k)`: chuck 1 on I:0/4, chuck 2 on I:0/8; weights on IF8 Ch00-03). A station drives all 16 points
+of its OB16 (`Station.out`). A pin that comes up under a bottle knocks it over (`stats.dropped`, and a failed bench line).
+
+`L.product.fill(dt, nOpen, running)` takes the number of fill valves open and returns the g/s through all of them; the
+piping solves n valves in parallel (resistance R/n²). `PIPE.ctxOf(f).valves` is the installed filler's valve count; the
+water test opens them all, and the test key gets `,v2`/`,v4`, so a new filler needs a new water test. `PIPE.suggest`
+sizes the system for the valves (`SUGGEST`: 1 valve SC-15, 1½ in, PHE-25 at 70%; 2 valves PHE-41 at 85%; 4 valves SC-40,
+2 in, PHE-61 at 80%). Panels keep the tags of every model of their type (`tagsOf`).
+
+The line with both fast heads makes about 65 bottles a minute (970 a shift), where the case packer sets the pace; a
+fast filler alone about 590 a shift, a twin capper alone 480 (1 L) / 640 (500 mL), the stand-ins 380 / 470.
+`FACTORY.lineTop(f)` and `TOPS` give these for the layout note; the line's OEE pace (`line.opts.ideal`) is the job's
+target when that is faster than one case every 11 s. The case packer's "zone full and settled" timer only runs while
+its belt runs (a bottle stopped on the eye with the belt is not a full zone).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

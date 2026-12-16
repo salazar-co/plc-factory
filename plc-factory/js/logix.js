@@ -16,7 +16,7 @@
     c6: [[0, 250, '°C']],                       // Cell 6 shrink tunnel temperature
     weigher: [[0, 10000, 'g']],                 // L1 checkweigher load cells
     wrapper: [[0, 250, '°C']],                  // L1 shrink tunnel
-    filler: [[0, 2000, 'g']],                   // L2 filler scale
+    filler: [[0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g']], // L2 filler scale (an inline filler has one per valve)
     mixer: [[0, 50, 'kg']],                     // L3 mixing bowl load cells
     proofer: [[0, 60, '°C']],                   // L3 proofer air
     oven: [[0, 400, '°C']],                     // L3 oven thermocouple transmitter

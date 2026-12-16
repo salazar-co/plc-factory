@@ -106,10 +106,16 @@
   // psu, f2, f3 null until you pick them; dev: a sensor's output (pnp | npn), a pushbutton's contact block (no | nc);
   // w: where each wire is landed ('24', '0', 'Xn', 'AIk'), or missing (not landed).
   const TERM_RE = /^(24|0|X\d{1,2}|AI[0-7])$/;
+  // every tag a machine of this type can have, whatever head it has (Part 4b: an inline filler's FILL1..FILL4, IN_GATE...)
+  function tagsOf(type) {
+    const ns = MK() && MK().MODELS && MK().MODELS[type] ? MK().MODELS[type].map(h => h.n || 1) : [1], out = new Set();
+    for (const n of new Set(ns)) for (const x of Object.values(BT().ioFor(type, n))) out.add(x.tag);
+    return out;
+  }
   function normSys(p, type) {
     type = type || (p && p.type);
     if (!BT() || !BT().TYPES.includes(type)) return null;
-    const tags = new Set(Object.values(BT().ioFor(type)).map(x => x.tag));
+    const tags = tagsOf(type);
     const o = { v: 1, type, psu: null, f2: null, f3: null, ai: {}, dev: {}, w: {} };
     if (p && typeof p === 'object') {
       if (PSU[p.psu]) o.psu = p.psu;

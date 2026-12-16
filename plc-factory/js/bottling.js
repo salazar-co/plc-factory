@@ -24,7 +24,42 @@
     casepacker: { 'I:0/2': { tag: 'PE_COUNT', desc: 'Photo-eye after the bottle gate: ON while a bottle passes' }, 'I:0/3': { tag: 'PACKED', desc: 'Robot signal: ON for a moment when it has put 6 bottles in a case' }, 'I:0/4': { tag: 'CASES_OK', desc: 'Case magazine sensor, ON while there are cases' }, 'I:0/5': { tag: 'ZONE_FULL', desc: 'Photo-eye in the pick zone, ON when bottles are queued up to it' }, 'O:0/1': { tag: 'PACK', desc: 'Pick request to the packing robot' }, 'O:0/2': { tag: 'GATE', desc: 'Bottle stop gate: ON holds the next bottle back' } },
     palletizer: PK.IO.palletizer
   };
-  function ioFor(t) {
+  // Faster heads (step 6 Part 4b): an inline filler with n valves or an inline twin capper. The belt keeps running and
+  // two pins hold the bottles: the entry gate (a stop gate you place, IN_GATE) and the exit pin (part of the head,
+  // OUT_GATE). Valve or chuck k is at the head's point minus (k-1) x INLINE.P; the exit pin is INLINE.PIN past valve 1.
+  // Their extra I/O goes on the spare points of the same cards: Pt08 and up of the OB16, more channels of the IF8.
+  const INLINE = { P: 0.21, PIN: 0.05, MAX: 4 };
+  const headOut = k => (k === 1 ? 1 : 6 + k);           // FILL1 / CHUCK1 on Pt01, the others on Pt08, Pt09, Pt10
+  const torqueIn = k => (k === 1 ? 4 : 8);             // TORQUE_OK1 on Pt04, TORQUE_OK2 on Pt08
+  function ioInline(t, n) {
+    const io = Object.assign({}, PK.base); delete io['I:0/5'];
+    io['I:0/2'] = { tag: 'PE_COUNT', desc: 'Photo-eye just after the entry gate, ON while a bottle goes past (counts them in)' };
+    io['I:0/6'] = { tag: 'PE_OUT', desc: 'Photo-eye past the exit pin, ON while a bottle goes past (counts them out)' };
+    io['O:0/2'] = { tag: 'IN_GATE', desc: `Entry gate: ON holds the next bottle back while ${n} are under the ${t === 'filler' ? 'valves' : 'chucks'}` };
+    io['O:0/3'] = { tag: 'OUT_GATE', desc: `Exit pin: ON (up) holds the bottles under the ${t === 'filler' ? 'valves' : 'chucks'}, OFF lets them out` };
+    io['B3:0/5'] = { tag: 'RELEASE', desc: 'All done: the bottles are being let out' };
+    if (t === 'filler') {
+      io['I:0/3'] = IO.filler['I:0/3'];
+      io['I:0/4'] = { tag: 'ZONE_FULL', desc: `Photo-eye over the last valve, ON when its bottle is there (all ${n} in)` };
+      for (let k = 1; k <= n; k++) {
+        io['O:0/' + headOut(k)] = { tag: 'FILL' + k, desc: `Fill valve ${k} solenoid` };
+        io['I:1.' + (k - 1)] = { tag: 'WEIGHT' + k, desc: `Load cell under fill valve ${k}, grams (bottle plus drink)` };
+        io['B3:0/' + k] = { tag: 'FULL' + k, desc: `The bottle under valve ${k} has reached its fill weight` };
+      }
+    } else {
+      io['I:0/3'] = IO.capper['I:0/3'];
+      io['I:0/5'] = { tag: 'ZONE_FULL', desc: `Photo-eye over the last chuck, ON when its bottle is there (all ${n} in)` };
+      for (let k = 1; k <= n; k++) {
+        io['O:0/' + headOut(k)] = { tag: 'CHUCK' + k, desc: `Capping chuck ${k}: picks a cap and screws it on` };
+        io['I:0/' + torqueIn(k)] = { tag: 'TORQUE_OK' + k, desc: `Chuck ${k} clutch switch, ON when its cap is screwed down tight` };
+        io['B3:0/' + k] = { tag: 'CAPPED' + k, desc: `The bottle under chuck ${k} is done` };
+      }
+    }
+    return io;
+  }
+  // n: how many valves (filler) or chucks (capper) the head has; 2 and up is an inline head
+  function ioFor(t, n) {
+    if (n > 1 && (t === 'filler' || t === 'capper')) return ioInline(t, Math.min(INLINE.MAX, n));
     const io = Object.assign({}, PK.base, IO[t]);
     if (t === 'unscrambler') delete io['O:0/4'];
     if (t === 'palletizer') delete io['I:0/7']; else if (t !== 'casepacker') delete io['I:0/5'];
@@ -36,6 +71,33 @@
   const bottlesIn = s => s.line.items.filter(b => b.kind === 'bottle' && b.state === 'belt' && b.x >= s.x0 && b.x < s.x1);
   const atX = (s, x, tol) => s.line.items.find(b => b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - s.lx(x)) <= tol);
   const fillOK = b => b.size && Math.abs(b.fill - b.size) <= b.size * B.TOL;
+  // the head of a machine you built: how many valves or chucks, and where valve k is (1 = nearest the outfeed)
+  const nOf = s => (s.build && s.build.n) || 1;
+  const headX = (s, k) => s.hx(2.5) - (k - 1) * INLINE.P;
+  // an inline head's pins: the exit pin (up while OUT_GATE is on) holds the bottle that reaches it, unless its centre is
+  // already past it; the entry gate (IN_GATE) holds the bottle whose front edge reaches its pin, like the case packer's
+  function inlineHold(s, b) {
+    if (b.kind !== 'bottle' || nOf(s) < 2) return false;
+    const lx = b.x - s.x0, pin = s.hx(2.5) + INLINE.PIN;
+    if (s.out[3] && lx + b.L / 2 >= pin - 0.005 && lx < pin) return true;
+    const g = s.build.devOf('IN_GATE');
+    return !!(s.out[2] && g && lx <= g.x - 0.045 && lx > g.x - 0.125);
+  }
+  // A pin that comes up under a bottle knocks it over: the entry gate's and the exit pin each have to rise in a gap
+  // between two bottles (the same as a real stop pin: it hits the bottle's base and tips it)
+  function inlinePins(s, L) {
+    if (nOf(s) < 2) return;
+    const was = s._pins || [false, false], now = [!!s.out[2], !!s.out[3]], g = s.build.devOf('IN_GATE');
+    const xs = [g ? g.x : null, s.hx(2.5) + INLINE.PIN];
+    [0, 1].forEach(k => {
+      if (!now[k] || was[k] || xs[k] === null) return;
+      for (const b of L.items) if (b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - s.lx(xs[k])) < b.L / 2 - 0.01) {
+        b.state = 'drop'; b.t = 0; L.stats.dropped++;
+        s.events.push(k ? 'The exit pin came up under a bottle and knocked it over: the last bottle out was not clear of the pin yet.' : 'The entry gate\'s pin came up under a bottle and knocked it over.');
+      }
+    });
+    s._pins = now;
+  }
   const camBad = b => !fillOK(b) || !b.capped || !b.capTight || b.label !== 'good';
   const goodBottle = b => !camBad(b) && b.rinsed;
   const hiss = s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.05 : 0, hiss: s.out[1] ? 0.12 : 0 });
@@ -71,42 +133,63 @@
       sound: hiss },
     filler: { air: true,
       init(s) { s.sizeSel = 1000; s.spilled = 0; s.gap = 0.12; },
-      inputs(s, I) { I[2] = s.job('PE_FILL', 2.545); I[3] = s.sizeSel === 1000; },
-      analog(s) { const b = atX(s, s.hx(2.5), 0.03); return [b ? Math.round(B.TARE + b.fill + (s.flt.drift ? 40 : 0)) : (s.flt.drift ? 40 : 0)]; },
+      hold: inlineHold,
+      inputs(s, I) {
+        if (nOf(s) > 1) { I[2] = s.job('PE_COUNT'); I[3] = s.sizeSel === 1000; I[4] = s.job('ZONE_FULL'); I[6] = s.job('PE_OUT'); return; }
+        I[2] = s.job('PE_FILL', 2.545); I[3] = s.sizeSel === 1000;
+      },
+      // a load cell under each valve: bottle plus drink (the calibration drift is on valve 1's)
+      analog(s) { const out = []; for (let k = 1; k <= nOf(s); k++) { const b = atX(s, headX(s, k), 0.03), d = k === 1 && s.flt.drift ? 40 : 0; out.push(b ? Math.round(B.TARE + b.fill + d) : d); } return out; },
       step(s, dt, O, air, L) {
-        const vx = s.hx(2.5), b = atX(s, vx, 0.03), open = O[1] && air; // vx: the fill valve, over the load cell
+        inlinePins(s, L);
+        const n = nOf(s), vx = headX(s, 1); // vx: fill valve 1 (an inline head's valve nearest the outfeed), over its load cell
+        const valves = []; for (let k = 1; k <= n; k++) valves.push({ k, b: atX(s, headX(s, k), 0.03), open: !!O[headOut(k)] && air });
+        const nOpen = valves.filter(v => v.open).length;
         // the drink comes from your product piping when it is in service (your factory, step 6 part 3): its pump runs
-        // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet
-        const flow = L.product ? L.product.fill(dt, open, !!s.lights[0]) : B.FLOW;
+        // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet. With
+        // several valves open they share it (the piping sees them in parallel).
+        const total = L.product ? L.product.fill(dt, nOpen, !!s.lights[0]) : B.FLOW * nOpen, flow = nOpen ? total / nOpen : 0;
         if (L.product && L.product.events.length) for (const e of L.product.events.splice(0)) s.events.push(e);
         // warm drink (your heat exchanger, step 6 Part 3c): part of the flow foams over the neck while the valve is open, and
         // some gushes out after it shuts. It all goes down the trench drain (to your floor sump, when it is in service).
         const T = L.product && L.product.drinkT ? L.product.drinkT() : null, foam = T === null ? 0 : L.product.foam();
-        if (open && b) { b.fill += flow * (1 - foam) * dt; b.filling = true; if (foam > 0) { s.foamed = (s.foamed || 0) + flow * foam * dt; L.toDrain = (L.toDrain || 0) + flow * foam * dt / 1000; } }
-        else if (open && !b) { s.spilled += flow * dt; L.toDrain = (L.toDrain || 0) + flow * dt / 1000; if (flow > 1) s.once('spill', true, 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
-        if (!open) s._ev.spill = false;
-        if (!open && b && b.filling) {
-          b.filling = false; if (s.flt.drip) b.fill += 60; // a sticky valve keeps dripping after it closes
-          if (T !== null) { const gone = b.fill * L.product.gush(); if (gone > 0) { b.fill -= gone; s.foamed = (s.foamed || 0) + gone; L.toDrain = (L.toDrain || 0) + gone / 1000; } }
+        for (const { k, b, open } of valves) {
+          if (open && b) { b.fill += flow * (1 - foam) * dt; b.filling = true; if (foam > 0) { s.foamed = (s.foamed || 0) + flow * foam * dt; L.toDrain = (L.toDrain || 0) + flow * foam * dt / 1000; } }
+          else if (open && !b) { s.spilled += flow * dt; L.toDrain = (L.toDrain || 0) + flow * dt / 1000; if (flow > 1) s.once('spill', true, n > 1 ? `Fill valve ${k} opened with no bottle under it. Drink all over the filler.` : 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
+          if (!open && b && b.filling) {
+            b.filling = false; if (s.flt.drip && k === 1) b.fill += 60; // a sticky valve keeps dripping after it closes
+            if (T !== null) { const gone = b.fill * L.product.gush(); if (gone > 0) { b.fill -= gone; s.foamed = (s.foamed || 0) + gone; L.toDrain = (L.toDrain || 0) + gone / 1000; } }
+          }
         }
+        if (!nOpen) s._ev.spill = false;
         if (T !== null) { if (T > 8 && !s.warmSaid) { s.warmSaid = true; s.events.push(`The drink is ${T.toFixed(1)} °C at the filler: it foams out of the bottles. Carbonated drink only keeps its fizz at 6 °C or colder: check the heat exchanger's ice-water valve.`); } else if (T < 7) s.warmSaid = false; }
         for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0 }) },
     capper: { air: true, refill: ['caps', B.CAPS, 'Cap chute refilled.'],
       init(s) { s.caps = B.CAPS; s.gap = 0.12; },
-      inputs(s, I) { const b = atX(s, s.hx(2.5), 0.03); I[2] = s.job('PE_CAP', 2.545); I[3] = s.caps > 0 && !s.flt.chute; I[4] = !!b && b.capped && b.capTight; },
+      hold: inlineHold,
+      inputs(s, I) {
+        const tight = k => { const b = atX(s, headX(s, k), 0.03); return !!b && b.capped && b.capTight; };
+        I[3] = s.caps > 0 && !s.flt.chute;
+        if (nOf(s) > 1) { I[2] = s.job('PE_COUNT'); I[5] = s.job('ZONE_FULL'); I[6] = s.job('PE_OUT'); for (let k = 1; k <= nOf(s); k++) I[torqueIn(k)] = tight(k); return; }
+        I[2] = s.job('PE_CAP', 2.545); I[4] = tight(1);
+      },
       step(s, dt, O, air, L) {
-        const cx = s.hx(2.5), b = atX(s, cx, 0.03); // cx: the capping chuck
-        if (O[1] && air && b && !b.capped) {
+        inlinePins(s, L);
+        const cx = headX(s, 1); // cx: the capping chuck (an inline head's chuck nearest the outfeed)
+        for (let k = 1; k <= nOf(s); k++) {
+          const b = atX(s, headX(s, k), 0.03);
+          if (!(O[headOut(k)] && air && b && !b.capped)) continue;
           if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
-          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !s.flt.clutch && s.airBar() >= 4.5; } } // below 4.5 bar the chuck slips
+          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !(s.flt.clutch && k === 1) && s.airBar() >= 4.5; } } // below 4.5 bar the chuck slips
         }
         for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(cx + 0.5)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
         s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, whine: s.out[1] ? 0.05 : 0, wfreq: 520 }) },
     blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
+      hold(s, b) { return b.kind === 'bottle' && !b.pocket && !!b.screwWait && b.x >= s.x0; },
       init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
       inputs(s, I) {
         const cam = s.devOf('CAMERA', 2.0), b = cam && atX(s, cam.x, 0.03); // the camera triggers itself on the bottle in front of it
@@ -115,9 +198,15 @@
       },
       step(s, dt, O, air, L) {
         // the timing screw puts each bottle in a pocket, 0.25 m apart, lined up with the camera and the pusher
-        const ph = s.beltPos % B.PITCH;
-        for (const b of bottlesIn(s)) {
-          if (!b.pocket && b.x - s.x0 < 0.4) { const k = Math.round((b.x - s.x0 - ph) / B.PITCH); b.x = s.x0 + ph + k * B.PITCH; b.pocket = true; }
+        // One bottle per pocket: a bottle that arrives closer behind the one ahead than a pocket waits at the screw (hold)
+        // until the next free pocket comes round to it.
+        const ph = s.beltPos % B.PITCH, inS = bottlesIn(s);
+        for (const b of inS) {
+          if (!b.pocket && b.x - s.x0 < 0.4) {
+            const x = s.x0 + ph + Math.round((b.x - s.x0 - ph) / B.PITCH) * B.PITCH;
+            const taken = inS.some(o => o !== b && o.pocket && Math.abs(o.x - x) < B.PITCH / 2);
+            if (!taken && (!b.screwWait || Math.abs(b.x - x) < 0.012)) { b.x = x; b.pocket = true; b.screwWait = false; } else b.screwWait = true;
+          }
           const lx = b.x - s.x0;
           if (!b.label && lx >= s.hx(1.25)) { if (s.labels > 0) { s.labels--; s.n++; b.label = s.flt.splice ? (s.n % 3 ? 'bad' : 'good') : (s.n % 23 === 0 ? 'bad' : 'good'); } else b.label = 'none'; }
         }
@@ -173,8 +262,44 @@
   Object.assign(PK.DEFS, DEFS);
 
   // ---------- Known-good programs ----------
+  // The maker's program for an inline head (step 6 Part 4b), n valves or chucks: count n in past the entry gate and close
+  // it; once the last one has settled under its valve, fill each to its own weight (or cap each until its clutch says
+  // tight, 2 s at most); when all n are done, drop the exit pin and open the entry gate together, so the full bottles go
+  // out while the next n come in; n counted out past the exit pin: the pin comes up again. The belt never stops for a
+  // bottle, so READY stays on and the machine before keeps running: the bottles queue up against the entry gate.
+  function inlineProgram(type, n) {
+    const R = [], F = type === 'filler', rel = 'B3:0/5', what = F ? 'valve' : 'chuck', all = [];
+    for (let k = 1; k <= n; k++) all.push(c('XIC', 'B3:0/' + k));
+    R.push(runRung(false));
+    R.push(ote('Belt runs while the next machine is ready: the pins hold the bottles, not the belt', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+    R.push(ready());
+    R.push(rung('Count the bottles in past the entry gate', [[c('XIC', 'I:0/2')]], { op: 'CTU', addr: 'C5:0', pre: n }));
+    R.push(ote(`${n} in: close the entry gate`, [[c('XIC', 'C5:0/DN')]], 'O:0/2'));
+    R.push(ton(`All ${n} in place and settled`, [[c('XIC', 'C5:0/DN'), c('XIC', F ? 'I:0/4' : 'I:0/5'), c('XIO', rel)]], 'T4:0', 300));
+    for (let k = 1; k <= n; k++) {
+      const out = 'O:0/' + headOut(k), done = 'B3:0/' + k;
+      if (F) {
+        R.push(otl(`Valve ${k}: full at 525 g (500 ml) or 1025 g (1 L)`, [[c('XIC', 'T4:0/DN'), c('XIO', 'I:0/3'), cmp('GEQ', 'I:1.' + (k - 1), 525)], [null, c('XIC', 'I:0/3'), cmp('GEQ', 'I:1.' + (k - 1), 1025)]], done, [[0, 1], [0, 3]]));
+        R.push(ote(`Fill valve ${k} open until its bottle is full`, [[c('XIC', 'B3:0/0'), c('XIC', 'T4:0/DN'), c('XIO', done), c('XIO', rel)]], out));
+      } else {
+        R.push(ote(`Chuck ${k} caps its bottle (needs caps)`, [[c('XIC', 'B3:0/0'), c('XIC', 'T4:0/DN'), c('XIO', done), c('XIO', rel), c('XIC', 'I:0/3')]], out));
+        R.push(ton(`Chuck ${k} time limit`, [[c('XIC', out)]], 'T4:' + k, 2000));
+        R.push(otl(`Bottle ${k} capped: tight, or gave up after 2 s`, [[c('XIC', 'I:0/' + torqueIn(k))], [c('XIC', 'T4:' + k + '/DN')]], done, [[0, 0], [0, 1]]));
+      }
+    }
+    R.push(rung(`All ${n} done: open the entry gate for the next ${n}`, [all.concat([c('XIO', rel)])], { op: 'RES', addr: 'C5:0', pre: 0 }));
+    R.push(otl(`All ${n} done: let them out`, [all.slice()], rel));
+    R.push(ote('Exit pin up, except while letting them out', [[c('XIC', 'B3:0/0'), c('XIO', rel)]], 'O:0/3'));
+    R.push(rung('Count the bottles out past the exit pin', [[c('XIC', 'I:0/6')]], { op: 'CTU', addr: 'C5:1', pre: n }));
+    R.push(otu(`All ${n} out: exit pin up again`, [[c('XIC', 'C5:1/DN')]], rel));
+    for (let k = 1; k <= n; k++) R.push(otu(`Ready for the next bottle under ${what} ${k}`, [[c('XIC', 'C5:1/DN')]], 'B3:0/' + k));
+    R.push(rung('Start counting out the next ones', [[c('XIC', 'C5:1/DN')]], { op: 'RES', addr: 'C5:1', pre: 0 }));
+    R.push(...lights(false, F ? null : [c('XIC', 'B3:0/0'), c('XIO', 'I:0/3')]));
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type, n));
+  }
   function program(type, o) {
     o = o || {}; const R = [];
+    if (o.n > 1 && (type === 'filler' || type === 'capper')) return inlineProgram(type, Math.min(INLINE.MAX, o.n));
     if (type === 'unscrambler') {
       R.push(runRung(false));
       R.push(ote('Belt runs while the rinser is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
@@ -237,7 +362,7 @@
       } else {
         R.push(rung('Count bottles past the gate', [[c('XIC', 'I:0/2')]], { op: 'CTU', addr: 'C5:0', pre: 6 }));
         R.push(ote('Six counted: close the gate', [[c('XIC', 'C5:0/DN')]], 'O:0/2'));
-        R.push(ton('Pick zone full and settled', [[c('XIC', 'C5:0/DN'), c('XIC', 'I:0/5')]], 'T4:0', 400));
+        R.push(ton('Pick zone full and settled (times only while the belt runs)', [[c('XIC', 'C5:0/DN'), c('XIC', 'I:0/5'), c('XIC', 'O:0/0')]], 'T4:0', 400));
         R.push(otl('Pick the six', [[c('XIC', 'B3:0/0'), c('XIC', 'T4:0/DN'), c('XIC', 'I:0/4')]], 'O:0/1'));
         R.push(otu('Robot done', [[c('XIC', 'I:0/3')]], 'O:0/1'));
         R.push(rung('Start counting the next six', [[c('XIC', 'I:0/3')]], { op: 'RES', addr: 'C5:0', pre: 0 }));
@@ -442,15 +567,19 @@
     const s = m.sim, L = m.line, rows = [];
     if (m.st === 'unscrambler') rows.push(['Bottles in hopper', s.hopper, s.hopper < 60 ? 'warm' : ''], ['Bottle size', (L.size === 1000 ? '1 L' : '500 ml')], ['Spilled', s.spills, s.spills ? 'bad' : '']);
     if (m.st === 'rinser') rows.push(['Air knife', s.out[1] ? 'Blowing' : 'Off'], ['Air used', s.runT ? Math.round(s.airT / s.runT * 100) + '% of run time' : '-']);
-    if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']);
+    if (m.st === 'filler' && nOf(s) > 1) { const n = nOf(s), w = s.analog(), open = []; for (let k = 1; k <= n; k++) if (s.out[headOut(k)]) open.push(k);
+      rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scales', w.map(g => g + ' g').join(', ')], ['Fill valves', open.length ? 'Open: ' + open.join(', ') : 'All closed'], ['Exit pin', s.out[3] ? 'Up' : 'Down']);
       if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
-    if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
+    else if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']);
+      if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
+    if (m.st === 'capper' && nOf(s) > 1) rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chucks', [1, 2].map(k => s.out[headOut(k)] ? 'running' : 'off').join(', ')], ['Exit pin', s.out[3] ? 'Up' : 'Down']);
+    else if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
     if (m.st === 'blabeler') rows.push(['Labels left', s.labels, s.labels < 80 ? 'warm' : ''], ['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 8).map(b => b ? '1' : '0').join('') : '-']);
     if (m.st === 'casepacker') rows.push(['Cases left', s.cases, s.cases < 10 ? 'warm' : ''], ['Bottles counted', m.plc ? m.plc.C[0].acc : 0]);
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }

@@ -435,8 +435,10 @@
         }
         return z;
       };
+      // labels of parts close together step up, so each can be read (an inline head's eyes are 5 cm apart)
+      const lift = {}; { const lab = []; rt.dev.slice().sort((a, b) => a.x - b.x).forEach(d => { let k = 0; while (k < 3 && lab.some(q => q.k === k && Math.abs(q.x - d.x) < 0.3)) k++; lab.push({ x: d.x, k }); lift[d.id] = k * 0.17; }); }
       for (const d of rt.dev) {
-        const K = MK.DEVS[d.kind], x = d.x, J = d.job ? (MK.JOBS[rt.type] || []).find(j => j.tag === d.job) : null;
+        const K = MK.DEVS[d.kind], x = d.x, J = d.job ? MK.jobsOf(rt.build).find(j => j.tag === d.job) : null;
         const tags = J ? (J.tags || [J.tag]) : [], where = tags.map(t => (tags.length > 1 ? t + ' ' : '') + addr(t)).join(', ');
         if (K.sense) {
           const y = BT + d.h, beamM = new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: 0.75 });
@@ -466,7 +468,7 @@
             if (d.kind === 'ultra') { beamM.color.setHex(0xbfe8ff); beamM.opacity = 0.18; beamM.side = THREE.DoubleSide; beamM.depthWrite = false; }
             beam.rotation.x = Math.PI / 2; g.add(beam);
           }
-          this.label(g, d.job || 'Spare ' + K.short.toLowerCase(), d.job ? K.short + ', ' + where : 'not wired to a job', x, y + 0.45, 0.6);
+          this.label(g, d.job || 'Spare ' + K.short.toLowerCase(), d.job ? K.short + ', ' + where : 'not wired to a job', x, y + 0.45 + lift[d.id], 0.6);
           // full length when it does not switch: to the reflector, or fading out for a diffuse eye and an ultrasonic
           const far = d.kind === 'pe_diffuse' || d.kind === 'ultra' ? -0.25 : -0.46;
           out.push({ update: () => {
@@ -482,7 +484,7 @@
           const red = mat(0xe74c3c);
           g.add(at(box(0.07, 0.1, 0.07, mat(0x55626d, { metalness: 0.4 })), x, BT - 0.09, 0));
           const pin = cyl(0.012, 0.012, 0.14, red); g.add(pin);
-          this.label(g, 'Stop gate', d.job ? 'GATE ' + where : 'spare, not wired to a job', x, BT + 0.45, 0.45);
+          this.label(g, d.job === 'IN_GATE' ? 'Entry gate' : 'Stop gate', d.job ? d.job + ' ' + where : 'spare, not wired to a job', x, BT + 0.45 + lift[d.id], 0.45);
           out.push({ update: () => { const on = rt.state(cell, d); pin.position.set(x, BT + (on ? 0.1 : 0.015) - 0.07, 0); } });
         } else if (d.kind === 'pusher') {
           const body = cyl(0.05, 0.05, 0.4, mat(0xb9c2c9, { metalness: 0.6 })); body.rotation.x = Math.PI / 2; g.add(at(body, x, BT + 0.105, 0.75));
@@ -1279,7 +1281,44 @@
         this.hit(hg, m.id, 'inspect:nozzle', 0.35, 2.5, 1.2, -0.25, 'Inspect the air knife');
         if (!BLD) eyes.push(pe(2.5, 'I:0/2', 'PE_RINSE'));
       }
-      if (T === 'filler') {
+      // An inline head (Part 4b): valves (chucks) 21 cm apart back from valve 1 at 2.5, and the exit pin 5 cm past it
+      const HB = BLD ? root.PLCF.MK.headOf(BLD) : null, NV = HB && HB.inline ? HB.n : 0, BTL = root.PLCF.BOTTLE;
+      if (NV) {
+        const xs = []; for (let k = 1; k <= NV; k++) xs.push(2.5 - (k - 1) * 0.21);
+        const lo = xs[NV - 1] - 0.2, hi = 2.7, mid = (lo + hi) / 2, wd = hi - lo;
+        [lo + 0.06, hi - 0.06].forEach(x => hg.add(at(box(0.1, 1.6, 0.1, steel), x, 1.7, -0.6)));
+        hg.add(at(box(wd, 0.1, 0.62, steel), mid, 2.45, -0.3));
+        v.heads = []; v.outs = xs.map((x, i) => (BTL ? BTL.headOut(i + 1) : 1));
+        if (T === 'filler') {
+          const man = cyl(0.12, 0.12, wd, mat(0xd8dee4, { metalness: 0.7, roughness: 0.25 })); man.rotation.z = Math.PI / 2; hg.add(at(man, mid, 2.2, -0.2));
+          xs.forEach((x, i) => {
+            hg.add(at(cyl(0.02, 0.02, 0.7, steel), x, 1.85, -0.1));
+            hg.add(at(cyl(0.05, 0.03, 0.25, mat(0xb9c2c9, { metalness: 0.6 })), x, 1.38, 0));
+            const st = cyl(0.012, 0.012, 0.18, new THREE.MeshBasicMaterial({ color: 0xf4a259, transparent: true, opacity: 0.8 })); hg.add(at(st, x, 1.2, 0)); v.heads.push(st);
+            hg.add(at(box(0.18, 0.03, 0.18, mat(0x9aa4ad, { metalness: 0.7 })), x, 0.905, 0));
+            this.label(hg, 'Valve ' + (i + 1), `FILL${i + 1} O:0/${v.outs[i]}, WEIGHT${i + 1} I:1.${i}`, x, 1.62 + (i % 2) * 0.16, 0.3);
+          });
+          const disp = box(0.3, 0.2, 0.06, dark); hg.add(at(disp, 2.5, 1.3, 0.65)); hg.add(at(box(0.04, 0.5, 0.04, steel), 2.5, 1.0, 0.65));
+          this.label(hg, `Inline filler, ${NV} valves`, 'exit pin OUT_GATE O:0/3', mid, 3.0, -0.3);
+          this.hit(hg, m.id, 'inspect:valve', 0.3, 2.5, 1.45, 0, 'Inspect fill valve 1');
+          this.hit(hg, m.id, 'inspect:loadcell', 0.35, 2.5, 1.3, 0.65, 'Inspect the load cells and scale display');
+        } else {
+          const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.2, 0.35, 18, 1, true), mat(0x6c757d, { metalness: 0.4, side: THREE.DoubleSide })); hg.add(at(bowl, lo - 0.6, 2.1, -0.75));
+          const chute = box(0.08, 0.06, 0.9, steel); chute.rotation.x = -0.5; hg.add(at(chute, lo - 0.2, 1.75, -0.4)); chute.rotation.y = 0.5;
+          xs.forEach((x, i) => {
+            hg.add(at(cyl(0.02, 0.02, 0.8, steel), x, 1.95, -0.1));
+            const ch = new THREE.Group(); at(ch, x, 1.45, 0); hg.add(ch); ch.add(cyl(0.07, 0.06, 0.2, mat(0xe0a800, { metalness: 0.4 }))); ch.add(at(box(0.16, 0.03, 0.03, dark), 0, -0.05, 0)); v.heads.push(ch);
+            this.label(hg, 'Chuck ' + (i + 1), `CHUCK${i + 1} O:0/${v.outs[i]}, TORQUE_OK${i + 1} I:0/${BTL ? BTL.torqueIn(i + 1) : 4}`, x, 1.7 + (i % 2) * 0.16, 0.3);
+          });
+          this.label(hg, 'Inline twin capper', 'exit pin OUT_GATE O:0/3; caps: refill with E', mid, 2.75, -0.3);
+          this.hit(hg, m.id, 'refill', 0.45, lo - 0.6, 2.1, -0.75, 'Refill the cap hopper');
+          this.hit(hg, m.id, 'inspect:capchute', 0.3, lo - 0.2, 1.75, -0.4, 'Inspect the cap chute');
+          this.hit(hg, m.id, 'inspect:chuck', 0.3, 2.5, 1.5, 0, 'Inspect capping chuck 1');
+        }
+        hg.add(at(box(0.07, 0.1, 0.07, mat(0x55626d, { metalness: 0.4 })), 2.55, 0.825, 0));
+        v.pin = cyl(0.012, 0.012, 0.14, mat(0xe74c3c)); hg.add(v.pin);
+      }
+      if (T === 'filler' && !NV) {
         hg.add(at(box(0.12, 1.6, 0.12, steel), 2.5, 1.7, -0.6)); hg.add(at(box(0.12, 0.1, 0.62, steel), 2.5, 2.45, -0.3));
         const tank = cyl(0.35, 0.35, 0.6, mat(0xd8dee4, { metalness: 0.7, roughness: 0.25 })); hg.add(at(tank, 2.5, 2.85, -0.3));
         v.valve = cyl(0.05, 0.03, 0.25, mat(0xb9c2c9, { metalness: 0.6 })); hg.add(at(v.valve, 2.5, 1.38, 0));
@@ -1291,7 +1330,7 @@
         this.hit(hg, m.id, 'inspect:loadcell', 0.35, 2.5, 1.3, 0.65, 'Inspect the load cell and scale display');
         if (!BLD) eyes.push(pe(2.545, 'I:0/2', 'PE_FILL'));
       }
-      if (T === 'capper') {
+      if (T === 'capper' && !NV) {
         hg.add(at(box(0.12, 1.5, 0.12, steel), 2.5, 1.65, -0.6)); hg.add(at(box(0.12, 0.1, 0.62, steel), 2.5, 2.35, -0.3));
         v.chuck = new THREE.Group(); at(v.chuck, 2.5, 1.45, 0); hg.add(v.chuck); v.chuck.add(cyl(0.07, 0.06, 0.2, mat(0xe0a800, { metalness: 0.4 }))); v.chuck.add(at(box(0.16, 0.03, 0.03, dark), 0, -0.05, 0));
         const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.2, 0.35, 18, 1, true), mat(0x6c757d, { metalness: 0.4, side: THREE.DoubleSide })); hg.add(at(bowl, 1.7, 2.1, -0.75));
@@ -1489,6 +1528,7 @@
       const tapeMat = mat(0xc8a165), lblMat = new THREE.MeshBasicMaterial({ color: 0xffffff }), wrapMat = new THREE.MeshStandardMaterial({ color: 0xddeeff, transparent: true, opacity: 0.25, roughness: 0.1 }), crushMat = mat(0x7a5a3a);
       return {
         m, g, kit, // kit: the devices of a machine you built (step 6 Part 2), drawn where you put them
+        heads: v.heads ? v.heads.length : 0, // an inline head's valves or chucks (Part 4b)
         update: (dt, t) => {
           fr.tex.offset.x = -cell.beltPos / (5 / 10); turnTex.forEach(tx => tx.offset.x = -cell.beltPos * 2); fr.rollers.forEach(r => r.rotation.y = -cell.beltPos / 0.07); fan.rotation.z = -cell.beltPos * 40;
           for (const e of eyes) e.v.update(cell.pe(e.x) ? 0.2 : null);
@@ -1504,8 +1544,13 @@
           if (T === 'wrapper') { v.bar.position.set(1.6, 2.05 - cell.bar * 0.75, 0); const h = Math.max(0, Math.min(1, (cell.temp - 40) / 140)); v.tun.emissive.setRGB(0.5 * h, 0.15 * h, 0); }
           if (T === 'unscrambler') { const k = Math.max(0.05, cell.hopper / 600); v.fillLvl.scale.y = k; v.fillLvl.position.set(1.0, 1.32 + 0.4 * k, -1.05); v.wheel.rotation.y = -cell.beltPos * 3; }
           if (T === 'rinser') { v.puff.visible = !!cell.out[1] && !cell.flt.nozzle; v.puff.scale.setScalar(0.8 + Math.random() * 0.4); }
-          if (T === 'filler') { v.stream.visible = !!cell.out[1]; }
-          if (T === 'capper') { v.chuck.position.y = cell.out[1] ? 1.36 : 1.45; if (cell.out[1]) v.chuck.rotation.y += dt * 25; }
+          if (v.heads) {
+            v.heads.forEach((h, i) => { const o = !!cell.out[v.outs[i]]; if (T === 'filler') h.visible = o; else { h.position.y = o ? 1.36 : 1.45; if (o) h.rotation.y += dt * 25; } });
+            v.pin.position.set(2.55, 0.915 + (cell.out[3] ? 0.1 : 0.015) - 0.07, 0);
+          } else {
+            if (T === 'filler') { v.stream.visible = !!cell.out[1]; }
+            if (T === 'capper') { v.chuck.position.y = cell.out[1] ? 1.36 : 1.45; if (cell.out[1]) v.chuck.rotation.y += dt * 25; }
+          }
           if (T === 'blabeler') { v.screw.children.forEach((c, i) => { if (i) c.position.x = 0.06 + ((i - 1) * 0.12 + cell.beltPos * 0.48) % 0.6; }); if (v.rod) v.rod.position.set(3.0, 1.02, 0.5 - cell.pusher * 0.6); if (v.camLed) v.camLed.material.color.setHex(cell.inputs()[3] ? 0xff2a2a : cell.inputs()[2] ? 0x22dd55 : 0x333333); v.roll.scale.set(1, Math.max(0.3, cell.labels / 800), Math.max(0.3, cell.labels / 800)); }
           if (T === 'casepacker') { if (v.gate) v.gate.position.set(1.52, cell.out[2] ? 1.0 : 1.25, 0.15); const r = cell.robot || 0, ph = r < 0.5 ? r * 2 : 1, lift = r < 0.5 ? 0 : (r - 0.5) * 2; v.head.position.set(2.9 + ph * (1.35 * lift), 1.45 - 0.2 * Math.sin(Math.min(1, ph) * Math.PI) + 0.3 * lift, 0); }
           if (T === 'mixer') { const kg = cell.flour + cell.water, k = Math.min(1, kg / 40); v.dough.visible = kg > 0.3; v.dough.scale.y = Math.max(0.02, k * 0.65); v.dough.position.set(1.0, 1.0 + k * 0.33, -1.15); if (cell.out[3]) v.hook.rotation.y += dt * 6; }

@@ -43,11 +43,11 @@ module.exports = function pipingChecks(P, check) {
   const kvQ = PI.FILL.kv * Math.sqrt(1.5) / 3.6;
   // (Part 3c) heat exchangers: more plates take more heat out and lose less pressure; only the brazed one can't be opened to clean
   const hxs = Object.entries(PI.HX), hxBad = hxs.filter(([, d]) => !(d.name && d.spec && d.teaches && d.price > 0 && d.UA > 0 && d.dp > 0 && d.dpw > 0 && d.L > 0)).map(([k]) => k);
-  const phe = ['phe15', 'phe25', 'phe41'].map(k => PI.HX[k]), pheUp = phe.every((d, i) => !i || (d.UA > phe[i - 1].UA && d.dp < phe[i - 1].dp && d.price > phe[i - 1].price));
+  const phe = ['phe15', 'phe25', 'phe41', 'phe61'].map(k => PI.HX[k]), pheUp = phe.every((d, i) => !i || (d.UA > phe[i - 1].UA && d.dp < phe[i - 1].dp && d.price > phe[i - 1].price));
   const hxDirty = hxs.filter(([, d]) => !d.san).map(([k]) => k).join();
   check(G, 'parts catalog', Object.keys(PU).length === 11 && !pumpBad.length && !partBad.length && Object.keys(PI.VALVES).length === 14 && Object.keys(PI.TAPS).length === 8
     && dirty === 'ball,fs_paddle,gate,globe,pi_plain,solenoid' && Object.values(PU).filter(d => !d.san).map(d => d.kind).sort().join() === 'gear,metering,multistage,submersible'
-    && sizesUp && PI.SIZE_IDS.length === 5 && Math.abs(kvQ - 1.0) < 0.02 && Object.keys(PI.TANKS).length === 3 && hxs.length === 4 && !hxBad.length && pheUp && hxDirty === 'bphe30',
+    && sizesUp && PI.SIZE_IDS.length === 5 && Math.abs(kvQ - 1.0) < 0.02 && Object.keys(PI.TANKS).length === 3 && hxs.length === 5 && !hxBad.length && pheUp && hxDirty === 'bphe30',
     pumpBad.length || partBad.length || hxBad.length ? 'bad: ' + pumpBad.concat(partBad, hxBad).join(', ') : `11 pumps (curves meet zero head at their top flow), ${Object.keys(PI.PARTS).length} valves, parts and instruments; not sanitary: ${dirty}; the fill valve passes ${kvQ.toFixed(2)} L/s at 1.5 bar; `
       + `${hxs.length} heat exchangers (more plates: more heat out, less pressure lost${pheUp ? '' : ' NOT'}; not sanitary: ${hxDirty})`);
 

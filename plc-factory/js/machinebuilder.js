@@ -61,7 +61,7 @@
   }
   // the head, drawn at its working point hx; o: the machine's outputs (and moving parts) during a replay
   function headSVG(hx, o) {
-    const on = k => !!(o && o.o & (1 << k)), H = MK.HEADS[T];
+    const on = k => !!(o && o.o & (1 << k)), H = MK.headOf(B), BT = root.PLCF.BOTTLE;
     let s = `<g class="mb-head${sel && sel.k === 'head' ? ' sel' : ''}"${H.fixed ? '' : ' data-head="1"'}>`;
     if (T === 'unscrambler') {
       s += R(hx - 0.25, -1.285, 1.3, 0.9, 'mb-hd') + Tx(hx + 0.4, -0.85, 'Bottle hopper', 'mb-hl', ' text-anchor="middle"');
@@ -73,13 +73,35 @@
       s += R(hx - 0.04, -0.435, 0.08, 0.3, 'mb-hd');
       if (on(1)) s += `<path d="M${n4(hx - 0.03)} -0.135 L${n4(hx - 0.08)} -0.02 L${n4(hx + 0.08)} -0.02 L${n4(hx + 0.03)} -0.135 z" class="mb-air"/>`;
     }
-    if (T === 'filler') {
+    if (H.inline) {
+      // an inline head (Part 4b): n valves (chucks) 21 cm apart on one frame, valve 1 at hx, and the exit pin past it
+      const n = H.n, xs = []; for (let k = 1; k <= n; k++) xs.push(MK.valveAt(hx, k));
+      const lo = xs[n - 1] - 0.2, hi = hx + 0.2;
+      s += R(lo, -1.6, hi - lo, 0.06, 'mb-hdp') + R(lo + 0.05, -1.585, 0.06, 1.57, 'mb-hdp') + R(hi - 0.11, -1.585, 0.06, 1.57, 'mb-hdp');
+      if (T === 'filler') s += R(lo, -2.0, hi - lo, 0.34, 'mb-hd') + Tx((lo + hi) / 2, -1.78, 'Product manifold', 'mb-hl', ' text-anchor="middle"');
+      else s += `<path d="M${n4(lo - 0.9)} -1.35 L${n4(lo - 0.4)} -1.35 L${n4(lo - 0.5)} -1.0 L${n4(lo - 0.8)} -1.0 z" class="mb-hd"/>` + Ln(lo - 0.55, -1.0, xs[n - 1] - 0.1, -0.66, 'mb-chute');
+      xs.forEach((x, i) => {
+        const out = BT ? BT.headOut(i + 1) : 1;
+        if (T === 'filler') {
+          s += R(x - 0.02, -1.54, 0.04, 0.95, 'mb-hdp') + `<path d="M${n4(x - 0.05)} -0.59 L${n4(x + 0.05)} -0.59 L${n4(x + 0.03)} -0.34 L${n4(x - 0.03)} -0.34 z" class="mb-hd"/>`;
+          if (on(out)) s += R(x - 0.008, -0.34, 0.016, 0.2, 'mb-stream');
+          s += R(x - 0.09, 0.0, 0.18, 0.02, 'mb-scale');
+        } else {
+          s += R(x - 0.02, -1.54, 0.04, 0.9, 'mb-hdp');
+          const dn = on(out) ? 0.09 : 0; s += R(x - 0.07, -0.635 + dn, 0.14, 0.2, 'mb-hdc');
+        }
+        s += Tx(x, -0.62 - (T === 'filler' ? 0 : 0.03), String(i + 1), 'mb-hl', ' text-anchor="middle"');
+      });
+      const pin = MK.pinAt(hx), up = o ? on(3) : true; // OUT_GATE: on holds the bottles under the head
+      s += R(pin - 0.012, up ? -0.13 : -0.03, 0.024, up ? 0.13 : 0.03, 'mb-stop') + Tx(pin + 0.02, -0.16, 'exit pin', 'mb-hl');
+    }
+    if (T === 'filler' && !H.inline) {
       s += R(hx - 0.05, -1.585, 0.1, 1.57, 'mb-hdp') + R(hx - 0.36, -2.24, 0.72, 0.6, 'mb-hd') + R(hx - 0.06, -1.6, 0.12, 0.05, 'mb-hdp');
       s += `<path d="M${n4(hx - 0.05)} -0.59 L${n4(hx + 0.05)} -0.59 L${n4(hx + 0.03)} -0.34 L${n4(hx - 0.03)} -0.34 z" class="mb-hd"/>`;
       if (on(1)) s += R(hx - 0.008, -0.34, 0.016, 0.2, 'mb-stream');
       s += R(hx - 0.15, 0.0, 0.3, 0.02, 'mb-scale');
     }
-    if (T === 'capper') {
+    if (T === 'capper' && !H.inline) {
       s += R(hx - 0.05, -1.5, 0.1, 1.485, 'mb-hdp') + R(hx - 0.06, -1.53, 0.5, 0.05, 'mb-hdp');
       const dn = on(1) ? 0.09 : 0; s += R(hx - 0.07, -0.635 + dn, 0.14, 0.2, 'mb-hdc');
       s += `<path d="M${n4(hx - 1.05)} -1.35 L${n4(hx - 0.55)} -1.35 L${n4(hx - 0.65)} -1.0 L${n4(hx - 0.95)} -1.0 z" class="mb-hd"/>` + Ln(hx - 0.7, -1.0, hx - 0.1, -0.66, 'mb-chute');
@@ -104,7 +126,7 @@
     }
     if (!H.fixed) s += Ln(hx, -0.7, hx, 0.01, 'mb-hx') + Tx(hx, -0.72, H.point, 'mb-hl', ' text-anchor="middle"');
     // where the head works on a bottle
-    if (T === 'filler' || T === 'capper') s += R(hx - 0.03, -0.006, 0.06, 0.012, 'mb-win');
+    if (T === 'filler' || T === 'capper') for (let k = 1; k <= (H.n || 1); k++) { const x = MK.valveAt(hx, k); s += R(x - 0.03, -0.006, 0.06, 0.012, 'mb-win'); }
     if (T === 'rinser') s += R(hx - 0.06, -0.006, 0.12, 0.012, 'mb-win');
     if (T === 'casepacker') s += R(hx - 1.1, -0.006, 1.1, 0.012, 'mb-win') + Tx(hx - 0.55, 0.11, 'pick zone', 'mb-hl', ' text-anchor="middle"');
     // a wide invisible handle to grab the head by
@@ -136,8 +158,27 @@
   }
   function caseSVG(x, n, cls) { return `<g class="${cls || ''}">${R(x - 0.25, -0.34, 0.5, 0.34, 'mb-casebox')}${Tx(x, -0.15, n ? n + ' bottles' : 'case', 'mb-hl', ' text-anchor="middle"')}</g>`; }
   const KCLS = { pe_diffuse: 'k-dif', pe_retro: 'k-ret', pe_clear: 'k-clr', ultra: 'k-ult', prox_ind: 'k-ind', prox_cap: 'k-cap' };
-  // a device; on: its output now (in a replay), meas: its note
-  function devSVG(d, on, meas) {
+  // Part tags that would sit on top of each other step up a line. Each view has its own text size, so its own lanes;
+  // the tag is drawn once per view and the other view hides it (an inline head's eyes are only 5 cm apart).
+  const TAG_FS = { ov: 0.045, cu: 0.014 };
+  const tagAnchor = d => (MK.DEVS[d.kind].sense ? [d.x, -d.h - 0.034] : d.kind === 'gate' ? [d.x, -0.13] : d.kind === 'pusher' ? [d.x, -0.21] : [d.x, -0.71]);
+  const tagText = d => (d.kind === 'camera' ? (d.job ? 'CAMERA' : 'spare') : (d.job || 'spare'));
+  function tagLanes(devs) {
+    const out = {}; devs.forEach(d => { out[d.id] = { ov: 0, cu: 0 }; });
+    for (const v of ['ov', 'cu']) {
+      const fs = TAG_FS[v], placed = [];
+      devs.slice().sort((a, b) => a.x - b.x).forEach(d => {
+        const [x, y] = tagAnchor(d), w = (0.62 * tagText(d).length + 0.4) * fs;
+        let k = 0;
+        while (k < 3 && placed.some(p => Math.abs(p.x - x) < (p.w + w) / 2 && Math.abs((p.y - p.k * 1.1 * fs) - (y - k * 1.1 * fs)) < fs)) k++;
+        placed.push({ x, y, w, k }); out[d.id][v] = k;
+      });
+    }
+    return out;
+  }
+  const tagSVG = (d, L) => { const [x, y] = tagAnchor(d), t = tagText(d); return ['ov', 'cu'].map(v => Tx(x, y, t, 'mb-tag only-' + v, ` text-anchor="middle"${L && L[v] ? ` dy="-${(L[v] * 1.1).toFixed(1)}em"` : ''}`)).join(''); };
+  // a device; on: its output now (in a replay), meas: its note; L: its tag's lanes
+  function devSVG(d, on, meas, L) {
     const K = MK.DEVS[d.kind], sl = sel && sel.k === 'dev' && sel.id === d.id;
     const bad = meas && (meas.ok === false || (meas.sees && !meas.sees.ok && apprentice()));
     let s = `<g class="mb-dev ${KCLS[d.kind] || 'k-' + d.kind}${sl ? ' sel' : ''}${on ? ' on' : ''}${bad ? ' bad' : ''}${d.job ? '' : ' spare'}" data-dev="${d.id}">`;
@@ -147,20 +188,20 @@
       if (d.kind === 'ultra' || d.kind === 'prox_ind' || d.kind === 'prox_cap') s += R(d.x - 0.022, y - 0.022, 0.044, 0.044, 'mb-body', ' rx="0.022"');
       else s += R(d.x - 0.026, y - 0.019, 0.052, 0.038, 'mb-body', ' rx="0.004"');
       s += `<circle cx="${n4(d.x)}" cy="${n4(y)}" r="0.009" class="mb-spot"/>`;
-      s += Tx(d.x, y - 0.034, d.job || 'spare', 'mb-tag', ' text-anchor="middle"');
+      s += tagSVG(d, L);
       s += R(d.x - 0.05, y - 0.06, 0.1, 0.1, 'mb-hit');
     } else if (d.kind === 'gate') {
       s += R(d.x - 0.012, on ? -0.1 : -0.02, 0.024, on ? 0.13 : 0.05, 'mb-pin') + R(d.x - 0.03, 0.03, 0.06, 0.09, 'mb-body');
-      s += Tx(d.x, -0.13, d.job || 'spare', 'mb-tag', ' text-anchor="middle"') + R(d.x - 0.06, -0.2, 0.12, 0.34, 'mb-hit');
+      s += tagSVG(d, L) + R(d.x - 0.06, -0.2, 0.12, 0.34, 'mb-hit');
     } else if (d.kind === 'pusher') {
       const p = on ? 1 : 0;
       s += R(d.x - 0.08, -0.19, 0.16, 0.16, 'mb-pface', p ? ' opacity="0.95"' : '') + R(d.x - 0.3, 0.42, 0.6, 0.4, 'mb-bin');
-      s += Tx(d.x, 0.66, 'reject bin', 'mb-hl', ' text-anchor="middle"') + Tx(d.x, -0.21, d.job || 'spare', 'mb-tag', ' text-anchor="middle"');
+      s += Tx(d.x, 0.66, 'reject bin', 'mb-hl', ' text-anchor="middle"') + tagSVG(d, L);
       s += R(d.x - 0.09, -0.25, 0.18, 0.3, 'mb-hit');
     } else if (d.kind === 'camera') {
       s += `<path d="M${n4(d.x - 0.025)} -0.6 L${n4(d.x - 0.05)} -0.03 L${n4(d.x + 0.05)} -0.03 L${n4(d.x + 0.025)} -0.6 z" class="mb-cone"/>`;
       s += Ln(d.x + 0.07, -0.66, d.x + 0.07, 0.004, 'mb-bracket') + R(d.x - 0.09, -0.69, 0.18, 0.12, 'mb-body', ' rx="0.01"');
-      s += `<circle cx="${n4(d.x)}" cy="-0.6" r="0.016" class="mb-spot"/>` + Tx(d.x, -0.71, d.job ? 'CAMERA' : 'spare', 'mb-tag', ' text-anchor="middle"');
+      s += `<circle cx="${n4(d.x)}" cy="-0.6" r="0.016" class="mb-spot"/>` + tagSVG(d, L);
       s += R(d.x - 0.1, -0.72, 0.2, 0.2, 'mb-hit');
     }
     return s + '</g>';
@@ -194,7 +235,8 @@
     let s = fixedSVG() + headSVG(B.head.x, fr);
     if (!fr) s += ghostSVG(m);
     if (fr) for (const it of fr.it) s += it[1] === 1 ? caseSVG(it[0], it[2], it[4] & 16 ? 'gone' : '') : bottleSVG(it[0], it[2], it[3], it[4], it[4] & 16 ? 'gone' : '');
-    B.dev.forEach((d, k) => { s += devSVG(d, fr ? !!(fr.d & (1 << k)) : false, m ? m.dev[d.id] : null); });
+    const lanes = tagLanes(B.dev);
+    B.dev.forEach((d, k) => { s += devSVG(d, fr ? !!(fr.d & (1 << k)) : false, m ? m.dev[d.id] : null, lanes[d.id]); });
     return s;
   }
   function rulerSVG(x0) {
@@ -211,14 +253,14 @@
   // ---------- The side panel ----------
   const money = MK.money;
   function sideHTML() {
-    const f = job(), c = cat().find(x => x.type === T), H = MK.HEADS[T], m = MK.measure(B, f), need = f.rate ? f.rate / 15 : 0;
+    const f = job(), c = cat().find(x => x.type === T), H = MK.headOf(B), m = MK.measure(B, f), need = f.rate ? f.rate / 15 : 0;
     const d = sel && sel.k === 'dev' ? B.dev.find(x => x.id === sel.id) : null;
     let s = `<p class="mb-what"><b>${c.i + 1}: ${esc(c.name)}</b> · ${esc(c.step.does)}.${need ? ` Your line needs ${Math.round(need * 10) / 10} bottles a minute.` : ''}</p>`;
     if (play) s += `<p class="help">Watching the test. Editing is off until you stop watching.</p>`;
     s += d ? devCard(d, m.dev[d.id]) : sel && sel.k === 'head' ? headCard(true) : `<p class="help">${B.dev.length ? 'Tap a part on the drawing to pick it, then drag it (or use the arrows). Up and down set a sensor\'s height.' : 'This frame has the head and nothing else. Add the sensors and devices it needs from the parts below, then drag each one where it goes.'}</p>`;
     if (!(sel && sel.k === 'head')) s += headCard(false);
     s += `<h3>Add a part</h3><div class="mb-cat">${kinds().map(k => `<button data-add="${k}"><b>${esc(MK.DEVS[k].short)}</b><small>${money(MK.DEVS[k].price)}</small></button>`).join('')}</div>`;
-    s += `<h3>Jobs for the maker's program</h3><ul class="mb-jobs">${m.jobs.map(j => `<li class="${j.dev ? 'y' : j.need ? 'n' : 'o'}"><b>${esc(j.tag)}</b> ${esc(MK.JOBS[T].find(q => q.tag === j.tag).on)}<small>${esc(j.text)}</small></li>`).join('')}</ul>`;
+    s += `<h3>Jobs for the maker's program</h3><ul class="mb-jobs">${m.jobs.map(j => `<li class="${j.dev ? 'y' : j.need ? 'n' : 'o'}"><b>${esc(j.tag)}</b> ${esc((MK.jobsOf(B).find(q => q.tag === j.tag) || {}).on || '')}<small>${esc(j.text)}</small></li>`).join('')}</ul>`;
     const notes = [];
     B.dev.forEach(x => { const q = m.dev[x.id]; if (!q || !x.job) return; if (q.text && q.ok !== null) notes.push([q.ok, `${x.job}: ${q.text}`]); if (q.sees && !q.sees.ok && apprentice()) notes.push([false, `${x.job}: ${q.sees.why}`]); });
     m.clash.forEach(([a, b]) => notes.push([false, `Two parts are mounted in the same spot (${tagOf(a)} and ${tagOf(b)}).`]));
@@ -227,28 +269,32 @@
     const pr = MK.price(B);
     s += `<h3>Parts list</h3><table class="mb-price">${pr.lines.map(([n, v]) => `<tr><td>${esc(n)}</td><td>${money(v)}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${money(pr.total)}</td></tr></table>`;
     const inst = MK.installed(f, T);
-    s += `<div class="fp-acts"><button id="mb-maker">${armed.maker ? 'Tap again: this replaces your build' : 'Start from the machine maker\'s drawing'}</button>
+    s += `<div class="fp-acts"><button id="mb-maker">${armed.maker ? 'Tap again: this replaces your build' : MK.MODELS[T].length > 1 ? `Start from the machine maker's drawing (${esc(H.short || H.name)})` : 'Start from the machine maker\'s drawing'}</button>
       <button id="mb-clear" class="danger">${armed.clear ? 'Tap again to take every part off' : 'Take every part off'}</button>
       ${inst ? `<button id="mb-uninst" class="danger">${armed.uninst ? 'Tap again: the stand-in goes back on your line' : 'Take it off the line (put the stand-in back)'}</button>` : ''}</div>
       <p class="help">The machine maker's program is already loaded: it reads each job's tag. Your build decides what those tags really see. Later parts of this level let you wire the panel and write the program yourself.</p>`;
     return s;
   }
   const tagOf = id => { const d = B.dev.find(x => x.id === id); return d ? d.job || MK.DEVS[d.kind].short.toLowerCase() : '?'; };
-  function kinds() { const k = MK.SENSORS.slice(); MK.JOBS[T].forEach(j => { if (j.dev !== 'sense' && !k.includes(j.dev)) k.push(j.dev); }); return k; }
+  function kinds() { const k = MK.SENSORS.slice(); MK.jobsOf(B).forEach(j => { if (j.dev !== 'sense' && !k.includes(j.dev)) k.push(j.dev); }); return k; }
+  // the head models a machine comes in (Part 4b: fillers with 1, 2 or 4 fill valves, cappers with 1 or 2 chucks)
+  const modelName = h => h.short || (T === 'filler' ? '1 valve' : T === 'capper' ? '1 chuck' : h.name);
   function headCard(open) {
-    const H = MK.HEADS[T];
-    if (!open) return `<div class="mb-headline"><span><b>Head:</b> ${esc(H.name)}, ${esc(H.point)} at ${MK.fmtM(B.head.x)}</span>${H.fixed ? '' : '<button data-sel-head="1">Move it</button>'}</div>`;
-    return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p><p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p>
+    const H = MK.headOf(B), ML = MK.MODELS[T];
+    if (!open) return `<div class="mb-headline"><span><b>Head:</b> ${esc(H.name)}, ${esc(H.point)} at ${MK.fmtM(B.head.x)}</span>${H.fixed ? '' : `<button data-sel-head="1">${ML.length > 1 ? 'Move or change it' : 'Move it'}</button>`}</div>`;
+    const models = ML.length < 2 ? '' : `<p class="mb-lab">Model</p><div class="fp-row mb-chips">${ML.map(h => `<button data-model="${h.id}" aria-pressed="${h === H}">${esc(modelName(h))} · ${money(h.price)}</button>`).join('')}</div>
+      <p class="mb-small">A new model keeps your parts where they are; jobs it doesn't have go spare. "Start from the machine maker's drawing" lays the parts out for it.</p>`;
+    return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p>${models}<p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p>
       <p>${esc(H.point.replace(/^./, c => c.toUpperCase()))} at <b>${MK.fmtM(B.head.x)}</b> (it can go from ${MK.fmtM(H.min)} to ${MK.fmtM(H.max)}).</p>
       <div class="fp-row"><button data-hmv="-0.05" aria-label="Move the head back 5 cm">◀ 5 cm</button><button data-hmv="-0.01" aria-label="Move the head back 1 cm">◀ 1 cm</button><button data-hmv="0.01" aria-label="Move the head on 1 cm">1 cm ▶</button><button data-hmv="0.05" aria-label="Move the head on 5 cm">5 cm ▶</button></div>
       <p class="mb-small">Moving the head does not move your parts with it.</p></div>`;
   }
   function devCard(d, q) {
-    const K = MK.DEVS[d.kind], jobs = MK.JOBS[T].filter(j => (j.dev === 'sense' ? K.sense : j.dev === d.kind));
+    const K = MK.DEVS[d.kind], jobs = MK.jobsOf(B).filter(j => (j.dev === 'sense' ? K.sense : j.dev === d.kind));
     const taken = tag => B.dev.some(x => x !== d && x.job === tag);
     let s = `<div class="fp-sel"><p><b>${esc(K.name)}</b> · ${money(K.price)}</p><p class="mb-small">${esc(K.blurb)} ${esc(K.sees)}</p>`;
     s += `<p class="mb-lab">Its job</p><div class="fp-row mb-chips">${jobs.map(j => `<button data-job="${j.tag}" aria-pressed="${d.job === j.tag}"${taken(j.tag) ? ' title="Another part has this job: it moves to this one"' : ''}>${esc(j.tag)}</button>`).join('')}<button data-job="" aria-pressed="${!d.job}">Spare</button></div>`;
-    if (d.job) { const j = MK.JOBS[T].find(x => x.tag === d.job); s += `<p class="mb-small">${esc(d.job)}: ${esc(j.on)}. Goes ${esc(j.where)}.</p>`; }
+    if (d.job) { const j = MK.jobsOf(B).find(x => x.tag === d.job); if (j) s += `<p class="mb-small">${esc(d.job)}: ${esc(j.on)}. Goes ${esc(j.where)}.</p>`; }
     s += `<p class="mb-lab">Where</p><p>Along the belt <b>${MK.fmtM(d.x)}</b>${K.sense ? `, <b>${Math.round(d.h * 1000) / 10} cm</b> above it` : ''}</p>
       <div class="fp-row"><button data-mv="-0.05" aria-label="Back 5 cm">◀◀</button><button data-mv="-0.005" aria-label="Back 5 mm">◀</button><button data-mv="0.005" aria-label="On 5 mm">▶</button><button data-mv="0.05" aria-label="On 5 cm">▶▶</button>
       ${K.sense ? '<button data-up="0.01" aria-label="Up 1 cm">▲</button><button data-up="-0.01" aria-label="Down 1 cm">▼</button>' : ''}</div>`;
@@ -310,8 +356,8 @@
   function addDev(kind) {
     edit(() => {
       const K = MK.DEVS[kind], id = B.dev.reduce((m, d) => Math.max(m, d.id), 0) + 1;
-      const free = MK.JOBS[T].find(j => (j.dev === 'sense' ? K.sense : j.dev === kind) && !B.dev.some(d => d.job === j.tag));
-      let x = kind === 'camera' ? B.head.x + 0.75 : kind === 'pusher' ? B.head.x + 1.75 : kind === 'gate' ? B.head.x - 2 : B.head.x + 0.3;
+      const free = MK.jobsOf(B).find(j => (j.dev === 'sense' ? K.sense : j.dev === kind) && !B.dev.some(d => d.job === j.tag)), H = MK.headOf(B);
+      let x = kind === 'camera' ? B.head.x + 0.75 : kind === 'pusher' ? B.head.x + 1.75 : kind === 'gate' ? (H.inline ? MK.valveAt(B.head.x, H.n) - 0.105 : B.head.x - 2) : B.head.x + 0.3;
       x = Math.max(MK.X0, Math.min(MK.X1, x));
       while (B.dev.some(d => Math.abs(d.x - x) < 0.04) && x < MK.X1 - 0.1) x += 0.1;
       B.dev.push({ id, kind, job: free ? free.tag : null, x: Math.round(x * 200) / 200, h: K.sense ? MK.H0 : 0 });
@@ -319,7 +365,7 @@
     });
   }
   function nudge(dx, dh) {
-    if (sel && sel.k === 'head') { const H = MK.HEADS[T]; if (H.fixed) return; edit(() => { B.head.x = Math.round(Math.max(H.min, Math.min(H.max, B.head.x + dx)) * 1000) / 1000; }); return; }
+    if (sel && sel.k === 'head') { const H = MK.headOf(B); if (H.fixed) return; edit(() => { B.head.x = Math.round(Math.max(H.min, Math.min(H.max, B.head.x + dx)) * 1000) / 1000; }); return; }
     const d = dev(); if (!d) return;
     edit(() => { d.x = Math.round(Math.max(MK.X0, Math.min(MK.X1, d.x + dx)) * 1000) / 1000; if (MK.DEVS[d.kind].sense && dh) d.h = Math.round(Math.max(MK.HMIN, Math.min(MK.HMAX, d.h + dh)) * 1000) / 1000; });
   }
@@ -424,7 +470,7 @@
       svg.addEventListener('pointermove', e => {
         if (!drag || e.pointerId !== drag.id) return;
         const w = toLocal(svg, e), snap = v => Math.round(v * 200) / 200;
-        if (drag.head) { const H = MK.HEADS[T]; const nx = Math.max(H.min, Math.min(H.max, snap(w[0] - drag.dx))); if (nx === B.head.x) return; B.head.x = nx; }
+        if (drag.head) { const H = MK.headOf(B); const nx = Math.max(H.min, Math.min(H.max, snap(w[0] - drag.dx))); if (nx === B.head.x) return; B.head.x = nx; }
         else {
           const d = B.dev.find(x => x.id === drag.dev); if (!d) return;
           const nx = Math.max(MK.X0, Math.min(MK.X1, snap(w[0] - drag.dx))), nh = MK.DEVS[d.kind].sense ? Math.max(MK.HMIN, Math.min(MK.HMAX, snap(-w[1] - drag.dh))) : d.h;
@@ -447,7 +493,8 @@
     s.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const d = dev(); if (d) edit(() => { d.kind = b.dataset.swap; }); });
     s.querySelectorAll('[data-watch]').forEach(b => b.onclick = () => startPlay(+b.dataset.watch));
     on('mb-del', removeDev);
-    on('mb-maker', () => { if (B.dev.length && !armed.maker) return arm('maker'); armed.maker = false; edit(() => { B = MK.makerBuild(T); sel = null; }); });
+    on('mb-maker', () => { if (B.dev.length && !armed.maker) return arm('maker'); armed.maker = false; const m = B.head.m; edit(() => { B = MK.makerBuild(T, m); sel = null; }); });
+    s.querySelectorAll('[data-model]').forEach(b => b.onclick = () => { const id = b.dataset.model; if (MK.headOf(B).id === id) return; edit(() => { if (id === MK.MODELS[T][0].id) delete B.head.m; else B.head.m = id; }); });
     on('mb-clear', () => { if (!armed.clear) return arm('clear'); armed.clear = false; edit(() => { B.dev = []; sel = null; }); });
     on('mb-uninst', () => { if (!armed.uninst) return arm('uninst'); armed.uninst = false; uninstall(); });
   }

@@ -102,7 +102,7 @@
   class Station {
     constructor(line, type, idx, x0, len) {
       this.line = line; this.type = type; this.idx = idx; this.x0 = x0; this.x1 = x0 + (len || K.SEC);
-      this.v = 0; this.beltPos = 0; this.out = new Array(8).fill(false); this.lights = [false, false, false];
+      this.v = 0; this.beltPos = 0; this.out = new Array(16).fill(false); this.lights = [false, false, false];
       this.startHeld = false; this.stopHeld = false; this.resetHeld = false; this.dumped = false;
       this.events = []; this._ev = {}; this.faults = {}; this.flt = {};
       this.jam = false; this.readyOut = false; this.dsHold = false; this.ao = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -151,7 +151,8 @@
       if (this.type === 'wrapper') return [Math.round((this.temp - (this.flt.tcLow ? 35 : 0)) * 10) / 10];
       return [0];
     }
-    applyOutputs(O) { for (let i = 0; i < 8; i++) this.out[i] = !!O[i]; this.lights = [this.out[5], this.out[6], this.out[7]]; this.readyOut = this.type !== 'erector' && !(this.def && this.def.first) && this.out[4]; }
+    applyOutputs(O) { for (let i = 0; i < 16; i++) this.out[i] = !!O[i]; // all 16 points of the OB16 (step 6 Part 4b heads use Pt08 and up)
+      this.lights = [this.out[5], this.out[6], this.out[7]]; this.readyOut = this.type !== 'erector' && !(this.def && this.def.first) && this.out[4]; }
     setAO(a) { this.ao = a ? a.slice(0, 8) : [0, 0, 0, 0, 0, 0, 0, 0]; }
     running() { return this.v > 0; }
     clearJam() {

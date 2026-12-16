@@ -115,16 +115,70 @@
   };
   const H0 = 0.125; // where a new sensor goes: 12.5 cm above the belt, on the body of both bottle sizes
   const TYPES = Object.keys(HEADS);
+
+  // ---------- Faster heads (step 6 Part 4b) ----------
+  // Each type has head models; the first is the stand-in's. An inline head (n valves or chucks, 21 cm apart) keeps its
+  // belt running: the entry gate you place lets n bottles in, the exit pin (part of the head, 5 cm past valve 1) holds them
+  // under the valves while they fill or get capped, then lets them out as the next n come in. head.x is valve 1, the one
+  // nearest the outfeed; valve k is (k-1) x 21 cm further back. Its extra I/O goes on spare points of the same cards.
+  const IP = 0.21, PIN = 0.05;
+  const inlineHead = (type, n, o) => Object.assign({ id: (type === 'filler' ? 'v' : 'c') + n, n, inline: true, min: Math.round((1.0 + (n - 1) * IP) * 1000) / 1000, max: 4.2 }, o);
+  const MODELS = {
+    filler: [Object.assign({ id: 'v1', n: 1 }, HEADS.filler),
+      inlineHead('filler', 2, { name: 'Inline net-weight filler, 2 valves', short: '2 valves', price: 46000, x: 3.0, point: 'fill valve 1',
+        does: 'Two fill valves 21 cm apart, each over its own load cell. The belt keeps running: your entry gate lets two bottles in, the exit pin holds them under the valves while each fills to its weight, then lets them out while the next two come in. A valve only fills a bottle within 3 cm of it.',
+        comes: ['Fill valves FILL1 and FILL2 (outputs Pt01, Pt08)', 'Load cells and weight transmitters WEIGHT1 and WEIGHT2 (4-20 mA, Ch00 and Ch01)', 'Exit pin OUT_GATE (output Pt03)', 'Recipe selector on the HMI (SIZE_1L)'] }),
+      inlineHead('filler', 4, { name: 'Inline net-weight filler, 4 valves', short: '4 valves', price: 78000, x: 3.0, point: 'fill valve 1',
+        does: 'Four fill valves 21 cm apart, each over its own load cell. The belt keeps running: your entry gate lets four bottles in, the exit pin holds them under the valves while each fills to its weight, then lets them out while the next four come in. A valve only fills a bottle within 3 cm of it.',
+        comes: ['Fill valves FILL1 to FILL4 (outputs Pt01, Pt08, Pt09, Pt10)', 'Load cells and weight transmitters WEIGHT1 to WEIGHT4 (4-20 mA, Ch00 to Ch03)', 'Exit pin OUT_GATE (output Pt03)', 'Recipe selector on the HMI (SIZE_1L)'] })],
+    capper: [Object.assign({ id: 'c1', n: 1 }, HEADS.capper),
+      inlineHead('capper', 2, { name: 'Inline twin-chuck capper', short: '2 chucks', price: 39000, x: 3.0, point: 'chuck 1',
+        does: 'Two capping chucks 21 cm apart. The belt keeps running: your entry gate lets two bottles in, the exit pin holds them while each chuck screws a cap on until its clutch says tight, then lets them out while the next two come in. A chuck only caps a bottle within 3 cm of it.',
+        comes: ['Capping chucks CHUCK1 and CHUCK2 (outputs Pt01, Pt08)', 'Clutch torque switches TORQUE_OK1 and TORQUE_OK2 (inputs Pt04, Pt08)', 'Cap hopper and chute sensor (CAP_OK)', 'Exit pin OUT_GATE (output Pt03)'] })]
+  };
+  for (const t of TYPES) if (!MODELS[t]) MODELS[t] = [Object.assign({ id: 'std', n: 1 }, HEADS[t])];
+  const modelOf = (type, id) => (MODELS[type] || []).find(h => h.id === id) || (MODELS[type] || [])[0] || null;
+  // the head of a build (its model, with its catalog data)
+  const headOf = b => (b ? modelOf(b.type, b.head && b.head.m) : null);
+  // where valve (chuck) k of a head at x is, and its exit pin
+  const valveAt = (x, k) => r3(x - (k - 1) * IP);
+  const pinAt = x => r3(x + PIN);
+  // The jobs of an inline head's placed devices
+  function inlineJobs(type, n) {
+    const F = type === 'filler', w = F ? 'valve' : 'chuck', last = `${w} ${n}`;
+    return [{ tag: 'IN_GATE', dev: 'gate', on: `holds the next bottle back once ${n} have gone past`, where: `just behind the bottle under ${last}`, need: true,
+      missing: `nothing holds the next bottles back, so they keep coming in under the ${w}s.` },
+    { tag: 'PE_COUNT', dev: 'sense', what: F ? 'empty' : 'full', on: 'a bottle goes past the entry gate', where: 'just after the entry gate', need: true,
+      missing: 'nothing counts the bottles in, so the entry gate never closes and the head never starts.' },
+    { tag: 'ZONE_FULL', dev: 'sense', what: F ? 'empty' : 'full', on: `the bottle under ${last} is in place`, where: `over ${last}, the last one`, need: true,
+      missing: `the head only starts when ZONE_FULL sees the bottle under ${last}, so it never does.` },
+    { tag: 'PE_OUT', dev: 'sense', what: 'full', on: 'a bottle goes out past the exit pin', where: '6 to 21 cm past the exit pin', need: true,
+      missing: 'nothing counts the bottles out, so the exit pin stays down after the first ones and the next bottles run straight through.' }];
+  }
+  const isInline = b => !!(headOf(b) || {}).inline;
+  const jobsOf = b => { const H = headOf(b); return H && H.inline ? inlineJobs(b.type, H.n) : (JOBS[b && b.type] || []); };
+  // The machine maker's drawing for an inline head at x: the gate 6 cm behind the last bottle, the count eye 15.5 cm
+  // after it, the zone eye over the last valve, the out eye 15 cm past the exit pin
+  function inlineMaker(n, x) {
+    const vN = valveAt(x, n);
+    return [['gate', 'IN_GATE', r3(vN - 0.105)], ['pe_clear', 'PE_COUNT', r3(vN + 0.05)], ['pe_clear', 'ZONE_FULL', vN], ['pe_clear', 'PE_OUT', r3(pinAt(x) + 0.15)]];
+  }
   const fitsJob = (kind, j) => !!(DEVS[kind] && (j.dev === 'sense' ? DEVS[kind].sense : j.dev === kind));
   const r3 = v => Math.round(v * 1000) / 1000;
   const clamp = (v, lo, hi, d) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d);
   const X0 = 0.05, X1 = 4.95, HMIN = 0.02, HMAX = 0.6;
 
   // ---------- Builds ----------
-  function startBuild(type) { const H = HEADS[type]; return H ? { v: 1, type, head: { x: H.x }, dev: [] } : null; }
-  function makerBuild(type) {
-    const b = startBuild(type); if (!b) return null;
-    b.dev = MAKER[type].map(([kind, job, x], i) => ({ id: i + 1, kind, job, x, h: DEVS[kind].sense ? H0 : 0 }));
+  // m: a head model id (step 6 Part 4b); the stand-in's head is left out of the build
+  function startBuild(type, m) {
+    const H = modelOf(type, m); if (!H) return null;
+    const b = { v: 1, type, head: { x: H.x }, dev: [] }; if (H !== MODELS[type][0]) b.head.m = H.id;
+    return b;
+  }
+  function makerBuild(type, m) {
+    const b = startBuild(type, m); if (!b) return null;
+    const H = headOf(b), list = H.inline ? inlineMaker(H.n, H.x) : MAKER[type];
+    b.dev = list.map(([kind, job, x], i) => ({ id: i + 1, kind, job, x, h: DEVS[kind].sense ? H0 : 0 }));
     return b;
   }
   // A saved build, cleaned up: known kinds only, jobs only on a device that can do them (one device per job), inside the
@@ -132,15 +186,17 @@
   function normBuild(b, type) {
     if (b && b.type && type && b.type !== type) return null; // a build for another machine
     type = (b && HEADS[b.type] ? b.type : null) || type;
-    const H = HEADS[type]; if (!H) return null;
+    if (!HEADS[type]) return null;
+    const H = modelOf(type, b && b.head && b.head.m), jobs = H.inline ? inlineJobs(type, H.n) : JOBS[type];
     const num = v => (typeof v === 'number' ? v : NaN); // anything else in a save is missing
     const hx = b && b.head ? num(b.head.x) : NaN;
     const out = { v: 1, type, head: { x: r3(clamp(hx, H.min, H.max, H.x)) }, dev: [] };
+    if (H !== MODELS[type][0]) out.head.m = H.id;
     const used = {}, ids = new Set(), list = b && Array.isArray(b.dev) ? b.dev.slice(0, 16) : [];
     let next = 1; list.forEach(d => { if (d && Number.isInteger(d.id) && d.id > 0) next = Math.max(next, d.id + 1); });
     for (const d of list) {
       const K = d && DEVS[d.kind]; if (!K) continue;
-      const j = JOBS[type].find(q => q.tag === d.job && fitsJob(d.kind, q));
+      const j = jobs.find(q => q.tag === d.job && fitsJob(d.kind, q));
       let job = j && !used[j.tag] ? j.tag : null; if (job) used[job] = 1;
       const id = Number.isInteger(d.id) && d.id > 0 && !ids.has(d.id) ? d.id : next++; ids.add(id);
       out.dev.push({ id, kind: d.kind, job, x: r3(clamp(num(d.x), X0, X1, H.x)), h: K.sense ? r3(clamp(num(d.h), HMIN, HMAX, H0)) : 0 });
@@ -177,8 +233,9 @@
   function runtime(build) {
     const b = normBuild(build); if (!b) return null;
     const dev = b.dev.map(d => Object.assign({}, d));
+    const H = headOf(b);
     return {
-      type: b.type, hx: b.head.x, dev, build: b,
+      type: b.type, hx: b.head.x, n: H.n, inline: !!H.inline, dev, build: b,
       devOf(job) { return dev.find(d => d.job === job) || null; },
       sense(s, job) { const d = this.devOf(job); return d ? this.state(s, d) : false; },
       // a device's output now: sensors by what they see (late ones lag), the camera while a bottle is in front of it,
@@ -244,12 +301,42 @@
   const queue = hx => [0, 1, 2, 3, 4, 5, 6].map(k => hx - 0.005 - 0.045 - k * 0.17);
   const ORD = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th'];
   // Notes per device: { [id]: { ok: true|false|null, text } }, plus the job list
+  // An inline head's devices (step 6 Part 4b): the gate just behind the last bottle, the count eye within one bottle
+  // after it, the zone eye over the last bottle, the out eye 6 to 21 cm past the exit pin
+  function inlineNote(b, d, by) {
+    const H = headOf(b), n = H.n, w = b.type === 'filler' ? 'valve' : 'chuck', vN = valveAt(b.head.x, n), pin = pinAt(b.head.x);
+    const spots = []; for (let k = 1; k <= n; k++) spots.push(valveAt(b.head.x, k));
+    if (d.job === 'IN_GATE' || d.job === 'PE_COUNT') {
+      const g = by('IN_GATE'), e = by('PE_COUNT');
+      if (g && g.x > vN - 0.05) { const fit = spots.filter(v => v - 0.045 >= g.x).length;
+        return { ok: false, text: `The gate is not behind the bottle under ${w} ${n} (its back edge is at ${fmtM(vN - 0.045)}): only ${fit} bottle${fit === 1 ? '' : 's'} fit between it and the exit pin.` }; }
+      if (g && e) { const gap = e.x - g.x, ok = gap > 0.005 && gap <= IP + 0.01;
+        return { ok, text: gap <= 0.005 ? `The gate is not before the count eye: the ${ORD[n - 1]} bottle is counted before it reaches the gate, so the gate holds it back.` : gap > IP + 0.01 ? `The count eye is ${cm(gap)} after the gate, more than one bottle: the next bottle is past the gate before the ${ORD[n - 1]} is counted.` : `The count eye is ${cm(gap)} after the gate pin: the ${ORD[n - 1]} bottle is past the gate when it is counted, the next one is still behind it.` }; }
+      return { ok: null, text: d.job === 'IN_GATE' ? 'Its pin holds the bottle whose front edge reaches it.' : 'Counts each bottle that goes past.' };
+    }
+    if (d.job === 'ZONE_FULL') {
+      const k = spots.findIndex(v => Math.abs(d.x - v) <= 0.055);
+      if (k === n - 1) return { ok: true, text: `Over the bottle under ${w} ${n}: it sees the zone full when all ${n} are in.` };
+      if (k >= 0) return { ok: null, text: `Over the bottle under ${w} ${k + 1}: it sees the zone full when only ${k + 1} ${k ? 'are' : 'is'} in. The program waits 0.3 s, so the rest must be close behind.` };
+      if (d.x < vN) return { ok: false, text: `Behind the bottle under ${w} ${n} (at ${fmtM(vN)}): the bottles never reach it.` };
+      return { ok: false, text: d.x > pin ? 'Past the exit pin: it never sees the bottles under the head.' : `Between two ${w}s: the gap between two bottles is under it.` };
+    }
+    if (d.job === 'PE_OUT') {
+      const o = d.x - pin;
+      if (o <= 0) return { ok: false, text: 'It is not past the exit pin: it sees the bottles waiting there and counts them before they are let out.' };
+      if (o < 0.06) return { ok: false, text: `Only ${cm(o)} past the exit pin: when it counts the last bottle out, that bottle is still over the pin.` };
+      if (o > 0.21) return { ok: false, text: `${cm(o)} past the exit pin, more than 21 cm: the next bottle gets past the pin before it comes up again.` };
+      return { ok: true, text: `${cm(o)} past the exit pin: the last bottle is clear of the pin when it is counted out, the next one is still behind it.` };
+    }
+    return { ok: null, text: '' };
+  }
   function measure(build, f) {
-    const b = normBuild(build), T = b.type, H = HEADS[T], out = {}, sizes = sizesOf(f);
+    const b = normBuild(build), T = b.type, H = headOf(b), out = {}, sizes = sizesOf(f), JB = jobsOf(b);
     const by = tag => b.dev.find(d => d.job === tag);
     for (const d of b.dev) {
       if (!d.job) { out[d.id] = { ok: null, text: 'Spare: no job, so it is not wired to the PLC.' }; continue; }
-      if ((T === 'filler' || T === 'capper') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
+      if (H.inline) out[d.id] = inlineNote(b, d, by);
+      else if ((T === 'filler' || T === 'capper') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
         const offs = sizes.map(sz => stopAt(d, sz) - b.head.x), worst = offs.reduce((m, o) => (Math.abs(o) > Math.abs(m) ? o : m), 0);
         const ok = Math.abs(worst) <= 0.025;
         out[d.id] = { ok, text: `A bottle stops with its centre ${cm(worst)} ${worst < 0 ? 'before' : 'past'} the ${H.point}${sizes.length > 1 ? ' (worst size)' : ''}. The ${H.point} only works within 3 cm.` };
@@ -279,9 +366,9 @@
               : { ok: off > -0.02 && off < 0.07, text: `${k} pockets after the camera${Math.abs(off) > 0.005 ? `, ${cm(off)} ${off < 0 ? 'short of' : 'past'} the pocket line` : ''}. The program pushes when the bottle's bit reaches ${k}.` }; }
       } else out[d.id] = { ok: null, text: '' };
       // what the sensor can see at its job (only a datasheet note: the test is the judge)
-      if (DEVS[d.kind].sense) { const j = JOBS[T].find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, sizes); out[d.id].sees = v; }
+      if (DEVS[d.kind].sense) { const j = JB.find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, sizes); out[d.id].sees = v; }
     }
-    const jobs = JOBS[T].map(j => { const d = by(j.tag); return { tag: j.tag, need: j.need, dev: d || null, text: d ? `${DEVS[d.kind].short} at ${fmtM(d.x)}` : (j.need ? 'Nothing does this yet' : 'Nothing (optional)') }; });
+    const jobs = JB.map(j => { const d = by(j.tag); return { tag: j.tag, need: j.need, dev: d || null, text: d ? `${DEVS[d.kind].short} at ${fmtM(d.x)}` : (j.need ? 'Nothing does this yet' : 'Nothing (optional)') }; });
     // brackets in the same spot
     const clash = [];
     b.dev.forEach((d, i) => b.dev.slice(i + 1).forEach(e => { if (Math.abs(d.x - e.x) < 0.03 && (!DEVS[d.kind].sense || !DEVS[e.kind].sense || Math.abs(d.h - e.h) < 0.04)) clash.push([d.id, e.id]); }));
@@ -295,12 +382,12 @@
   }
   function vendorProgram(build) {
     const b = normBuild(build); if (!b) return null;
-    return BT().program(b.type, b.type === 'blabeler' ? { bit: rejectBit(b) } : {});
+    return BT().program(b.type, b.type === 'blabeler' ? { bit: rejectBit(b) } : { n: headOf(b).n });
   }
   // The I/O map: the stand-in's addresses, with what is really there on your build
   function ioFor(build) {
-    const b = normBuild(build), io = clone(BT().ioFor(b.type));
-    for (const j of JOBS[b.type]) {
+    const b = normBuild(build), io = clone(BT().ioFor(b.type, headOf(b).n));
+    for (const j of jobsOf(b)) {
       const d = b.dev.find(x => x.job === j.tag), K = d && DEVS[d.kind];
       for (const tag of j.tags || [j.tag]) {
         const a = Object.keys(io).find(k => io[k].tag === tag); if (!a) continue;
@@ -311,7 +398,7 @@
     return io;
   }
   function price(build) {
-    const b = normBuild(build), H = HEADS[b.type];
+    const b = normBuild(build), H = headOf(b);
     const lines = [[FRAME.name, FRAME.price], [H.name, H.price]].concat(b.dev.map(d => [DEVS[d.kind].name + (d.job ? ' (' + d.job + ')' : ' (spare)'), DEVS[d.kind].price]));
     return { lines, total: lines.reduce((s, l) => s + l[1], 0) };
   }
@@ -426,6 +513,9 @@
     const res = test.checks(s);
     // a check with nothing to look at (no bottles came through) is neither passed nor failed: pass null
     const lines = res.map(([ok, yes, no, none]) => (ok === null ? { pass: null, text: none || 'Nothing to check' } : { pass: !!ok, text: ok ? yes : no }));
+    // (Part 4b) an inline head's pins must rise in the gaps: a bottle knocked over is a failed test
+    const tipped = s.line.stats.dropped || 0;
+    if (tipped && isInline(b)) lines.push({ pass: false, text: `${tipped} bottle${tipped > 1 ? 's' : ''} knocked over by a pin coming up under ${tipped > 1 ? 'them' : 'it'}` });
     const pass = lines.every(l => l.pass !== false);
     // Rate: products out per minute from the first one on (while the test holds the next machine up, it doesn't
     // count); a case counts its 6 bottles
@@ -444,27 +534,29 @@
       const fl = (b.capped ? 1 : 0) | (b.label === 'good' ? 2 : 0) | (b.label === 'bad' ? 4 : 0) | (b.rinsed ? 8 : 0) | (b.state !== 'belt' ? 16 : 0) | (b.capTight ? 32 : 0);
       it.push(b.kind === 'bottle' ? [r3(b.x - s.x0), 0, b.size, Math.round(Math.min(1.2, (b.fill || 0) / (b.size || 1000)) * 100) / 100, fl, r3(b.z || 0)] : [r3(b.x - s.x0), 1, b.n || 0, 0, fl, r3(b.z || 0)]);
     }
-    let o = 0; for (let k = 0; k < 8; k++) if (plc.O[k]) o |= 1 << k;
+    let o = 0; for (let k = 0; k < 16; k++) if (plc.O[k]) o |= 1 << k;
     let d = 0; s.build.dev.forEach((x, k) => { if (s.build.state(s, x)) d |= 1 << k; });
     return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0 };
   }
   // Why it failed, in plain words: missing jobs, sensors that never saw the product or switched twice per product,
   // and what the head and the devices' positions did
   function explain(b, s, mon, size) {
-    const T = b.type, H = HEADS[T], why = [], add = w => { if (w && !why.includes(w)) why.push(w); };
-    for (const j of JOBS[T]) if (j.need && !b.dev.some(d => d.job === j.tag)) add(`Nothing does ${j.tag}: ${j.missing}`);
+    const T = b.type, H = headOf(b), JB = jobsOf(b), why = [], add = w => { if (w && !why.includes(w)) why.push(w); };
+    for (const j of JB) if (j.need && !b.dev.some(d => d.job === j.tag)) add(`Nothing does ${j.tag}: ${j.missing}`);
     const unit = T === 'palletizer' ? 'cases' : 'bottles';
     let blind = false; // a job's sensor that can't see the product: that explains the rest
     for (const d of b.dev) {
       if (!d.job || !DEVS[d.kind].sense) continue;
-      const e = mon.edges[d.id] || 0, n = mon.passed[d.id] || 0, j = JOBS[T].find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, [size]);
+      const e = mon.edges[d.id] || 0, n = mon.passed[d.id] || 0, j = JB.find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, [size]);
       const who = `${d.job} (${DEVS[d.kind].short.toLowerCase()} at ${fmtM(d.x)}, ${cm(d.h)} up)`;
       const saw = n >= 2 && e === 0 ? ` It never came on while ${n} ${unit} went past it.` : n >= 3 && e >= 1.6 * n ? ` It came on ${e} times for ${n} ${unit}.` : '';
       if (!v.ok) { blind = true; add(`${who}: ${v.why}${saw}`); }
       else if (n >= 2 && e === 0) add(`${who} never came on while ${n} ${unit} went past it.`);
       else if (n >= 3 && e >= 1.6 * n) add(`${who} came on ${e} times for ${n} ${unit}: it switched about twice for each one.`);
     }
-    if ((T === 'filler' || T === 'capper') && mon.stops.length && !blind) {
+    // an inline head: what its gate, eyes and pin did (the same notes as the drawing gives)
+    if (H.inline) { const by = tag => b.dev.find(d => d.job === tag); for (const tag of ['IN_GATE', 'ZONE_FULL', 'PE_OUT']) { const d = by(tag); if (d) { const r = inlineNote(b, d, by); if (r.ok === false) add(`${tag}: ${r.text}`); } } }
+    else if ((T === 'filler' || T === 'capper') && mon.stops.length && !blind) {
       const offs = mon.stops.filter(o => o !== null).sort((a, c) => a - c), none = mon.stops.length - offs.length;
       const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
       if (med !== null && Math.abs(med) > 0.03) add(`When the ${H.point} came on, the bottle's centre was ${cm(med)} ${med < 0 ? 'before' : 'past'} it (it only works within 3 cm). The belt stops when the eye sees the bottle's front edge, so the bottle's centre stops about half a bottle (4.5 cm) before the eye: mount the eye about 4.5 cm past the ${H.point}.`);
@@ -540,6 +632,7 @@
   }
 
   const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, H0, X0, X1, HMIN, HMAX, SZ,
+    MODELS, IP, PIN, modelOf, headOf, jobsOf, inlineJobs, inlineMaker, valveAt, pinAt, inlineNote,
     startBuild, makerBuild, normBuild, keyOf, runtime, seesItem, verdict, sizesOf, stopAt, queue, measure, rejectBit, vendorProgram, ioFor,
     price, money, cm, fmtM, bench, benchRun, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };
   if (root.PLCF) root.PLCF.MK = MK;
