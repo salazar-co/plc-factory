@@ -86,7 +86,7 @@
     let s = sheetFrame(m, 1, NS(m), 'POWER DISTRIBUTION');
     const px = [120, 150, 180], PWR = P.power, B = PWR ? PWR.net(m).B : null, tp = (x, y, id, o) => (B ? TP(m, x, y, id, o) : '');
     const ground = (x, y) => L(x, y, x, y + 8) + L(x - 9, y + 8, x + 9, y + 8) + L(x - 6, y + 12, x + 6, y + 12) + L(x - 3, y + 16, x + 3, y + 16);
-    s += T(110, 62, '480 VAC  3 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, 'FROM MCC BUCKET 4B', { s: 10.5 });
+    s += T(110, 62, '480 VAC  3 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, m.mccFeed ? `FROM MSB-1 F${m.mccFeed.sp} (${m.mccFeed.a} A), ${m.mccFeed.len} M OF ${m.mccFeed.awg} AWG` : 'FROM MCC BUCKET 4B', { s: 10.5 });
     ['L1', 'L2', 'L3'].forEach((n, i) => { s += T(px[i], 100, n, { s: 11, a: 'middle', w: 1 }) + L(px[i], 106, px[i], 140) + tp(px[i], 122, 'pw:L' + (i + 1), { mx: i === 0 ? -8 : 6, ma: i === 0 ? 'end' : 'start' }); });
     if (B) s += T(200, 120, 'LINE SIDE: LIVE EVEN', { s: 10, c: RED, w: 1 }) + T(200, 133, 'WITH DS1 OFF', { s: 10, c: RED, w: 1 });
     // DS1 disconnect (ganged, dashed link) and Q1 breaker
@@ -115,10 +115,10 @@
       s += T(cx - 16, 336, String(ref), { a: 'end', w: 1, s: 12 });
       if (b) {
         xs.forEach((x, i) => { s += Rc(x - 4, 318, 8, 20, { f: '#fff', w: 1.3 }) + L(x, 318, x, 338, { w: 1 }) + tp(x, 348, `pw:F${n}.${i + 1}`, { r: 3.8, mx: 0, my: -8, ma: 'middle' }); });
-        s += T(cx + 50, 326, `${b.fuses[0]}-${b.fuses[2].slice(2)}`, { s: 10, w: 1 }) + T(cx + 50, 339, `${b.fuseA} A`, { s: 9.5 });
+        s += T(cx + 50, 326, b.cb || `${b.fuses[0]}-${b.fuses[2].slice(2)}`, { s: 10, w: 1 }) + T(cx + 50, 339, b.prot === 'mpcb' && b.range ? `${b.range[0]}-${b.range[1]} A` : `${b.fuseA} A`, { s: 9.5 });
       }
       if (ld.drive) {
-        s += Rc(cx - 14, 360, 68, 70, { f: '#fff' }) + T(cx + 20, 392, ld.k, { a: 'middle', w: 1 }) + T(cx + 20, 406, 'VFD', { a: 'middle', s: 10.5 }) + T(cx + 20, 420, 'FWD/REV: ' + D.O.filter(o => o.kind === 'cr' && /trav/i.test(o.tag)).map(o => o.line).join(', '), { a: 'middle', s: 9 });
+        s += Rc(cx - 14, 360, 68, 70, { f: '#fff' }) + T(cx + 20, 392, ld.k, { a: 'middle', w: 1 }) + T(cx + 20, 406, 'VFD', { a: 'middle', s: 10.5 }) + T(cx + 20, 420, (fr => fr.length ? 'FWD/REV: ' + fr.join(', ') : 'RUN: ' + ((D.O.find(o => o.addr === ld.out) || {}).line || ''))(D.O.filter(o => o.kind === 'cr' && /trav/i.test(o.tag)).map(o => o.line)), { a: 'middle', s: 9 });
         if (b) xs.forEach((x, i) => { s += tp(x, 370, `pw:M${n}.${i + 1}`, { r: 3.8, mx: 0, my: 14, ma: 'middle' }); });
         xs.forEach(x => { s += L(x, 430, x, 470); });
       } else {
@@ -129,7 +129,7 @@
         if (ld.ol) {
           xs.forEach(x => { s += `<path d="M${x} 410 q 7 5 0 10 q -7 5 0 10 q 7 5 0 10" fill="none" stroke="${INK}" stroke-width="1.5"/>` + L(x, 440, x, 470); });
           s += T(cx + 58, 428, ld.ol, { w: 1 }) + T(cx + 58, 442, (D.I.find(i => i.kind === 'ol' && i.dev === ld.ol) ? 'aux NC: ' + D.I.find(i => i.kind === 'ol' && i.dev === ld.ol).line : 'aux not wired'), { s: 9.5 });
-          if (b && b.ol) { s += T(cx + 58, 455, `set ${b.fla} A (FLA)`, { s: 9.5 }); xs.forEach((x, i) => { s += tp(x, 450, `pw:O${n}.${i + 1}`, { r: 3.8, mx: 0, my: -7, ma: 'middle' }); }); }
+          if (b && b.ol) { s += T(cx + 58, 455, b.dial ? `set ${b.dial} A` : `set ${b.fla} A (FLA)`, { s: 9.5 }); xs.forEach((x, i) => { s += tp(x, 450, `pw:O${n}.${i + 1}`, { r: 3.8, mx: 0, my: -7, ma: 'middle' }); }); }
         } else xs.forEach(x => { s += L(x, 410, x, 470); });
       }
       const isDrv = b ? b.kind === 'drive' : !!ld.drive;
@@ -139,7 +139,7 @@
       else if (isDrv && !ld.drive) { s += Rc(cx - 14, 474, 68, 50, { f: '#fff' }) + T(cx + 20, 496, ld.load, { a: 'middle', w: 1 }) + T(cx + 20, 512, 'DRIVE INPUT', { a: 'middle', s: 9.5 }); }
       else { s += C(cx + 20, 500, 30, { f: '#fff' }) + T(cx + 20, 497, 'MTR', { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 512, ld.load, { a: 'middle', s: 11 }); }
       if (b && b.kind !== 'drive') s += L(cx + 50, 500, cx + 66, 500) + ground(cx + 66, 500) + tp(cx + 66, 500, `pw:M${n}.G`, { r: 3.8, mx: 8, my: -6 });
-      s += T(cx + 20, 550, ld.load + '  ' + ld.what, { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 566, ld.rating, { a: 'middle', s: 10 });
+      s += T(cx + 20, 550, ld.load + '  ' + ld.what, { a: 'middle', s: 11, w: 1 }) + T(cx + 20, 566, b && b.mine && !ld.drive && !/FLA/.test(ld.rating) ? `${ld.rating}  FLA ${b.fla} A` : ld.rating, { a: 'middle', s: 10 });
     });
     // Control power: transformer and 24 V supply
     if (SFT) s += dot(px[0], 256) + dot(px[1], 262) + L(px[0], 256, tx, 256) + L(px[1], 262, tx + 24, 262) + L(tx, 256, tx, 360) + L(tx + 24, 262, tx + 24, 360) + T(tx + 32, 254, 'FED AHEAD OF KS1/KS2', { s: 9 });
@@ -419,7 +419,7 @@
     const b = /^pw:\d+$/.test(at) ? PW.net(m).B.find(x => x.n === +at.slice(3)) : PW.branchAt(m, at);
     if (!b) return showSide(`<h4>Control power</h4><p>FU1 and FU2 (3 A) feed T1's 480 V primary from L1 and L2. T1 steps it down to 120 V AC on X1 (X2 is bonded to ground), which feeds PS1. If FU1 or FU2 blows, PS1 goes dead and every 24 V signal with it.</p><button data-panel="pw:ctl">Find it in the panel</button>`);
     showSide(`<h4>${esc(b.load)}  ·  ${esc(b.what || '')}</h4>
-      <table class="meter"><tr><td>Fuses</td><td><b>${esc(b.fuses.join(', '))} (${b.fuseA} A)</b></td></tr>${b.k ? `<tr><td>Contactor</td><td><b>${esc(b.k)}, coil on wire ${esc(b.coilLine)}</b></td></tr>` : ''}${b.ol ? `<tr><td>Overload</td><td><b>${esc(b.ol)}, dial ${b.range[0]} to ${b.range[1]} A</b></td></tr>` : ''}</table>
+      <table class="meter"><tr><td>${b.cb ? 'Breaker' : 'Fuses'}</td><td><b>${b.cb ? esc(b.cb) + (b.prot === 'mpcb' && b.range ? ` (${b.range[0]}-${b.range[1]} A)` : ` (${b.fuseA} A)`) : `${esc(b.fuses.join(', '))} (${b.fuseA} A)`}</b></td></tr>${b.k ? `<tr><td>Contactor</td><td><b>${esc(b.k)}, coil on wire ${esc(b.coilLine)}</b></td></tr>` : ''}${b.ol ? `<tr><td>Overload</td><td><b>${esc(b.ol)}, dial ${b.range[0]} to ${b.range[1]} A${b.dial ? `, set at ${b.dial} A` : ''}</b></td></tr>` : ''}${b.drive ? `<tr><td>Drive</td><td><b>PowerFlex 525 25B-${esc(b.drive)}</b></td></tr>` : ''}</table>
       <p>${esc(PW.nameplate(b))}</p>
       <p class="small">Meter on V AC, phase to phase at each level: fuse bottoms, ${b.k ? 'contactor, ' : ''}${b.ol ? 'overload, ' : ''}${b.kind === 'drive' ? 'drive input' : 'terminal box'}. All three pairs should read about 480 V. Where one pair drops, the open is just above that level. A clamp on one wire reads the current.</p>
       <button data-panel="${esc(at)}">Find it in the panel</button>`);

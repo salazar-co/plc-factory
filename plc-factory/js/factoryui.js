@@ -62,7 +62,7 @@
       <p class="fc-takt">Takt time: <b>${esc(F.fmtS(F.takt(d)))} s</b> per ${esc(p.unit)}<small>Takt time is the shift time divided by the target. Every machine on the line has to finish a ${esc(p.unit)} within it, or the line falls behind.</small></p>
       <h3>The line it needs</h3><ol class="fc-steps">${steps}</ol>
       <p class="help">The machines come next: you place them on the floor grid, build each one from parts, then pipe, wire and program it.</p>
-      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}${job && job.layout && P.airPlan ? '<button id="fc-air">Pipe the air</button>' : ''}${job && job.layout && P.sumpPlan ? '<button id="fc-sump">Drain the floor</button>' : ''}${job && P.panelPlan ? '<button id="fc-wire">Wire the machines</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
+      <div class="fc-acts"><button class="primary" id="fc-save">${job ? 'Save changes' : 'Start this job'}</button>${job && P.factoryPlan ? `<button id="fc-plan">${job.layout ? 'Change the layout' : 'Plan the line'}</button>` : ''}${job && P.machineBuilder ? '<button id="fc-build">Build the machines</button>' : ''}${job && job.layout && P.pipePlan ? '<button id="fc-pipe">Pipe the product</button>' : ''}${job && job.layout && P.airPlan ? '<button id="fc-air">Pipe the air</button>' : ''}${job && job.layout && P.sumpPlan ? '<button id="fc-sump">Drain the floor</button>' : ''}${job && P.panelPlan ? '<button id="fc-wire">Wire the machines</button>' : ''}${job && job.layout && P.pwrPlan ? '<button id="fc-power">Power it</button>' : ''}<button id="fc-cancel">Cancel</button>${job ? '<span class="sp"></span><button id="fc-clear" class="danger">Clear the job</button>' : ''}</div>
     </div></div>`;
   }
   function bindJob() {
@@ -82,6 +82,7 @@
     const pa = $('#fc-air'); if (pa) pa.onclick = () => { close(); P.airPlan.open(); };
     const ps = $('#fc-sump'); if (ps) ps.onclick = () => { close(); P.sumpPlan.open(); };
     const pw = $('#fc-wire'); if (pw) pw.onclick = () => { close(); P.panelPlan.open(); };
+    const po = $('#fc-power'); if (po) po.onclick = () => { close(); P.pwrPlan.open(); };
     const c = $('#fc-clear');
     if (c) c.onclick = () => {
       const g = G(), onFloor = g.MACHINES.length > 0;
@@ -107,7 +108,8 @@
 
   // ---------- MSB-1 ----------
   function meterHTML() {
-    const r = F.meter((performance.now() - t0) / 1000), v = x => x.toFixed(1), a = x => x.toFixed(0);
+    const g = G(), load = P.PWR && g && g.save.factory ? P.PWR.liveLoad(g.MACHINES, g.save.factory, g.LINE) : null;
+    const r = F.meter((performance.now() - t0) / 1000, null, load), v = x => x.toFixed(1), a = x => x < 10 ? x.toFixed(1) : x.toFixed(0);
     return `<div class="fc-meter">
       <span><small>V A-B</small> ${v(r.vab)}</span><span><small>V B-C</small> ${v(r.vbc)}</span><span><small>V C-A</small> ${v(r.vca)}</span>
       <span><small>V A-N</small> ${v(r.van)}</span><span><small>V B-N</small> ${v(r.vbn)}</span><span><small>V C-N</small> ${v(r.vcn)}</span>
@@ -154,10 +156,10 @@
   function msbHTML() {
     const job = G().save.factory;
     return bar(M.id, 'Main switchboard') + `<div class="fc-body"><div class="fc-in">
-      <p class="fc-lead">Everything in this factory gets its power from here. ${M.feeders} feeder spaces, all spare: nothing is connected yet.</p>
+      <p class="fc-lead">Everything in this factory gets its power from here. ${(() => { const n = F.feeders(job).filter(f => !f.spare).length; return n ? `${n} of its ${M.feeders} feeder spaces feed your factory.` : `${M.feeders} feeder spaces, all spare: until your own 480 V side is in service ("Power it" on the job panel), the machines run on the contractor's temporary feeds.`; })()}</p>
       <div class="fc-cols"><div><h3>Power meter PM-1</h3><div id="fc-meter">${meterHTML()}</div></div><div><h3>Arc flash label</h3>${arcHTML()}</div></div>
       <h3>Single-line drawing</h3><div class="fc-sld">${sld(job)}</div>
-      <h3>Feeders</h3><table class="fc-feed"><thead><tr><th>Feeder</th><th>Breaker</th><th>Feeds</th></tr></thead><tbody>${F.feeders(job).map(f => `<tr><td>F${f.n}</td><td>${f.spare ? 'Space, no breaker yet' : f.amps + ' A'}</td><td>${esc(f.name)}</td></tr>`).join('')}</tbody></table>
+      <h3>Feeders</h3><table class="fc-feed"><thead><tr><th>Feeder</th><th>Breaker</th><th>Cable</th><th>Feeds</th></tr></thead><tbody>${F.feeders(job).map(f => `<tr><td>F${f.n}</td><td>${f.spare ? 'Space, no breaker yet' : f.amps + ' A'}</td><td>${f.spare || !f.awg ? '' : `${f.len} m, ${f.awg} AWG`}</td><td>${esc(f.name)}</td></tr>`).join('')}</tbody></table>
       <h3>On the real job</h3><ul class="fc-notes">
         <li>480 V, 3 phase runs the motors and drives. 277 V (one phase to neutral) runs the hall lights. The 120 V and 24 V for controls come from a transformer and a power supply in each machine's panel.</li>
         <li>Keep the floor in front clear: ${M.space} m of working space, so you can work on it and get away from it (NEC 110.26).</li>

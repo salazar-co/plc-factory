@@ -97,17 +97,18 @@
     arc: { energy: 7.8, dist: '457 mm (18 in)', boundary: '1.6 m (5 ft 4 in)', limited: '1.0 m (3 ft 6 in)', restricted: '0.3 m (1 ft)', date: '2026-12-15' },
     space: 1.2 }; // metres of working space kept clear in front (NEC 110.26 asks for up to 4 ft at 480 V)
   // What the power meter on the main shows (PM-1). Nothing is connected yet, so no current flows.
-  function meter(t, job) {
+  // load: what your factory draws (PWR.liveLoad), once your 480 V side is in service
+  function meter(t, job, load) {
     t = t || 0;
     const w = (k, a) => 480 + a * Math.sin(t * k) + 0.6 * Math.sin(t * k * 2.7 + 1);
     const vab = w(0.31, 1.4), vbc = w(0.27, 1.1) - 1.2, vca = w(0.23, 1.2) + 0.8;
-    const amps = [0, 0, 0];
-    return { vab, vbc, vca, van: vab / Math.sqrt(3), vbn: vbc / Math.sqrt(3), vcn: vca / Math.sqrt(3), amps, kw: 0, hz: 60 + 0.02 * Math.sin(t * 0.11), pf: null,
+    const amps = load ? load.amps.slice() : [0, 0, 0];
+    return { vab, vbc, vca, van: vab / Math.sqrt(3), vbn: vbc / Math.sqrt(3), vcn: vca / Math.sqrt(3), amps, kw: load ? load.kw : 0, hz: 60 + 0.02 * Math.sin(t * 0.11), pf: load ? load.pf : null,
       unbalance: (Math.max(vab, vbc, vca) - (vab + vbc + vca) / 3) / ((vab + vbc + vca) / 3) * 100 };
   }
-  // Feeders in use (Part 4 hands them out to machines); Part 0 has none
+  // Feeders in use: your 480 V side in service (Part 4c) hands them out
   function feeders(job) {
-    const used = (job && job.feeders) || [];
+    const used = (job && job.feeders) || (P.PWR && job ? P.PWR.feedersOf(job) : []);
     return Array.from({ length: MSB.feeders }, (_, i) => used[i] || { n: i + 1, spare: true, name: 'SPARE', amps: 0 });
   }
 
@@ -135,6 +136,7 @@
     if (P.AIR) P.AIR.normSave(out); // Part 3b: your compressed air
     if (P.SUMP) P.SUMP.normSave(out); // Part 3c: your floor sump
     if (P.PANEL) P.PANEL.normSave(out); // Part 4a: your machines' control panels
+    if (P.PWR) P.PWR.normSave(out); // Part 4c: your 480 V side (branch circuits, starters, drives, feeders)
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -176,7 +178,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main']].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -428,6 +430,8 @@
     if (P.SUMP) P.SUMP.attach(M, f);
     // Part 4a: your own control panels in service (until then each machine has the machine maker's panel)
     if (P.PANEL) P.PANEL.attach(M, f);
+    // Part 4c: your 480 V side in service (until then the machine makers' branch circuits on the contractor's temporary feeds)
+    if (P.PWR) P.PWR.attach(M, f);
     // Part 4b: OEE counts against your target pace once it is faster than the plant's (one case every 11 s)
     if (M[0] && f.rate) M[0].line.opts.ideal = Math.min(B.B.IDEAL_S, Math.round(SHIFT_S * B.B.CASE / f.rate * 10) / 10);
     return M;

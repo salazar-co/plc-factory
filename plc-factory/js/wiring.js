@@ -43,7 +43,8 @@
   }
   function classifyOut(tag, desc) {
     const d = (desc || '').toLowerCase();
-    if (/\(to vfd1/.test(d)) return { kind: 'drv', pre: 'VFD1', fixed: 'VFD1', dterm: ((d.match(/terminal (\w+)/) || [])[1] || 'DI').toUpperCase() };
+    const vfd = /\(to vfd(\d)/.exec(d);
+    if (vfd) return { kind: 'drv', pre: 'VFD' + vfd[1], fixed: 'VFD' + vfd[1], dterm: ((d.match(/terminal (\w+)/) || [])[1] || 'DI').toUpperCase() };
     if (/stack light|light/.test(d) && /light/.test((tag || '').toLowerCase() + d)) return { kind: 'lt', pre: 'LT', color: /green/.test(d) ? 'G' : /amber/.test(d) ? 'A' : /red/.test(d) ? 'R' : 'W' };
     if (/traverse/.test(d)) return { kind: 'cr', pre: 'CR' };
     if (/contactor|motor/.test(d)) return { kind: 'k', pre: 'K' };

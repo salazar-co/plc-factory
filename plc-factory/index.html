@@ -688,6 +688,24 @@ body.sppeek .views,body.sppeek .misc,body.sppeek .touchpad,body.sppeek #cross,bo
 .ch-run{fill:#4a9be0}.ch-limit{stroke:#ff6b6b;stroke-width:1.2;stroke-dasharray:4 3}
 @media (max-height:520px){#sp-peek{top:8px}#spln .fp-bar{padding:4px 10px;gap:6px}#spln .fp-bar b{font-size:18px}#spln .fp-title{display:none}#spln .fp-bar button{min-height:34px;padding:3px 8px}#spln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#spln .fp-main{flex-direction:column}#spln .fp-map{flex:none;height:52vh}#spln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#spln .fp-title{display:none}}
+/* Your 480 V side (step 6 Part 4c) */
+#wpln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#wpln[hidden]{display:none}
+body.wpopen .views,body.wpopen .readout,body.wpopen .misc,body.wpopen .touchpad,body.wpopen #cross,body.wpopen #prompt,body.wpopen #lookhint{display:none!important}
+.wp-map{position:relative;background:#10171c;border-radius:6px;margin:8px;padding:0;overflow:auto}
+#wp-svg{display:block;max-width:none;user-select:none;-webkit-user-select:none}.wp-sm{font-size:10px!important}
+.wp-bus{stroke:#ffd23f;stroke-width:5}.wp-ln{stroke:#e9eef2;stroke-width:2.2;fill:none}.wp-ln.thin{stroke-width:1.2}.wp-dash{stroke-dasharray:4 4;stroke:#6d7b86}.wp-red{stroke:#ff8b8b}
+.wp-t{fill:#e9eef2;font:600 11px Inter,system-ui,sans-serif}.wp-hd{fill:#ffd23f;font:700 12px Inter,system-ui,sans-serif}.wp-s{fill:#e9eef2;font:700 10.5px Inter,system-ui,sans-serif}
+.wp-m{fill:#cfd9e0;font:600 9.5px Inter,system-ui,sans-serif}.wp-n{fill:#fff;font:700 12px Inter,system-ui,sans-serif}
+.wp-brk,.wp-ol{fill:#1b232a;stroke:#ffd23f;stroke-width:2}.wp-fuse{fill:#22272b;stroke:#e8d9a8;stroke-width:1.6}.wp-vfd{fill:#21405e;stroke:#9fb0bd;stroke-width:1.5}
+.wp-user{fill:#1f2b35;stroke:#9fb0bd;stroke-width:1.3}.wp-user.wp-pkg{fill:#26313a;stroke-dasharray:5 3}.wp-mot{fill:#1f2b35;stroke:#e9eef2;stroke-width:2}
+.wp-missing{fill:none!important;stroke:#ff8b8b!important;stroke-dasharray:4 3}.wp-hit{fill:transparent}.wp-hot{cursor:pointer}
+.wp-hot.sel .wp-hit{fill:#ffd23f22;stroke:#ffd23f;stroke-width:2}.wp-hot.bad .wp-user,.wp-hot.bad .wp-mot{stroke:#ff6b5e}.wp-hot:hover .wp-hit{fill:#ffffff0d}
+.wp-arrow{fill:none;stroke-width:2.6;stroke-linecap:round}.wp-arrow.y{stroke:#36d070}.wp-arrow.n{stroke:#ff6b5e}
+.wp-card{border-color:var(--y)}.wp-plate b{color:#fff}.wp-par input,.wp-par select{width:7.5em;min-height:32px;padding:2px 6px;font-size:14px}.wp-par td{vertical-align:middle}
+#wp-dial{width:6em;min-height:34px;padding:2px 6px;font-size:15px}.wp-spaces button{min-width:3.2em}.wp-spaces .wp-taken{opacity:.55}
+@media (max-height:520px){#wpln .fp-bar{padding:4px 10px;gap:6px}#wpln .fp-bar b{font-size:18px}#wpln .fp-title{display:none}#wpln .fp-bar button{min-height:34px;padding:3px 8px}#wpln .fp-side{width:min(340px,46vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#wpln .fp-bar{flex-wrap:wrap}#wpln .fp-main{flex-direction:column}#wpln .fp-map{flex:none;height:48vh}#wpln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#wpln .fp-title{display:none}}
 /* Your control panels (step 6 Part 4a) */
 #cpln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
 #cpln[hidden]{display:none}
@@ -805,6 +823,7 @@ body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,
   <script src="js/air.js"></script>
   <script src="js/sump.js"></script>
   <script src="js/panel.js"></script>
+  <script src="js/pwr.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
@@ -828,6 +847,7 @@ body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,
 <script src="js/airplan.js"></script>
 <script src="js/sumpplan.js"></script>
 <script src="js/panelplan.js"></script>
+<script src="js/pwrplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

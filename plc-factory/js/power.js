@@ -49,13 +49,17 @@
     const D = WR().devices(m), out = [];
     let fu = 3;
     D.loads.forEach((ld, j) => {
-      const n = j + 1, kind = ld.heater ? 'heater' : ld.drive || /^VFD/.test(ld.load) ? 'drive' : 'motor';
-      const fla = flaOf(ld), oD = D.O.find(o => o.addr === ld.out);
-      const fuseA = FUSE_A.find(a => a >= fla * (kind === 'motor' ? 2.25 : 1.5)) || 200;
-      const ol = kind === 'motor' ? (ld.ol || null) : null;
-      out.push({ n, ld, kind, k: ld.drive ? null : ld.k, ol, load: ld.load, what: ld.what, rating: ld.rating, kw: kwOf(ld.rating), fla, fuseA,
+      // your own branch circuit (step 6 Part 4c, pwr.js attach): your fuses or breaker, starter, overload dial or drive
+      const mc = m.mcc && m.mcc[ld.load] || null;
+      const n = j + 1, kind = ld.heater ? 'heater' : (mc ? mc.drive : ld.drive || /^VFD/.test(ld.load)) ? 'drive' : 'motor';
+      const fla = mc ? mc.fla : flaOf(ld), oD = D.O.find(o => o.addr === ld.out);
+      const fuseA = mc && mc.fuseA ? mc.fuseA : FUSE_A.find(a => a >= fla * (kind === 'motor' ? 2.25 : 1.5)) || 200;
+      const ol = kind === 'motor' ? (mc && mc.prot === 'mpcb' ? 'MP' + n : ld.ol || null) : null;
+      const prot = mc ? mc.prot : 'fuse', tag = prot === 'mpcb' ? 'MP' + n : /^mcb/.test(prot) ? 'CB' + n : null;
+      out.push({ n, ld, kind, k: kind === 'drive' ? null : ld.k, ol, load: ld.load, what: ld.what, rating: ld.rating, kw: kwOf(ld.rating), fla, fuseA, prot, cb: tag, dial: mc ? mc.dial : null,
+        drive: mc ? mc.drive : null, mine: !!mc,
         fuses: [fu, fu + 1, fu + 2].map(x => 'FU' + x), out: ld.out, outK: oD ? oD.k : null, coilLine: oD ? oD.line : null,
-        olIn: ((D.I.find(i => i.kind === 'ol' && i.dev === ld.ol) || {}).k), range: ol ? [r2(fla * 0.5), r2(fla * 1.6)] : null });
+        olIn: ((D.I.find(i => i.kind === 'ol' && i.dev === ld.ol) || {}).k), range: ol ? (mc && mc.range ? mc.range : [r2(fla * 0.5), r2(fla * 1.6)]) : null });
       fu += 3;
     });
     return out;
@@ -95,7 +99,7 @@
       [0, 1, 2].forEach(p => {
         const F = `pw:F${n}.${p + 1}`, K = `pw:K${n}.${p + 1}`, O = `pw:O${n}.${p + 1}`, M = `pw:M${n}.${p + 1}`;
         N(F, `${b.fuses[p]} load side (bottom)${b.k ? `: ${b.k} terminal ${2 * p + 1} (${PH[p]})` : ''}`, { br: n, ph: p });
-        E('fu:' + b.fuses[p], bus(p), F, 'fuse', { name: 'fuse ' + b.fuses[p], fuse: b.fuses[p], br: n, ph: p });
+        E('fu:' + b.fuses[p], bus(p), F, 'fuse', { name: b.cb ? `${b.cb} pole ${p + 1}` : 'fuse ' + b.fuses[p], fuse: b.fuses[p], br: n, ph: p });
         let at = F;
         if (b.k) { N(K, `${b.k} terminal ${2 * p + 2} (${TT[p]}, load side)`, { br: n, ph: p }); E(`k:${n}.${p + 1}`, F, K, 'pole', { name: `${b.k} main contact ${2 * p + 1}-${2 * p + 2}`, br: n, ph: p }); at = K; }
         if (b.ol) { N(O, `${b.ol} terminal ${2 * p + 2}/${TT[p]} (out to the motor)`, { br: n, ph: p }); E(`ol:${n}.${p + 1}`, at, O, 'olh', { name: `${b.ol} heater ${p + 1}`, br: n, ph: p, r: r2(0.8 / b.fla) }); at = O; }
@@ -120,7 +124,7 @@
   }
   function polar(mag, ang) { return [mag * Math.cos(ang), mag * Math.sin(ang)]; }
   function net(m) {
-    const key = (m.layoutRev || 0) + ':' + Object.keys(m.io || {}).join(',') + ':' + JSON.stringify(m.loads || []) + ':' + !!(P.safety && P.safety.has(m));
+    const key = (m.layoutRev || 0) + ':' + Object.keys(m.io || {}).join(',') + ':' + JSON.stringify(m.loads || []) + ':' + !!(P.safety && P.safety.has(m)) + ':' + JSON.stringify(m.mcc || null);
     if (!m._pnet || m._pnetKey !== key) { m._pnet = build(m); m._pnetKey = key; if (m.pwr) m.pwr.memo = null; }
     return m._pnet;
   }
@@ -132,7 +136,7 @@
   function brs(m, n) { const s = st(m); return s.br[n] || (s.br[n] = { spd: 0, heat: 0, trip: false, kin: false, run: false, hum: false, I: [0, 0, 0], frac: 1 }); }
   function flush(m) { const s = st(m); s.v++; s.memo = null; s.taken = {}; }
   function setFault(m, id, mode) { const c = st(m).cx; if (mode) c[id] = mode; else delete c[id]; flush(m); }
-  function dialOf(m, b) { const d = st(m).dial[b.n]; return d == null ? b.fla : d; }
+  function dialOf(m, b) { const d = st(m).dial[b.n]; return d == null ? (b.dial || b.fla) : d; }
   const event = (m, t) => { if (m.sim && m.sim.events) m.sim.events.push(t); };
   function blow(m, fuse) { if (st(m).cx['fu:' + fuse] === 'open') return; setFault(m, 'fu:' + fuse, 'open'); event(m, `Bang. Fuse ${fuse} blew.`); }
   // Control power for the 24 V supply: the disconnect on, FU1 and FU2 good, T1 good

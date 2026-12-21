@@ -416,6 +416,80 @@ fast filler alone about 590 a shift, a twin capper alone 480 (1 L) / 640 (500 mL
 target when that is faster than one case every 11 s. The case packer's "zone full and settled" timer only runs while
 its belt runs (a bottle stopped on the eye with the belt is not a full zone).
 
+### Your 480 V side (Part 4c)
+
+The whole factory's power is one system (`js/pwr.js`, DOM-free, `PLCF.PWR`; the planner is `js/pwrplan.js`,
+`PLCF.pwrPlan`, opened by "Power it" on the job panel), saved in `save.factory.power = { draft, installed, at, test }`.
+What needs power comes from `PWR.ctxOf(f)`: each machine's conveyor motor M1 (0.25 kW, FLA 0.8 A; the palletizer also has M2,
+0.55 kW, FLA 1.5 A, NEC table 1.6 A) on its machine panel with a 250 VA control transformer; with your product piping in
+service, each pump's motor on its own starter (sized from the NEC table, FLA 90% of it, a 120 V AC coil off its own
+transformer); with your air and sump in service, the packaged machines (C-1, C-2, D-1, CP-301), which have a nameplate
+MCA and MOP and need only a feeder. Each user's cable runs from MSB-1 up to the tray, along it and down: the floor
+distance plus 9 m. `ctx.key` (users, lengths, nameplates, motors) is what a test and the system in service hold to.
+
+```json
+{ "v": 1,
+  "br": { "filler:M1": { "prot": "tdf", "a": 1.25, "st": "dol", "k": "C09", "coil": "dc24", "ol": "E1B", "dial": 0.8, "leads": "123" },
+          "capper:M1": { "prot": "mpcb", "r": "C10", "dial": 0.8, "st": "dol", "k": "C09", "coil": "dc24", "leads": "213" },
+          "blabeler:M1": { "prot": "tdf", "a": 3, "st": "vfd", "vfd": "D1P4", "leads": "123",
+                          "p": { "31": 460, "32": 60, "33": 0.8, "34": 0.8, "36": 1725, "41": 2, "42": 2, "46": 2, "47": 2, "kf": 60 } } },
+  "fd": { "mach:filler": { "sp": 3, "a": 15, "awg": "14" }, "pkg:C-1": { "sp": 9, "a": 20, "awg": "12" } } }
+```
+
+- `br`, by motor id (`type:M1`, `type:M2`, `pump:P-101`): `prot` is the short-circuit protection, `tdf` (class CC
+  time-delay fuses, NEC 430.52 up to 175% of the table current), `fast` (class CC fast-acting, 300%), `mcbC`/`mcbD`
+  (1489-M breaker, C or D curve, 250%), or `mpcb` (140MT, its range `r` B40..D16 and its `dial`, no fuses or overload
+  relay). `a` is the fuse or breaker size from its list. `st` is `dol` (contactor `k` C09..C23, its `coil` `dc24` or
+  `ac120`, overload relay `ol` 193-E1A..E1D and its `dial` in amps) or `vfd` (PowerFlex 525 `vfd` D1P4..D010 with its
+  parameters `p`: P031-P047 and `kf`, the keypad frequency; a new drive comes with its own rating in P033/P034 and 1 in
+  P046/P047). `leads` is the order the motor's T1 T2 T3 land on the overload or the drive (`123` .. `321`).
+- `fd`, by user id (`mach:type`, `pump:P-101`, `pkg:C-1` ...): `sp` the feeder space F1..F12 in MSB-1, `a` the molded-case
+  breaker (15..100 A), `awg` the THHN copper cable (14..1 AWG, NEC 310.16 at 75 °C).
+- `PWR.normSys` cleans one up, `keyOf` is its key, `empty()` nothing, `suggest(f)` the Apprentice's "Size it for me"
+  (time-delay fuses at 150%, overloads at the FLA, each feeder breaker up to its maximum and a cable that carries the
+  breaker with 2% drop at most, all leads `123`), `makers(f, sys)` the machine makers' drawings (fast fuses at 225% of
+  the FLA, C09 with a 24 V DC coil, the overload at the FLA; pumps and feeders left as they were).
+
+The checks (`PWR.checks(f, sys)`, per motor `branchCheck(m, b)`): the protection within its NEC 430.52 limit (the next
+standard size up allowed); for a drive, the input fuses the manual lists (125% of its input current up to its maximum;
+not a breaker, not a 140MT); the contactor's AC-3 rating over the FLA; the overload's or the 140MT's range around the
+FLA and its dial from 95% of the nameplate FLA up to 125% (service factor 1.15) or 115% (1.0) of it (NEC 430.32); the
+drive's output over the FLA and its nameplate in P031-P036. Per feeder: one user per space; the breaker no bigger than
+the nameplate's MOP, or for a panel than the largest branch device plus everything else (NEC 430.62; 15 A is the
+smallest made); the cable at least the MCA, or 125% of the largest motor's table current plus the rest (430.24); 3%
+voltage drop at most at full load; the fault current at its end (277 V over the source impedance that gives 20 kA at
+MSB-1 plus the cable) under the user's SCCR (a panel 65 kA with class CC fuses, 10 kA with 1489-M breakers; a packaged
+machine 5 kA).
+
+The test (`PWR.commission(f, sys)`): the checks, then each feeder closes on its largest start (the start's first peak,
+1.4 x, under 10 x the breaker), then each motor is bumped, started, run and jammed on paper:
+- the bump (`PWR.bump(m, b)`): a 24 V DC coil on a pump's 120 V AC starter burns out, a 120 V AC coil on a PLC output
+  chatters; a drive needs P046 = 2 (the PLC's run on its terminal block) and P047 = 2 with 60 Hz on the keypad. Which way
+  the motor turns is `m.sense` (fixed per motor id) times the leads' order: a swap of two leads reverses it, moving all
+  three round does not. With the leads in order, the unscrambler's, the labeler's and both palletizer motors run
+  backwards.
+- the start: across the line, 6 x FLA for the motor's start time (0.3 s a conveyor, 0.4 s the pallet conveyor, 1.5 s a
+  centrifugal pump, 0.8 s a positive-displacement one) against the device's melt or trip time, t = K / (r² − 1) at r x
+  its rating (time-delay K 240, fast K 6, breakers K 60), a breaker's instant trip against the first peak (C 7.5 x,
+  D 15 x, 140MT 13 x the top of its range); on a drive, Accel and Decel Time 0.5 to 5 s.
+- the run: 10 minutes at 75% of the FLA (85% a pump) against the protection and the dial (the overload's heat as
+  `power.js`); on a drive against P033.
+- the jam: class 10 trips in 10 x (6 / r)² s at r x its dial; the motor stands 20 s locked.
+
+`res.motors[id] = { lines, bump }`, `res.feeders[id]`, `res.lines` (Checks; Bumped every motor; Start and run; Feeders).
+Its key is `keyOf(sys)` plus `ctx.key`. Put it in service (`PWR.install`) needs a passed test; `at` is the `ctx.key` it was
+tested with, so a moved machine, a new pump or compressor puts it out of service (`PWR.inService`).
+
+In service, `factory.js` `machines()` calls `PWR.attach(M, f)` after the panels: each line machine gets
+`m.mcc[load] = { fla, flc, prot, fuseA, k, coil, ol, dial, drive, leads, p, range }` and `m.mccFeed = { sp, a, awg, len }`.
+`power.js` `branches()` takes the FLA, the fuse or breaker (`cb` `CBn`/`MPn` for breakers), the dial and the range from
+it; a motor on a drive is a `drive` branch, and its PLC output's description becomes "... run, 2-wire (to VFDn terminal
+02)", so the field wiring lands it on the drive (`wiring.js` `classifyOut`, kind `drv`). The prints and the cabinet draw
+your parts, and sheet 1 says which MSB-1 feeder the panel comes from. `FACTORY.feeders(job)` lists your feeders on MSB-1
+(`PWR.feedersOf`), and its meter adds up `PWR.liveLoad(M, f, LINE)` (the line's motors as `power.js` runs them, the
+transformers, the product and sump pumps while they run, the compressors as the air runs them, the dryer). The HUD row "480 V power" comes from `PWR.row(f)`. Until yours is in service, the machines run on the
+makers' branch circuits and the contractor's temporary feeds, as before.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

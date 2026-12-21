@@ -121,7 +121,7 @@
         const bl = v.blown.includes(b.fuses[p]);
         o += wire(xx, 145 + p * 11, xx, 194) + tap(xx, p) + R(xx - 7, 194, 14, 26, '#e7e1c9', { st: '#6b737a', sw: 1, rx: 2 }) + `<circle cx="${xx}" cy="214" r="2.5" fill="${bl && pw ? '#ff3030' : '#8a7f62'}"/>` + TP(xx, 228, `pw:F${b.n}.${p + 1}`, 3);
       });
-      o += R(x + 12, 179, 70, 12, '#ece6d4', { rx: 2 }) + T(x + 46, 188, `${b.fuses[0]}-${b.fuses[2].slice(2)}  ${b.fuseA} A`, { a: 'middle', s: 9, w: 1 });
+      o += R(x + 12, 179, 70, 12, '#ece6d4', { rx: 2 }) + T(x + 46, 188, b.cb ? `${b.cb}  ${b.prot === 'mpcb' && b.range ? b.range[0] + '-' + b.range[1] : b.fuseA} A` : `${b.fuses[0]}-${b.fuses[2].slice(2)}  ${b.fuseA} A`, { a: 'middle', s: 9, w: 1 });
       let y = 238;
       if (b.k) {
         o += R(x + 6, y, 82, 30, '#d9dde0', { st: '#6b737a' }) + T(x + 12, y + 13, b.k, { w: 1, s: 11 }) + R(x + 44, y + 4, 40, 13, v.kin && pw ? '#3dbb5e' : '#8d959b', { rx: 2 }) + T(x + 64, y + 14, v.kin ? 'IN' : 'out', { a: 'middle', c: '#fff', s: 9, w: 1 });

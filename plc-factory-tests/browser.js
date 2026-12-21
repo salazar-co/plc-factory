@@ -23,7 +23,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -1111,6 +1111,140 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  panel      the filler's panel from the maker's drawing, a wire tapped onto X1-5 and the failed checkout, the wiring table, test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service${live ? ` (the line made ${live.made} bottles on it)` : ''}, its prints, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // your 480 V side (Part 4c): "Power it" on the job panel, with the product piping, the air and the sump in service; the makers'
+  // drawings, a motor card (a 24 V DC coil on the pump's 120 V burns out on the bump), a feeder card, "Size it for me" for an
+  // Apprentice, a test that finds the motors running backwards, two leads swapped on each, a passed test, Put it in service, MSB-1
+  // with your feeders and its meter, the line on your feeders, the prints, out of service
+  if (part('power')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    // the product piping, the air and the sump in service, the way their own tests put them in (then the game reloads)
+    await step('utilities in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, PI = PLCF.PIPE, A = PLCF.AIR, S = PLCF.SUMP;
+        let c = PI.ctxOf(f), s = PI.suggest(c); PI.setDraft(f, s); PI.saveTest(f, PI.commission(s, c)); PI.install(f, c);
+        c = A.ctxOf(f); s = A.suggest(c); A.setDraft(f, s); A.saveTest(f, A.commission(s, c)); A.install(f, c);
+        c = S.ctxOf(f); s = S.suggest(c); S.setDraft(f, s); S.saveTest(f, S.commission(s, c)); S.install(f, c);
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+    });
+    const S = () => p.evaluate(() => { const s = PLCF.pwrPlan.state(); return { open: PLCF.pwrPlan.isOpen(), sel: s.sel, br: Object.keys(s.sys.br).length, fd: Object.keys(s.sys.fd).length, status: document.querySelector('#wp-status').textContent,
+      users: document.querySelectorAll('#wp-svg [data-sel^="u:"]').length, motors: document.querySelectorAll('#wp-svg [data-sel^="m:"]').length, bump: (document.querySelector('#wp-side .mb-meas') || {}).textContent || '',
+      last: s.last ? { pass: s.last.pass, lines: s.last.lines.map(l => (l.pass ? '' : 'x ') + l.text) } : null }; });
+    const waitTest = async () => { for (let k = 0; k < 80; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.pwrPlan.state().testing)) break; } await p.waitForTimeout(200); };
+    let s0 = null, mk = null, pump = null, feed = null, sized = null, failed = null, passed = null, back = [];
+    await step('power it', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-power'); await p.waitForTimeout(500);
+      s0 = await S(); s0.size = await p.evaluate(() => !!document.querySelector('#wp-size'));
+      await p.screenshot({ path: path.join(OUT, 'power-empty.png') });
+      await p.click('#wp-makers'); await p.waitForTimeout(300);
+      mk = await S();
+      // P-101's starter by hand: time-delay fuses, a contactor with a 24 V DC coil, its overload at the nameplate FLA; bump it
+      await p.click('#wp-svg [data-sel="m:pump:P-101"]'); await p.waitForTimeout(300);
+      for (const sel of ['[data-prot="tdf"]', '[data-pa="6"]', '[data-st="dol"]', '[data-k="C09"]', '[data-coil="dc24"]', '[data-ol="E1C"]']) { await p.click('#wp-side ' + sel); await p.waitForTimeout(150); }
+      await p.fill('#wp-dial', '3.06'); await p.press('#wp-dial', 'Enter'); await p.evaluate(() => document.querySelector('#wp-dial').dispatchEvent(new Event('change'))); await p.waitForTimeout(200);
+      await p.click('#wp-bump'); await p.waitForTimeout(200);
+      pump = await S(); pump.dial = await p.evaluate(() => PLCF.pwrPlan.state().sys.br['pump:P-101'].dial);
+      await p.screenshot({ path: path.join(OUT, 'power-motor.png') });
+      await p.click('#wp-side [data-coil="ac120"]'); await p.waitForTimeout(150); await p.click('#wp-bump'); await p.waitForTimeout(200);
+      pump.after = (await S()).bump;
+      // the filler's feeder by hand
+      await p.click('#wp-svg [data-sel="u:mach:filler"]'); await p.waitForTimeout(300);
+      for (const sel of ['[data-sp="3"]', '[data-br="15"]', '[data-awg="14"]']) { await p.click('#wp-side ' + sel); await p.waitForTimeout(150); }
+      feed = await p.evaluate(() => ({ fd: PLCF.pwrPlan.state().sys.fd['mach:filler'], checks: [...document.querySelectorAll('#wp-side .fp-checks li')].map(li => li.className + ' ' + li.textContent) }));
+      await p.screenshot({ path: path.join(OUT, 'power-feeder.png') });
+      // an Apprentice gets "Size it for me" (twice: it replaces what is there)
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'apprentice' }); PLCF.pwrPlan.close(); PLCF.pwrPlan.open(); }); await p.waitForTimeout(300);
+      await p.click('#wp-size'); await p.waitForTimeout(150); await p.click('#wp-size'); await p.waitForTimeout(300);
+      sized = await S();
+      await p.click('#wp-test'); await waitTest();
+      failed = await S();
+      await p.screenshot({ path: path.join(OUT, 'power-failed.png') });
+      // swap two leads on every motor that ran backwards
+      back = await p.evaluate(() => { const s = PLCF.pwrPlan.state(); return Object.keys(s.last.motors).filter(id => s.last.motors[id].bump.dir < 0); });
+      for (const id of back) { await p.click(`#wp-svg [data-sel="m:${id}"]`); await p.waitForTimeout(200); await p.click('#wp-side [data-ld="213"]'); await p.waitForTimeout(150); await p.click('#wp-bump'); await p.waitForTimeout(150); }
+      await p.click('#wp-back'); await p.waitForTimeout(200);
+      await p.click('#wp-test'); await waitTest();
+      passed = await S();
+      await p.screenshot({ path: path.join(OUT, 'power-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'power-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.br || s0.fd || s0.users !== 11 || s0.motors !== 9 || s0.size || !/checks? to fix/.test(s0.status)) notes.push('the planner did not open empty with 11 feeders and 9 motors (no Size it for me at Technician): ' + JSON.stringify(s0));
+    if (!mk || mk.br !== 8 || mk.fd) notes.push('the makers\' drawings: ' + JSON.stringify(mk && { br: mk.br, fd: mk.fd }));
+    if (!pump || pump.sel !== 'm:pump:P-101' || !/coil burnt out/.test(pump.bump) || pump.dial !== 3.06 || !/P-101 bumped/.test(pump.after)) notes.push('P-101 by hand: ' + JSON.stringify(pump));
+    if (!feed || feed.fd.sp !== 3 || feed.fd.a !== 15 || feed.fd.awg !== '14' || !feed.checks.length || feed.checks.some(c => !/^y /.test(c))) notes.push('the filler\'s feeder: ' + JSON.stringify(feed));
+    if (!sized || sized.br !== 9 || sized.fd !== 11 || !/Ready to test/.test(sized.status)) notes.push('size it for me: ' + JSON.stringify(sized && { br: sized.br, fd: sized.fd, status: sized.status }));
+    if (!failed || !failed.last || failed.last.pass || !failed.last.lines.some(l => /^x Bumped every motor: .*run backwards/.test(l)) || back.length < 2) notes.push('the failed test: ' + JSON.stringify(failed && failed.last) + ' backwards ' + back.join());
+    if (!passed || !passed.last || !passed.last.pass || !/Passed its test/.test(passed.status)) notes.push('the passed test: ' + JSON.stringify(passed && { last: passed.last, status: passed.status }));
+    // Put it in service: the game reloads on your feeders
+    const seen = new Set();
+    await step('put the 480 V side in service', async () => {
+      await p.click('#wp-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /480 V side is in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /Your 480 V side is in service: 11 feeders from MSB-1/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('the line on your feeders', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.evaluate(() => PLCF.hmi.close());
+      for (let k = 0; k < 25; k++) { if (await p.evaluate(() => PLCF.game.LINE.stats.start != null)) break; await p.waitForTimeout(200); }
+      live = await p.evaluate(() => {
+        const G = PLCF.game, M = G.MACHINES, F = PLCF.faults;
+        for (let i = 0; i < 9000; i++) for (const x of M) { x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(F.elecAI(x, PLCF.lx.ai(x.sim))); x.plc.scan(10); x.sim.applyOutputs(F.elecOut(x, x.plc.out(), 0.01)); x.sim.setAO(x.plc.AO); x.sim.step(0.01); }
+        for (const x of M) x.sim.events.length = 0;
+        const load = PLCF.PWR.liveLoad(M, G.save.factory, G.LINE);
+        return { mcc: M.filter(x => x.mcc).length, made: G.LINE.stats.made, amps: load ? load.amps[0] : 0, row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === '480 V power') || [])[1],
+          trips: M.filter(x => x.pwr && Object.values(x.pwr.br || {}).some(b => b.trip)).map(x => x.id) };
+      });
+      await p.evaluate(() => PLCF.factoryUI.open('msb')); await p.waitForTimeout(600);
+      live.msb = await p.evaluate(() => ({ lead: (document.querySelector('#fac .fc-lead') || {}).textContent || '', rows: [...document.querySelectorAll('#fac .fc-feed tbody tr')].filter(tr => !/Space, no breaker/.test(tr.textContent)).length, meter: (document.querySelector('#fc-meter') || {}).textContent || '' }));
+      await p.screenshot({ path: path.join(OUT, 'power-msb.png') });
+      await p.evaluate(() => PLCF.factoryUI.close());
+      await p.evaluate(() => { PLCF.prints.open(PLCF.game.MACHINES.find(x => x.st === 'palletizer')); document.querySelector('#prints [data-sh="1"]').click(); }); await p.waitForTimeout(500);
+      live.print = await p.evaluate(() => document.querySelector('#prints').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'power-prints.png') });
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!live || live.mcc !== 7 || !(live.made > 10) || !(live.amps > 1) || !/^Yours: 11 feeders/.test(live.row || '') || live.trips.length || !/11 of its 12 feeder spaces/.test(live.msb.lead) || live.msb.rows !== 11 || !/set 1\.5 A/.test(live.print) || !/FROM MSB-1 F\d+ \(15 A\), \d+ M OF 14 AWG/.test(live.print) || !/0\.55 kW FLA 1\.5 A/.test(live.print)) notes.push('the line on your feeders: ' + JSON.stringify(live && Object.assign({}, live, { print: (live.print || '').slice(0, 200) })));
+    let after = null;
+    await step('take it out of service', async () => {
+      await p.evaluate(() => PLCF.pwrPlan.open()); await p.waitForTimeout(400);
+      const st = await p.evaluate(() => document.querySelector('#wp-status').textContent);
+      if (!/In service/.test(st)) notes.push('power planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#wp-uninst').click(); document.querySelector('#wp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.some(x => x.mcc)))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ mcc: PLCF.game.MACHINES.filter(x => x.mcc).length, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === '480 V power') || [])[1] }));
+    });
+    if (!after || after.mcc || after.row !== 'Temporary feeds (yours is planned)') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'technician' }); });
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.pwrPlan.isOpen() }));
+      if (c.n || c.job || c.open) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  power      11 feeders and 9 motors, the makers' drawings, P-101's coil burnt on the bump, a feeder by hand, sized for an Apprentice, ${back.length} motors backwards then swapped, test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service${live ? ` (the line made ${live.made} bottles, MSB-1 reads ${live.amps.toFixed(1)} A)` : ''}, the prints, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {
