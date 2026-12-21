@@ -732,6 +732,18 @@ body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,
 .cp-selcard{border-color:var(--y);background:#2c2a1b}.cp-io summary{cursor:pointer;color:var(--y);font-weight:700;margin:12px 0 6px}.cp-io td small{color:var(--mute)}
 @media (max-height:520px){#cpln .fp-bar{padding:4px 10px;gap:6px}#cpln .fp-bar b{font-size:18px}#cpln .fp-title{display:none}#cpln .fp-bar button{min-height:34px;padding:3px 8px}#cpln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#cpln .fp-bar{flex-wrap:wrap}#cpln .fp-main{flex-direction:column}#cpln .fp-map{flex:none;height:50vh}#cpln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#cpln .fp-title{display:none}}
+/* Your safety circuits (step 6 Part 4d) */
+#spln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#spln[hidden]{display:none}
+body.spopen .views,body.spopen .readout,body.spopen .misc,body.spopen .touchpad,body.spopen #cross,body.spopen #prompt,body.spopen #lookhint{display:none!important}
+#sp-mach{min-height:36px;padding:4px 8px;font-size:15px;max-width:44vw}
+.sp-wrap{position:relative;padding:8px}.sp-map{flex:1;min-width:0;overflow:auto;background:#10171c;border-radius:6px;padding:8px}
+.sp-sheet{min-width:100%}.sp-sheet svg{display:block;width:100%;height:auto;border-radius:4px}.sp-sheet .hot{cursor:pointer}.sp-sheet .hot:hover rect:first-child{fill:#9ad1ff33}
+.sp-note{margin:0 0 8px;font-size:13.5px;color:#cfd9e0}.sp-note.n{color:#ffd23f}
+.sp-part,.sp-wire{border:1px solid transparent;border-radius:8px;padding:0 6px 4px;margin:0 -6px}.sp-part .mb-chips button small{opacity:.75;font-weight:600;margin-left:4px}
+.sp-wire select{width:100%;min-height:38px;padding:4px 6px;font-size:14px}.sp-haz li b{color:var(--y)}.sp-steps{counter-reset:none}
+@media (max-height:520px){#spln .fp-bar{padding:4px 10px;gap:6px}#spln .fp-bar b{font-size:18px}#spln .fp-title{display:none}#spln .fp-bar button{min-height:34px;padding:3px 8px}#spln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#spln .fp-bar{flex-wrap:wrap}#spln .fp-main{flex-direction:column}#spln .fp-map{flex:none;height:46vh}#spln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#spln .fp-title{display:none}}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -824,6 +836,7 @@ body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,
   <script src="js/sump.js"></script>
   <script src="js/panel.js"></script>
   <script src="js/pwr.js"></script>
+  <script src="js/safe.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
@@ -848,6 +861,7 @@ body.cpopen .views,body.cpopen .readout,body.cpopen .misc,body.cpopen .touchpad,
 <script src="js/sumpplan.js"></script>
 <script src="js/panelplan.js"></script>
 <script src="js/pwrplan.js"></script>
+<script src="js/safeplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

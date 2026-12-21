@@ -1505,6 +1505,39 @@
         this.label(g, 'PAL_PRESENT', 'I:0/4', 2.1, 0.8, -1.4); this.hit(g, m.id, 'inspect:paleye', 0.3, 2.1, 0.42, -1.4, 'Inspect the PAL_PRESENT photo-eye');
         if (!BLD) eyes.push(pe(4.6, 'I:0/2', 'PE_PICK'));
       }
+      // Step 6 Part 4d: in your factory the capper, case packer and palletizer have a guard door with its interlock
+      // switch GS1 (the safety relay's input 2). See-through polycarbonate in a yellow frame; it swings out on its hinge.
+      // The palletizer's gate is on the pallet side (behind the line), so it swings the other way.
+      if (m.sfGuard && root.PLCF.safety && ['capper', 'casepacker', 'palletizer'].includes(T)) {
+        const gst = root.PLCF.safety.layout(m).gst || '440K', n = NV || 1;
+        const D = T === 'capper' ? { p: hg, x0: 2.08 - (n - 1) * 0.21, x1: 2.92, y0: 0.95, y1: 1.85, z: 0.56, s: 1 }
+          : T === 'casepacker' ? { p: hg, x0: 2.26, x1: 3.54, y0: 0.95, y1: 2.35, z: 0.68, s: 1 }
+          : { p: g, x0: 2.2, x1: 3.8, y0: 0.1, y1: 1.6, z: -2.1, s: -1 };
+        const w = D.x1 - D.x0, h = D.y1 - D.y0, ym = (D.y0 + D.y1) / 2, fy = mat(0xf2c200, { metalness: 0.3 });
+        const pc = new THREE.MeshStandardMaterial({ color: 0xcfe9f5, transparent: true, opacity: 0.3, roughness: 0.1, depthWrite: false });
+        v.door = new THREE.Group(); at(v.door, D.x0, ym, D.z); D.p.add(v.door); v.doorOpen = -1.3 * D.s;
+        v.door.add(at(box(w, h, 0.02, pc), w / 2, 0, 0));
+        [h / 2, -h / 2].forEach(y => v.door.add(at(box(w, 0.04, 0.04, fy), w / 2, y, 0)));
+        [0.02, w - 0.02].forEach(x => v.door.add(at(box(0.04, h, 0.04, fy), x, 0, 0)));
+        v.door.add(at(box(0.04, 0.18, 0.05, dark), w - 0.1, 0, 0.045 * D.s));
+        [D.x0 - 0.04, D.x1 + 0.04].forEach(x => D.p.add(at(box(0.05, h + 0.12, 0.05, fy), x, ym, D.z)));
+        const sz = D.z + 0.05 * D.s, sx = D.x1 + 0.04;
+        if (gst === '802T') {
+          D.p.add(at(box(0.07, 0.12, 0.06, mat(0x9aa4ad, { metalness: 0.6 })), sx, ym + 0.15, sz));
+          v.door.add(at(box(0.02, 0.02, 0.08, dark), w - 0.03, 0.15, 0.04 * D.s));
+        } else if (gst === '440N') {
+          D.p.add(at(box(0.05, 0.1, 0.03, mat(0x2b2d42)), sx, ym + 0.15, sz));
+          v.gsLed = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 6), new THREE.MeshBasicMaterial({ color: 0x22dd55 })); D.p.add(at(v.gsLed, sx, ym + 0.19, sz + 0.02 * D.s));
+          v.door.add(at(box(0.03, 0.06, 0.02, mat(0xe0a800)), w - 0.03, 0.15, 0.03 * D.s));
+        } else {
+          D.p.add(at(box(0.06, 0.1, 0.05, mat(0xd42020)), sx, ym + 0.15, sz));
+          v.door.add(at(box(0.05, 0.02, 0.06, mat(0x9aa4ad, { metalness: 0.7 })), w - 0.01, 0.15, 0.04 * D.s));
+        }
+        const kind = gst === '440N' ? 'SensaGuard 440N, OSSDs' : gst === '802T' ? '802T limit switch' : '440K tongue switch';
+        this.label(D.p, 'Guard door', `GS1 ${kind} to SR1`, (D.x0 + D.x1) / 2, D.y1 + 0.28, D.z);
+        this.hit(D.p, m.id, 'guard', 0.35, D.x1 - 0.12, ym, D.z + 0.1 * D.s, 'Open / close the guard door');
+        this.hit(D.p, m.id, 'inspect:guard', 0.2, sx, ym + 0.15, sz + 0.03 * D.s, 'Inspect the guard switch GS1');
+      }
       if (['erector', 'sealer', 'wrapper'].includes(T)) this.hit(g, m.id, 'clearjam', 0.8, 2.5, 1.1, 0.2, 'Clear a jam');
       this.block(g, 0, 5, -0.62, 0.62);
       // Cases: the first machine draws every case on the line (world coordinates)
@@ -1529,6 +1562,7 @@
       return {
         m, g, kit, // kit: the devices of a machine you built (step 6 Part 2), drawn where you put them
         heads: v.heads ? v.heads.length : 0, // an inline head's valves or chucks (Part 4b)
+        door: v.door || null, // the guard door on the capper, case packer and palletizer of your factory (Part 4d)
         update: (dt, t) => {
           fr.tex.offset.x = -cell.beltPos / (5 / 10); turnTex.forEach(tx => tx.offset.x = -cell.beltPos * 2); fr.rollers.forEach(r => r.rotation.y = -cell.beltPos / 0.07); fan.rotation.z = -cell.beltPos * 40;
           for (const e of eyes) e.v.update(cell.pe(e.x) ? 0.2 : null);
@@ -1569,6 +1603,10 @@
             while (v.pal.children.length - 1 < p.cases) { const n = v.pal.children.length - 1, b = new THREE.Mesh(caseGeo, caseMat[n % 3]); b.position.set(-0.27 + (n % 2) * 0.52, 0.31 + Math.floor(n / 4) * 0.35, -0.22 + (Math.floor(n / 2) % 2) * 0.44); v.pal.add(b); }
             while (v.pal.children.length - 1 > p.cases) v.pal.remove(v.pal.children[v.pal.children.length - 1]);
             v.arm.rotation.y = cell.out[1] ? -0.3 + Math.min(1, cell.pickT) * 0.3 : 1.2;
+          }
+          if (v.door) {
+            const want = cell.guard === false ? v.doorOpen : 0; v.door.rotation.y += (want - v.door.rotation.y) * Math.min(1, dt * 6);
+            if (v.gsLed) v.gsLed.material.color.setHex(cell.guard === false ? 0xff2a2a : 0x22dd55);
           }
           if (items) {
             const seen = new Set();

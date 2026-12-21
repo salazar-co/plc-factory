@@ -26,6 +26,7 @@ Object.assign(P, r('air.js')); // step 6 part 3b: your compressed air (compresso
 Object.assign(P, r('sump.js')); // step 6 part 3c: your floor sump (trench, pit, duplex drain pumps on floats)
 Object.assign(P, r('panel.js')); // step 6 part 4a: your machines' control panels (24 V supply, fuses, every field wire)
 Object.assign(P, r('pwr.js')); // step 6 part 4c: the 480 V side of your factory (branch circuits, starters, drives, feeders from MSB-1)
+Object.assign(P, r('safe.js')); // step 6 part 4d: your safety circuits (E-stop, safety relay, guard switch, safety contactors, validation)
 // factory.js looks the plant modules up at run time on PLCF, as in the browser (its stand-in machines are the bottling plant's)
 Object.assign(globalThis.PLCF, P);
 

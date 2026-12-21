@@ -10,7 +10,9 @@
 // piping (the suggested system, the P&ID, the 3D look, phone size and a pinch, the water test, Put it in service, the line runs on it,
 // a hand valve shut in the hall starves the filler, the Hand-Off-Auto switch, out of service again); the compressed air (the suggested
 // system, a filter moved on its drop, the P&ID, the 3D look, phone size and a pinch, the air test and its charts, Put it in service, the
-// line runs on it, a ball valve shut in the hall starves a machine, the compressor switched off, the air panel, out of service). Then the player's technician
+// line runs on it, a ball valve shut in the hall starves a machine, the compressor switched off, the air panel, out of service); the safety
+// circuits (the guard doors in the hall, "Make it safe": a failed and a passed bench test, in service with a SensaGuard, its prints and
+// Safety tab, out of service). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -23,7 +25,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -1245,6 +1247,159 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  power      11 feeders and 9 motors, the makers' drawings, P-101's coil burnt on the bump, a feeder by hand, sized for an Apprentice, ${back.length} motors backwards then swapped, test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service${live ? ` (the line made ${live.made} bottles, MSB-1 reads ${live.amps.toFixed(1)} A)` : ''}, the prints, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // your safety circuits (Part 4d): the guard doors in the hall (the capper's stops it, RESET and START run it again);
+  // "Make it safe" on the job panel: the capper's circuit empty, the makers' drawing, GS1 landed on the E-stop's input and
+  // the failed bench test, a SensaGuard and the passed test, phone size, Put it in service (the boot toast), the door with
+  // the SensaGuard on the line, its prints and the cabinet's Safety tab, out of service
+  if (part('safe')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    // the line from the central HMI, then n seconds of game time at once; press = a button or the door on the capper
+    const startLine = async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.evaluate(() => PLCF.hmi.close());
+      for (let k = 0; k < 25; k++) { if (await p.evaluate(() => PLCF.game.LINE.stats.start != null)) break; await p.waitForTimeout(200); }
+    };
+    const run = secs => p.evaluate(n => {
+      const M = PLCF.game.MACHINES, F = PLCF.faults;
+      for (let i = 0; i < n; i++) for (const x of M) { x.plc.setInputs(F.elecIn(x, x.sim.inputs(), 0.01)); x.plc.setAnalog(F.elecAI(x, PLCF.lx.ai(x.sim))); x.plc.scan(10); x.sim.applyOutputs(F.elecOut(x, x.plc.out(), 0.01)); x.sim.setAO(x.plc.AO); x.sim.step(0.01); }
+    }, Math.round(secs * 100));
+    const cap = () => p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'capper'), SF = PLCF.safety; return { id: m.id, on: SF.st(m).on, belt: !!m.sim.out[0], guard: m.sim.guard, status: SF.status(m).text, mine: !!m.sfMine, gst: SF.layout(m).gst,
+      door: (m.sim.events || []).filter(e => /^Guard door/.test(e)).join(' / ') }; });
+    const press = (act, down) => p.evaluate(([a, d]) => PLCF.game.press(PLCF.game.MACHINES.find(x => x.st === 'capper').id, a, d), [act, down]);
+    const reStart = async () => { await press('reset', true); await run(0.5); await press('reset', false); await run(0.3); await press('start', true); await run(0.3); await press('start', false); await run(2); };
+    const aim = async (x, z, yaw, pitch) => { await p.evaluate(([x, z, yaw, pitch]) => { PLCF.game.setMode('walk'); Object.assign(PLCF.game.scene.player, { x, z, yaw, pitch }); }, [x, z, yaw, pitch]); await p.waitForTimeout(900);
+      return p.evaluate(() => { const f = PLCF.game.scene.focus; return f ? f.userData.action : null; }); };
+    let doors = null, hall = {};
+    await step('the guard doors', async () => {
+      doors = await p.evaluate(() => { const G = PLCF.game; return { guarded: G.MACHINES.filter(m => m.sfGuard).map(m => m.st).join(), views: G.scene.views.filter(v => v.door).map(v => v.m.st).join(),
+        row: (PLCF.FACTORY.readout(G.save.factory).find(r => r[0] === 'Safety circuits') || [])[1] }; });
+      // stand in front of each door and look at its handle (the third-person camera sits 0.55 m right of the tech's eyes)
+      hall.aim = [];
+      for (const [st, lx, lz, back, pitch] of [['capper', 2.25, 2.1, false, -0.35], ['casepacker', 2.87, 2.2, false, -0.19], ['palletizer', 4.23, -3.6, true, -0.65]]) {
+        const at = await p.evaluate(([st, lx, lz]) => { const v = PLCF.game.scene.views.find(x => x.m.st === st), c = v.g.localToWorld(new THREE.Vector3(lx, 0, lz)); return { x: c.x, z: c.z, yaw: v.g.rotation.y }; }, [st, lx, lz]);
+        hall.aim.push(await aim(at.x, at.z, at.yaw + (back ? Math.PI : 0), pitch));
+      }
+      await startLine(); await run(20);
+      hall.running = await cap();
+      await press('guard', true); await run(1);
+      hall.open = await cap();
+      await p.evaluate(id => { const S = PLCF.game.scene, v = S.views.find(x => x.m.st === 'capper'); PLCF.game.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.5, 0, 0)); Object.assign(S.orbit, { theta: 0.35 + v.g.rotation.y, phi: 1.25, radius: 3.4 }); S.orbit.target.set(c.x, 1.2, c.z); });
+      await p.waitForTimeout(1200); await p.screenshot({ path: path.join(OUT, 'safe-door.png') });
+      await press('guard', true); await run(1);
+      hall.shut = await cap();
+      await reStart();
+      hall.again = await cap();
+    });
+    if (!doors || doors.guarded !== 'capper,casepacker,palletizer' || doors.views !== doors.guarded || doors.row !== 'The machine makers\'') notes.push('the guard doors: ' + JSON.stringify(doors));
+    if (!hall.aim || hall.aim.join() !== 'guard,guard,guard') notes.push('aiming at the door handles gave ' + (hall.aim || []).join());
+    if (!hall.running || !hall.running.on || !hall.running.belt) notes.push('the capper did not run: ' + JSON.stringify(hall.running));
+    if (!hall.open || hall.open.on || hall.open.belt || hall.open.guard !== false || !/Guard open/.test(hall.open.status)) notes.push('opening the door: ' + JSON.stringify(hall.open));
+    if (!hall.shut || hall.shut.on || hall.shut.guard !== true) notes.push('closing the door: ' + JSON.stringify(hall.shut));
+    if (!hall.again || !hall.again.on || !hall.again.belt) notes.push('RESET and START after the door: ' + JSON.stringify(hall.again));
+    // "Make it safe"
+    const S = () => p.evaluate(() => { const s = PLCF.safePlan.state(); return { open: PLCF.safePlan.isOpen(), type: s.type, sel: s.sel, sys: s.sys, status: document.querySelector('#sp-status').textContent, note: document.querySelector('.sp-note').className + ' ' + document.querySelector('.sp-note').textContent,
+      rows: document.querySelectorAll('#sp-map [data-p]').length, s12: document.querySelectorAll('#sp-map [data-tp="sf:S12"]').length, sensa: /SENSAGUARD/.test(document.querySelector('#sp-map').textContent), selCard: (document.querySelector('#sp-side .cp-selcard') || {}).dataset ? (document.querySelector('#sp-side .cp-selcard') || { dataset: {} }).dataset.card : null,
+      chips: document.querySelectorAll('#sp-side [data-pt]').length, selects: document.querySelectorAll('#sp-side [data-ws]').length,
+      last: s.last ? { pass: s.last.pass, lines: s.last.lines.map(l => (l.pass ? '' : 'x ') + l.text), bench: s.last.bench.length } : null }; });
+    const waitTest = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.safePlan.state().testing)) break; } await p.waitForTimeout(200); };
+    let s0 = null, mk = null, failed = null, sg = null, passed = null;
+    await step('make it safe', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-safe'); await p.waitForTimeout(500);
+      await p.selectOption('#sp-mach', 'capper'); await p.waitForTimeout(400);
+      s0 = await S(); await p.screenshot({ path: path.join(OUT, 'safe-empty.png') });
+      await p.click('#sp-makers'); await p.waitForTimeout(300);
+      mk = await S();
+      // GS1 landed on the E-stop's input (S12 and S22): input 2 never makes
+      await p.selectOption('#sp-w-in2a', 'S12'); await p.waitForTimeout(150); await p.selectOption('#sp-w-in2b', 'S22'); await p.waitForTimeout(150);
+      await p.click('#sp-test'); await waitTest();
+      failed = await S(); await p.screenshot({ path: path.join(OUT, 'safe-failed.png') });
+      // back on S32 and S42, with a SensaGuard; tap GS1 on the drawing
+      await p.selectOption('#sp-w-in2a', 'S32'); await p.waitForTimeout(150); await p.selectOption('#sp-w-in2b', 'S42'); await p.waitForTimeout(150);
+      await p.click('#sp-side [data-pt="gst:440N"]'); await p.waitForTimeout(300);
+      await p.click('#sp-map [data-p="sf:GS1"]'); await p.waitForTimeout(400);
+      sg = await S();
+      await p.click('#sp-test'); await waitTest();
+      passed = await S(); await p.screenshot({ path: path.join(OUT, 'safe-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'safe-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.type !== 'capper' || !/10 checks to fix/.test(s0.status) || !/^sp-note n Drawn with the machine maker's choice where you have not chosen yet: SR1, ES1/.test(s0.note) || s0.rows !== 9 || s0.chips !== 9 || s0.selects !== 6) notes.push('the planner did not open empty: ' + JSON.stringify(s0));
+    if (!mk || !/Ready to test/.test(mk.status) || !/^sp-note Your circuit/.test(mk.note) || mk.sys.relay !== 'di' || mk.sys.gst !== '440K') notes.push('the makers\' drawing: ' + JSON.stringify(mk && { status: mk.status, note: mk.note, sys: mk.sys }));
+    if (!failed || !failed.last || failed.last.pass || !failed.last.lines.some(l => /^x Validation on the bench: stopped at .*input 2 never made: GS1 is not on S32 and S42/.test(l)) || failed.s12 !== 2 || !/Failed its test/.test(failed.status)) notes.push('GS1 on the E-stop\'s input: ' + JSON.stringify(failed && { last: failed.last, s12: failed.s12, status: failed.status }));
+    if (!sg || !sg.sensa || sg.sel !== 'sf:GS1' || sg.selCard !== 'gst' || sg.rows !== 8) notes.push('the SensaGuard on the drawing: ' + JSON.stringify(sg && { sensa: sg.sensa, sel: sg.sel, card: sg.selCard, rows: sg.rows }));
+    if (!passed || !passed.last || !passed.last.pass || passed.last.bench !== 19 || !/Passed its test/.test(passed.status)) notes.push('the passed test: ' + JSON.stringify(passed && { last: passed.last, status: passed.status }));
+    // Put it in service: the game reloads with the capper on your circuit
+    const seen = new Set();
+    await step('put the safety circuit in service', async () => {
+      await p.click('#sp-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /runs on your safety circuit now/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /Capper runs on your safety circuit now: GSR DI with ES1 and the guard switch GS1\. Try it/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('the line on your circuit', async () => {
+      await startLine(); await run(20);
+      live = { running: await cap(), row: await p.evaluate(() => (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Safety circuits') || [])[1]),
+        line: await p.evaluate(() => JSON.stringify({ start: PLCF.game.LINE.stats.start, made: PLCF.game.LINE.stats.made, run: PLCF.game.MACHINES.map(x => (x.sim.out[0] ? 1 : 0) + (PLCF.safety.st(x).on ? 'S' : 's')).join('') })) };
+      live.shut = await p.evaluate(() => PLCF.safety.measure(PLCF.game.MACHINES.find(x => x.st === 'capper'), 'sf:GS1.OS1', '0V', 'V').text);
+      await press('guard', true); await run(1);
+      live.open = await cap();
+      live.ossd = await p.evaluate(() => PLCF.safety.measure(PLCF.game.MACHINES.find(x => x.st === 'capper'), 'sf:GS1.OS1', '0V', 'V').text);
+      await p.evaluate(() => { PLCF.prints.open(PLCF.game.MACHINES.find(x => x.st === 'capper')); document.querySelector('#prints [data-sh="4"]').click(); }); await p.waitForTimeout(500);
+      live.print = await p.evaluate(() => document.querySelector('#prints').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'safe-prints.png') });
+      await p.evaluate(() => PLCF.prints.close());
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(x => x.st === 'capper'), 'sf:')); await p.waitForTimeout(500);
+      live.cab = await p.evaluate(() => ({ text: document.querySelector('#cabview').textContent.replace(/\s+/g, ' '), os1: !!document.querySelector('#cabview [data-tp="sf:GS1.OS1"]') }));
+      await p.screenshot({ path: path.join(OUT, 'safe-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.close && PLCF.cabinet.close());
+      await press('guard', true); await run(0.5); await reStart();
+      live.again = await cap();
+    });
+    if (!live) notes.push('the line on your circuit did not run');
+    else {
+      if (!live.running.mine || live.running.gst !== '440N' || !live.running.on || !live.running.belt || live.row !== '1 of 7 yours, the rest the machine makers\'') notes.push('the capper on your circuit: ' + JSON.stringify(live.running) + ' ' + live.row + ' ' + live.line);
+      if (!/^2[34]\.\d V/.test(live.shut) || live.open.on || live.open.belt || !/^0\.0 V/.test(live.ossd)) notes.push(`the door with the SensaGuard: OSSD1 ${live.shut} shut, ${live.ossd} open, ${JSON.stringify(live.open)}`);
+      if (!/SENSAGUARD/.test(live.print) || !/Your safety circuit: SR1 440R-D22R2, ES1 800FM-MT44 with two NC blocks, GS1 440N-Z SensaGuard, KS1\/KS2 100S-C09 safety contactors/.test(live.print)) notes.push('the prints: ' + live.print.slice(-700));
+      if (!live.cab.os1 || !/GS1 SENSAGUARD/.test(live.cab.text)) notes.push('the Safety tab: ' + live.cab.text.slice(0, 300));
+      if (!live.again.on || !live.again.belt) notes.push('RESET and START after the door: ' + JSON.stringify(live.again));
+    }
+    let after = null;
+    await step('take it out of service', async () => {
+      await p.evaluate(() => PLCF.safePlan.open('capper')); await p.waitForTimeout(400);
+      const st = await p.evaluate(() => document.querySelector('#sp-status').textContent);
+      if (!/In service/.test(st)) notes.push('safety planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#sp-uninst').click(); document.querySelector('#sp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.some(x => x.sfMine)))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ mine: PLCF.game.MACHINES.filter(x => x.sfMine).length, gst: PLCF.safety.layout(PLCF.game.MACHINES.find(x => x.st === 'capper')).gst, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Safety circuits') || [])[1] }));
+    });
+    if (!after || after.mine || after.gst !== '440K' || after.row !== 'The machine makers\' (1 of yours planned)') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      const c = await p.evaluate(() => ({ n: PLCF.game.MACHINES.length, job: !!PLCF.game.save.factory, open: PLCF.safePlan.isOpen() }));
+      if (c.n || c.job || c.open) notes.push('after clearing the job: ' + JSON.stringify(c));
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  safe       guard doors on 3 machines (the capper's stopped it, RESET and START ran it again), the capper's circuit empty, the makers' drawing, GS1 on the E-stop's input failed on the bench, a SensaGuard passed ${passed && passed.last ? passed.last.bench : '?'} steps, in service (OSSD1 ${live ? live.shut + ' shut, ' + live.ossd + ' open' : '?'}), its prints and Safety tab, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

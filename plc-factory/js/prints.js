@@ -241,8 +241,14 @@
   const posOpen = (x, y) => C(x + 20, y + 15, 5.5, { w: 1.2 }) + `<path d="M${x + 20} ${y + 19} v-7 m-3 3 l3 -3 l3 3" fill="none" stroke="${INK}" stroke-width="1.2"/>`;
   const pbNO = (x, y, col) => L(x, y, x + 18, y) + L(x + 42, y, x + 60, y) + C(x + 20, y, 2.5) + C(x + 40, y, 2.5) + L(x + 16, y - 8, x + 44, y - 8) + L(x + 30, y - 8, x + 30, y - 18) + `<rect x="${x + 22}" y="${y - 24}" width="16" height="6" fill="${col}" stroke="${INK}" stroke-width="1.1"/>`;
   const coil = (x, y, t) => C(x, y, 14, { f: '#fff' }) + T(x, y + 4, t, { a: 'middle', s: 10, w: 1 });
+  const lever = (x, y) => L(x + 20, y + 9, x + 20, y + 15) + C(x + 20, y + 19, 4, { w: 1.2 }); // a roller lever (802T limit switch)
+  // the parts of your own safety circuit (step 6 Part 4d), for the note under the drawing
+  const GS_CAT = { '440K': 'GS1 440K-T11 tongue switch', '440N': 'GS1 440N-Z SensaGuard', '802T': 'GS1 802T limit switch' };
   function safetySheet(m, sel) {
     const S = SF(), Lo = S.layout(m), G = S.GOOD[Lo.glx ? 'glx' : 'gsr'];
+    // Your own circuit (in service, or in the "Make it safe" planner) is drawn the way you designed it. Every other print
+    // shows the maker's design: a setup job compares the as-found settings against it.
+    const own = !Lo.glx && !!(m.sfMine || m.sfDraft), c = own ? S.cfgOf(m) : S.DEF.gsr, single = c.es === 'single';
     let s = sheetFrame(m, 4, 4, 'SAFETY CIRCUIT');
     const XL = 80, XR = 1010, y0 = 112, rh = 48, LX = 218, RT = 780, NX = 480;
     const rows = [];
@@ -267,11 +273,26 @@
     else row('sf:SR1', y => lineNo(y, n) + dot(XL, y) + L(XL, y, 830, y) + tpA(830, y, 'sf:A1', { mx: -6, my: -8, ma: 'end' }) + T(830, y + 16, 'A1', { s: 8.5, a: 'middle' }) + Rc(842, y - 14, 70, 28, { f: '#fff' }) + T(877, y + 4, ctl, { a: 'middle', w: 1, s: 11 })
       + L(912, y, XR, y) + tpA(924, y, 'sf:A2', { mx: 6, my: -8, ma: 'start' }) + T(924, y + 16, 'A2', { s: 8.5, a: 'middle' }) + dot(XR, y) + T(NX, y - 6, `${Lo.di ? '440R-D22R2 GSR DI' : '440R-S12R2 GSR SI'}  ·  24 V DC SUPPLY`, { s: 9.5 }));
     const t0 = Lo.glx ? 'T0' : 'S11', t1 = Lo.glx ? 'T1' : 'S21';
-    chan('sf:ES1', next(), t0, Lo.glx ? 'In0' : 'S12', 'ES1', '11', '12', mush, 'E-STOP CHANNEL 1  ·  NC, POSITIVE OPENING');
-    chan('sf:ES1', next(), t1, Lo.glx ? 'In1' : 'S22', 'ES1', '21', '22', mush, 'E-STOP CHANNEL 2');
-    if (Lo.guard) {
-      chan('sf:GS1', next(), t0, 'S32', 'GS1', '11', '12', posOpen, 'GUARD CHANNEL 1  ·  CLOSED WITH THE DOOR SHUT');
-      chan('sf:GS1', next(), t1, 'S42', 'GS1', '21', '22', posOpen, 'GUARD SWITCH CHANNEL 2');
+    chan('sf:ES1', next(), t0, Lo.glx ? 'In0' : 'S12', 'ES1', '11', '12', mush, single ? 'E-STOP  ·  ONE NC CONTACT BLOCK, POSITIVE OPENING' : 'E-STOP CHANNEL 1  ·  NC, POSITIVE OPENING');
+    if (single) {
+      // one contact block: S12 jumpered to S22 at the relay, so both inputs follow the one contact
+      const lj = next();
+      row('sf:ES1', y => { rightT.push([y, 'S22']); const jx = RT - 40; return lineNo(y, lj) + dot(jx, y - rh) + L(jx, y - rh, jx, y) + L(jx, y, RT, y) + tR(y, 'S22') + T(NX, y - 6, 'JUMPER S12 TO S22 AT SR1: NO SECOND CHANNEL', { s: 9.5 }); });
+    } else chan('sf:ES1', next(), Lo.glx ? t1 : c.es2 === 'S11' ? 'S11' : t1, Lo.glx ? 'In1' : 'S22', 'ES1', '21', '22', mush, !Lo.glx && c.es2 === 'S11' ? 'E-STOP CHANNEL 2  ·  FROM S11, THE SAME PULSES AS CHANNEL 1' : 'E-STOP CHANNEL 2');
+    if (Lo.guard && Lo.gst === '440N') {
+      // a SensaGuard: powered from wire 200, two self-testing OSSD outputs (drawn like the light curtain)
+      const i1 = c.in2a, i2 = c.in2b, l1 = next(2);
+      row('sf:GS1', y => { rightT.push([y, i1]); rightT.push([y + rh, i2]);
+        return lineNo(y, l1) + lineNo(y + rh, l1 + 1) + dot(XL, y) + L(XL, y, 380, y) + ab(356, y, 'sf:GS1.24', 'BN +24 V', true)
+          + Rc(380, y - 14, 120, rh + 26, { f: '#fff' }) + T(440, y + 8, 'GS1', { a: 'middle', w: 1, s: 12 }) + T(440, y + 22, 'SENSAGUARD', { a: 'middle', s: 9 }) + T(440, y + 34, '2 × OSSD', { a: 'middle', s: 9 })
+          + L(500, y, RT, y) + ab(524, y, 'sf:GS1.OS1', 'BK OSSD1') + L(500, y + rh, RT, y + rh) + ab(524, y + rh, 'sf:GS1.OS2', 'WH OSSD2')
+          + tR(y, i1) + tR(y + rh, i2) + T(NX + 80, y - 6, 'GUARD OSSD1  ·  ON WITH THE DOOR SHUT', { s: 9.5 }) + T(NX + 80, y + rh - 6, 'GUARD OSSD2', { s: 9.5 })
+          + L(330, y + rh, 380, y + rh) + ab(330, y + rh, 'sf:GS1.0V', 'BU 0V', true); });
+      rows.push(null);
+    } else if (Lo.guard) {
+      const lim = Lo.gst === '802T';
+      chan('sf:GS1', next(), t0, c.in2a, 'GS1', '11', '12', lim ? lever : posOpen, lim ? 'GUARD CHANNEL 1  ·  802T LIMIT SWITCH: NOT CODED, NOT A SAFETY SWITCH' : 'GUARD CHANNEL 1  ·  CLOSED WITH THE DOOR SHUT');
+      chan('sf:GS1', next(), t1, c.in2b, 'GS1', '21', '22', lim ? lever : posOpen, 'GUARD SWITCH CHANNEL 2');
     }
     if (Lo.curtain) {
       const i1 = Lo.glx ? 'In2' : 'S32', i2 = Lo.glx ? 'In3' : 'S42', l1 = next(2);
@@ -288,20 +309,27 @@
       const lr = next();
       row('sf:RS1', y => { rightT.push([y, 'In4']); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 360, y) + ab(360, y, 'sf:RS1.13', '13', true) + pbNO(360, y, '#2a6edb') + ab(420, y, 'sf:RS1.14', '14') + T(326, y - 6, 'RS1', { s: 11, w: 1, a: 'end' }) + L(420, y, RT, y) + tR(y, 'In4') + T(NX, y - 6, 'BLUE SAFETY RESET (NO)', { s: 9.5 }); });
       [1, 2].forEach(k => { const lk = mir[k] = next(); row('sf:KS' + k, y => { rightT.push([y, 'In' + (4 + k)]); return lineNo(y, lk) + dot(XL, y) + L(XL, y, 380, y) + ab(380, y, `sf:KS${k}.21`, '21', true) + contact(380, y, true) + ab(420, y, `sf:KS${k}.22`, '22') + T(326, y - 6, `KS${k}`, { s: 11, w: 1, a: 'end' }) + L(420, y, RT, y) + tR(y, 'In' + (4 + k)) + T(NX, y - 6, `KS${k} MIRROR (NC): FEEDBACK ${k} TO CROUT`, { s: 9.5 }); }); });
+    } else if (c.mirror === 'no') {
+      // your circuit without the mirror contacts: the reset button alone
+      const lr = next(); mir[1] = mir[2] = null;
+      row('sf:RS1', y => { rightT.push([y, c.rst]); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 360, y) + ab(360, y, 'sf:RS1.13', '13', true) + pbNO(360, y, '#2a6edb') + ab(420, y, 'sf:RS1.14', '14') + T(350, y - 6, 'RS1', { s: 11, w: 1, a: 'end' })
+        + L(420, y, RT, y) + tR(y, c.rst) + T(NX, y - 6, 'RESET ONLY: KS1, KS2 MIRROR CONTACTS NOT WIRED', { s: 9.5 }); });
     } else {
       const lr = mir[1] = mir[2] = next();
-      row('sf:RS1', y => { rightT.push([y, 'S34']); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 140, y) + ab(140, y, 'sf:KS1.21', '21', true) + contact(140, y, true) + ab(180, y, 'sf:KS1.22', '22') + T(160, y - 18, 'KS1', { s: 11, w: 1, a: 'middle' })
+      row('sf:RS1', y => { rightT.push([y, c.rst]); return lineNo(y, lr) + dot(XL, y) + L(XL, y, 140, y) + ab(140, y, 'sf:KS1.21', '21', true) + contact(140, y, true) + ab(180, y, 'sf:KS1.22', '22') + T(160, y - 18, 'KS1', { s: 11, w: 1, a: 'middle' })
         + L(180, y, 240, y) + ab(240, y, 'sf:KS2.21', '21', true) + contact(240, y, true) + ab(280, y, 'sf:KS2.22', '22') + T(260, y - 18, 'KS2', { s: 11, w: 1, a: 'middle' })
         + L(280, y, 360, y) + ab(360, y, 'sf:RS1.13', '13', true) + pbNO(360, y, '#2a6edb') + ab(420, y, 'sf:RS1.14', '14') + T(350, y - 6, 'RS1', { s: 11, w: 1, a: 'end' })
-        + L(420, y, RT, y) + tR(y, 'S34') + T(NX, y - 6, 'KS1, KS2 MIRRORS IN SERIES WITH RESET', { s: 9.5 }); });
+        + L(420, y, RT, y) + tR(y, c.rst) + T(NX, y - 6, c.kst === '100C' ? 'KS1, KS2 AUX NC CONTACTS (100-F) IN SERIES WITH RESET' : 'KS1, KS2 MIRRORS IN SERIES WITH RESET', { s: 9.5 }); });
     }
     // outputs to the safety contactors (and the dump valve)
     const outRow = (k, line) => row('sf:KS' + k, y => {
       const a = Lo.glx ? 'Out' + (k - 1) : (k === 1 ? '13' : '23'), b = Lo.glx ? null : (k === 1 ? '14' : '24');
       let o = lineNo(y, line);
       if (Lo.glx) { leftT.push([y, a]); o += L(LX, y, 880, y) + tL(y, a) + T(NX, y - 6, `SAFETY OUTPUT ${a.toUpperCase()} (CROUT)`, { s: 9.5 }); }
+      else if (c.ks === 'Y32') { leftT.push([y, 'Y32']); o += L(LX, y, 880, y) + C(LX, y, 4, { f: '#fff', w: 1.4 }) + T(LX - 9, y + 4, 'Y32', { s: 9.5, a: 'end' }) + T(NX, y - 6, 'FROM Y32: AUXILIARY OUTPUT, 50 mA, NOT A SAFETY OUTPUT', { s: 9.5 }); }
       else o += dot(XL, y) + L(XL, y, 340, y) + ab(340, y, 'sf:' + a, a, true) + contact(340, y, false) + ab(380, y, 'sf:' + b, b) + T(326, y - 6, ctl, { s: 11, w: 1, a: 'end' }) + L(380, y, 880, y) + T(NX, y - 6, `SAFETY OUTPUT ${k}`, { s: 9.5 });
-      return o + ab(866, y, `sf:KS${k}.A1`, 'A1', true) + coil(894, y, 'KS' + k) + L(908, y, XR, y) + dot(XR, y) + T(894, y - 20, `POLES SH 1 · MIRROR ${mir[k]}`, { s: 8.5, a: 'middle' });
+      const fb = mir[k] ? (!Lo.glx && c.kst === '100C' ? `AUX NC ${mir[k]}` : `MIRROR ${mir[k]}`) : 'MIRROR NOT WIRED';
+      return o + ab(866, y, `sf:KS${k}.A1`, 'A1', true) + coil(894, y, 'KS' + k) + L(908, y, XR, y) + dot(XR, y) + T(894, y - 20, `POLES SH 1 · ${fb}`, { s: 8.5, a: 'middle' });
     });
     outRow(1, next()); outRow(2, next());
     const ly = Lo.air ? next() : 0;
@@ -331,23 +359,28 @@
       else note(`CROUT drives Out0/Out1 with negative feedback on In5/In6 (${G.fbTime} ms). RESET on In4 (trailing edge).`);
       note('SAFETY_OK and SAFETY_FLT reach the standard PLC over the network, not wires (Pt15 and Pt14 on sheet 2).');
     } else {
-      note(`${ctl} settings: ${Lo.di ? 'IN1 AND IN2' : 'IN1 only'}, monitored manual reset (MM) on S34: press and release within 3 s. KS1/KS2 mirror contacts in series with RESET.`);
-      note(`${ctl} Y32 (auxiliary, not a safety output) to PLC input Local:1:I.Pt15 SAFETY_OK (sheet 2). The PLC only reads it.`);
+      const lg = Lo.di ? (c.logic === 'OR' ? 'IN1 OR IN2' : 'IN1 AND IN2') : 'IN1 only', rs = c.reset === 'AM' ? 'automatic / manual reset (AM) on S34' : 'monitored manual reset (MM) on S34: press and release within 3 s';
+      note(`${ctl} settings: ${lg}, ${rs}.${c.mirror === 'no' ? '' : c.kst === '100C' ? ' KS1/KS2 auxiliary NC contacts in series with RESET.' : ' KS1/KS2 mirror contacts in series with RESET.'}`);
+      note(c.aux === 'S12' ? `PLC input Local:1:I.Pt15 SAFETY_OK (sheet 2) is wired from ${ctl} S12, the E-stop's channel 1 input.` : `${ctl} Y32 (auxiliary, not a safety output) to PLC input Local:1:I.Pt15 SAFETY_OK (sheet 2). The PLC only reads it.`);
+      if (own) note(`Your safety circuit: SR1 ${Lo.di ? '440R-D22R2' : '440R-S12R2'}, ES1 800FM-MT44 with ${single ? 'one NC block' : 'two NC blocks'}${Lo.guard ? ', ' + GS_CAT[Lo.gst] : ''}, KS1/KS2 ${c.kst === '100C' ? '100-C09 with 100-F auxiliary blocks' : '100S-C09 safety contactors'}.`);
     }
     note('Test the E-stop (and the guard or curtain) after any work on this sheet. Never bridge a safety contact.');
     return s;
   }
   // What a part of the safety sheet is
   function sfInfo(key) {
-    const S = SF(), Lo = S.layout(m), st = S.status(m), btn = '<button data-panel="sf:">Find it in the panel (Safety tab)</button>';
+    const S = SF(), Lo = S.layout(m), st = S.status(m), btn = '<button data-panel="sf:">Find it in the panel (Safety tab)</button>', ownC = !Lo.glx && m.sfMine ? S.cfgOf(m) : null;
     const T2 = {
       'sf:SR1': [`${Lo.ctl}: ${Lo.model}`, `Watches the E-stop${Lo.di ? (Lo.guard ? ' and the guard switch' : ' and the light curtain') : ''} on two channels each. Each channel starts at a pulse test output (S11, S21) so a short between channels is caught. When every input is made and you press and release RESET, it closes 13-14 and 23-24 and pulls in KS1 and KS2. Right now: ${st.text}.`],
       'sf:GLX1': [`GLX1: ${Lo.model}`, `The safety task checks the E-stop with a DCS instruction${Lo.curtain ? ', the light curtain with another DCS' : ''}, and drives KS1 and KS2 through CROUT, which watches their mirror contacts. Right now: ${st.text}.`],
-      'sf:ES1': ['ES1 emergency stop', 'Red mushroom head, two NC contact blocks (11-12 and 21-22), positive opening: pressing the head forces the contacts apart even if they are welded. It latches in; twist it to pull it out. An E-stop is not a lockout.'],
-      'sf:GS1': ['GS1 guard interlock switch', 'A tongue on the door slides into the switch head and closes both NC contacts. Open the door and both open. A spare tongue zip-tied into the head would cheat it: that is a firing offence on a real job.'],
+      'sf:ES1': ['ES1 emergency stop', ownC && ownC.es === 'single' ? 'Red mushroom head with one NC contact block (11-12), positive opening, and S12 jumpered to S22 at SR1: both inputs follow the one contact, so a short or a welded contact on it goes unseen. It latches in; twist it to pull it out.' : 'Red mushroom head, two NC contact blocks (11-12 and 21-22), positive opening: pressing the head forces the contacts apart even if they are welded. It latches in; twist it to pull it out. An E-stop is not a lockout.'],
+      'sf:GS1': Lo.gst === '440N' ? ['GS1 SensaGuard non-contact interlock (440N)', 'An RFID-coded actuator on the door. With the door shut the sensor reads it and switches its two OSSD outputs (black and white) to 24 V; they test themselves with short off pulses. Brown is +24 V, blue is 0 V. Only its own actuator works: a magnet or a spare part number will not.']
+        : Lo.gst === '802T' ? ['GS1 802T limit switch', 'A general purpose limit switch with a roller lever: the closed door holds the lever down. It is not coded and has no positive opening, so a zip tie, tape or a bent lever cheats it. It is not a safety switch.']
+        : ['GS1 guard interlock switch', 'A tongue on the door slides into the switch head and closes both NC contacts. Open the door and both open. A spare tongue zip-tied into the head would cheat it: that is a firing offence on a real job.'],
       'sf:LC1': ['LC1 light curtain receiver', 'Its two OSSD outputs (black and white) give 24 V while every beam is clear, and test themselves with short off pulses. Brown is +24 V, blue is 0 V.'],
       'sf:RS1': ['RS1 blue safety reset', Lo.glx ? 'NO pushbutton into In4. The safety task resets on the release of the button.' : 'NO pushbutton. Its 24 V comes through both KS mirror contacts, so a welded contactor stops the reset. The relay acts when you let go, and only for a press of 0.25 to 3 s.'],
-      'sf:KS1': ['KS1 safety contactor', 'Its main poles sit in each phase between Q1 and the branch fuses (sheet 1). Its NC mirror contact (21-22) is mechanically linked to the main poles: if they weld, the mirror stays open.'],
+      'sf:KS1': ownC && ownC.kst === '100C' ? ['KS1 contactor (100-C09)', 'A standard contactor with a clip-on 100-F auxiliary block. Its main poles sit in each phase between Q1 and the branch fuses (sheet 1). The NC auxiliary follows the coil, not the poles: if the poles weld, it can still close.']
+        : ['KS1 safety contactor', 'Its main poles sit in each phase between Q1 and the branch fuses (sheet 1). Its NC mirror contact (21-22) is mechanically linked to the main poles: if they weld, the mirror stays open.'],
       'sf:KS2': ['KS2 safety contactor', 'In series with KS1, so one welded contactor still leaves the other to cut the power.'],
       'sf:YS1': ['YS1 safety dump valve', 'Fed with KS2. When the safety circuit drops, it dumps the machine\'s air so nothing pneumatic can move.']
     }[key];
@@ -469,6 +502,8 @@
 
   P.prints = {
     open, close, isOpen: () => !!m, devices,
+    // the safety sheet on its own (the "Make it safe" planner draws your circuit with it)
+    safetySVG: (mach, sel) => `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${safetySheet(mach, sel)}</svg>`,
     mark(mach, addr, text) { (marks[mach.id] = marks[mach.id] || {})[addr] = text; if (m === mach) draw(); },
     clearMarks() { for (const k in marks) delete marks[k]; }
   };

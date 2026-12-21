@@ -27,22 +27,24 @@
   const DIRECT = { c3: [1, 2, 3], press: [1], weld: [2], palletizer: [1] };
   const typeOf = m => m.st || m.id;
   const has = m => !!m && m.kind !== 'custom' && !!m.io && Object.keys(m.io).length > 0;
+  // Step 6 Part 4d: in your factory the capper, case packer and palletizer have a guard door (m.sfGuard), and your own
+  // safety circuit (m.sfCfg) can choose the relay (relay: 'si' | 'di') and the guard switch (gst: '440K' | '440N' | '802T').
   function layout(m) {
-    const t = typeOf(m), key = t + '|' + (m.mod || '') + '|' + (m.kind || '');
+    const t = typeOf(m), sc = m.sfCfg || null, key = t + '|' + (m.mod || '') + '|' + (m.kind || '') + '|' + (m.sfGuard ? 'g' : '') + '|' + (sc ? (sc.relay || '') + (sc.gst || '') : '');
     if (m._sfl && m._sflKey === key) return m._sfl;
-    const glx = m.mod === 'carparts', guard = !!GUARD[t], curtain = !!CURTAIN[t], di = guard || curtain;
+    const glx = m.mod === 'carparts', guard = !!GUARD[t] || !!m.sfGuard, curtain = !!CURTAIN[t], di = sc && sc.relay ? sc.relay === 'di' : guard || curtain;
     const air = m.kind === 'station' ? (m.air !== undefined ? !!m.air : m.st !== 'palletizer') : !!AIR_CELLS[m.id];
     const L = { t, glx, guard, curtain, di, air, direct: DIRECT[t] || [], ctl: glx ? 'GLX1' : 'SR1',
       model: glx ? 'Compact GuardLogix 5380 safety controller with 5069-IB8S safety inputs and 5069-OBV8S safety outputs'
         : di ? 'Guardmaster GSR DI safety relay, 440R-D22R2 (two dual-channel inputs)' : 'Guardmaster GSR SI safety relay, 440R-S12R2 (one dual-channel input)',
       short: glx ? 'GuardLogix' : di ? 'GSR DI' : 'GSR SI',
-      dev2: guard ? 'GS1' : curtain ? 'LC1' : null };
+      dev2: guard ? 'GS1' : curtain ? 'LC1' : null, gst: guard ? (sc && sc.gst) || '440K' : null };
     m._sfl = L; m._sflKey = key;
     return L;
   }
   // Settings and wiring of the safety device. A setup job (work order) tries other values on a bench copy.
   const DEF = {
-    gsr: { in2a: 'S32', in2b: 'S42', rst: 'S34', mirror: 'yes', aux: 'Y32', ks: '14/24', logic: 'AND', reset: 'MM' },
+    gsr: { in2a: 'S32', in2b: 'S42', rst: 'S34', mirror: 'yes', aux: 'Y32', ks: '14/24', logic: 'AND', reset: 'MM', es: 'dual', es2: 'S21', kst: '100S' },
     glx: { lcA: 'In2', lcB: 'In3', test2: 'None', test3: 'None', inType: 'EQUIV', disc: 50, restart: 'MANUAL', cold: 'AUTO', fbType: 'NEG', fbTime: 250, actuate: 'AND' }
   };
   const cfgOf = m => m.sfCfg || (layout(m).glx ? DEF.glx : DEF.gsr);
@@ -75,7 +77,8 @@
   }
   // 24 V at the safety relay / safety I/O: fed from wire 200 (fuse F2), so no control power, a blown F2 or a lockout kills it
   function v24(m) {
-    const W = WR(); if (!W || m.bench) return 24.1;
+    if (m.bench) return m.benchOff ? 0 : 24.1;
+    const W = WR(); if (!W) return 24.1;
     if (!W.powered(m)) return 0;
     const e = W.elec(m), c = e.cx || {};
     if (e.f2 || c['fuse:F2'] || c['w:F2']) return 0;
@@ -91,7 +94,7 @@
   }
   const welded = (S, i) => !!S.cx['ks' + (i + 1) + ':weld'];
   const ksClosed = (S, i) => welded(S, i) || S.ks[i].state;   // main contacts
-  const ksMirror = (S, i) => !welded(S, i) && !S.ks[i].state; // NC mirror contact 21-22
+  const ksMirror = (S, i, std) => (std || !welded(S, i)) && !S.ks[i].state; // NC mirror contact 21-22 (std: a 100-C's auxiliary NC block)
 
   // ---------- Guardmaster relay ----------
   // No simultaneity limit: a channel may close long after the other. But a channel that opens and closes again while the
@@ -112,15 +115,23 @@
     S.os = o; return o;
   }
   function stepGSR(m, S, L, F, dt) {
-    const c = cfgOf(m), cx = S.cx, pw = S.pw;
-    const T = { S12: pw && !F.estop && !cx['es:1'], S22: pw && !F.estop && !cx['es:2'], S32: false, S42: false, S34: false };
+    const c = cfgOf(m), cx = S.cx, pw = S.pw, single = c.es === 'single';
+    // es:short1 = channel 1's two wires shorted together (a crushed cable): the contact no longer opens the channel.
+    // One contact block: S12 is jumpered to S22 at the relay, so both inputs follow the one contact.
+    const s12 = pw && ((!F.estop && !cx['es:1']) || !!cx['es:short1']);
+    const T = { S12: s12, S22: single ? s12 : pw && !F.estop && !cx['es:2'], S32: false, S42: false, S34: false };
+    // es:cross = channel 1 shorted to channel 2. With each channel fed from its own pulse test output (S11, S21) the
+    // relay sees the other channel's pulses and locks out; with both fed from S11 it cannot tell, and the two inputs act as one.
+    if (!pw) S.xf = false;
+    if (cx['es:cross'] && !single && pw) { if (c.es2 === 'S11') { const j = T.S12 || T.S22; T.S12 = j; T.S22 = j; } else S.xf = true; }
     if (L.guard) { const cl = pw && (F.guard || !!cx['gs:bypass']); put(T, c.in2a, cl); put(T, c.in2b, cl); }
     if (L.curtain) { const o = ossd(S, F.clearA && pw, F.clearB && pw, dt); put(T, c.in2a, o[0]); put(T, c.in2b, o[1] && !cx['lc:2']); }
-    put(T, c.rst, pw && (c.mirror === 'no' || (ksMirror(S, 0) && ksMirror(S, 1))) && F.reset);
+    const std = c.kst === '100C';
+    put(T, c.rst, pw && (c.mirror === 'no' || (ksMirror(S, 0, std) && ksMirror(S, 1, std))) && F.reset);
     S.T = T;
     const in1 = chanSat(S.ch[1], T.S12, T.S22), in2 = L.di ? chanSat(S.ch[2], T.S32, T.S42) : true;
     S.in1 = in1; S.in2 = in2;
-    const ok = !L.di ? in1 : c.logic === 'OR' ? in1 || in2 : in1 && in2;
+    const ok = !S.xf && (!L.di ? in1 : c.logic === 'OR' ? in1 || in2 : in1 && in2);
     if (!pw) { S.on = false; S.s34T = 0; }
     else {
       if (S.on && !ok) S.on = false;
@@ -278,6 +289,7 @@
       if (L.curtain && !C.o1 && !(S.pts[cfgOf(m).lcA] && S.pts[cfgOf(m).lcB])) return { ok: false, short: 'CURTAIN CIRCUIT', text: 'The light curtain inputs are not both on although nobody is in it' };
       return { ok: false, short: 'RESET', text: 'Press the blue RESET to close the safety circuit' };
     }
+    if (S.xf) return { ok: false, short: 'SR1 FAULT', text: 'SR1 found a short between its input channels and locked out (its fault light flashes): find the short, then switch the power off and on' };
     if (!S.in1) return { ok: false, short: 'SR1 IN1', text: 'SR1 input 1 (E-stop circuit) is not made, although the E-stop is out' };
     if (L.di && !S.in2) return { ok: false, short: 'SR1 IN2', text: `SR1 input 2 (${dev}) is not made, although ${dev} is ${L.guard ? 'closed' : 'clear'}` };
     return { ok: false, short: 'RESET', text: 'Press the blue RESET (a short press) to close the safety circuit' };
@@ -290,7 +302,7 @@
       for (const k of ['In0', 'In1', 'In2', 'In3', 'In4', 'In5', 'In6', 'In7']) out[k] = S.bad[k] ? 'red' : pts[k] ? 'on' : 'off';
       return { ok: S.pw ? (S.status14 ? 'flash' : 'green') : 'off', pts: out, out0: S.coil[0], out1: S.coil[1] };
     }
-    return { pwr: S.pw ? 'green' : 'off', in1: S.pw && S.in1, in2: S.pw && S.in2, out: S.on };
+    return { pwr: S.pw ? 'green' : 'off', in1: S.pw && S.in1, in2: S.pw && S.in2, out: S.on, flt: !!S.xf };
   }
 
   // ---------- Breakdowns (shifts) ----------
@@ -315,7 +327,8 @@
       `The curtain itself is happy (green), so its OSSD outputs are on. Black lead on 0V: at the curtain's cable, OSSD1 (black) and OSSD2 (white) both have 24 V. At ${L.glx ? `${cfgOf(m).lcA} and ${cfgOf(m).lcB} on the safety input card` : 'S32 and S42 on SR1'}, OSSD1 has 24 V but OSSD2 has 0 V. The white conductor is broken in the cable between them. Replace the receiver cable.`,
       { part: 'curtainsf', action: 'cable' }, 'lc:2'));
     if (L.guard) out.push(mk('bypass', 2, 'Guard switch bypassed', `An operator says ${name} kept running when they opened the guard to clear it. Find out why before somebody gets hurt.`,
-      `Open the guard with the machine running: it keeps going, and ${ctl}'s IN2 light stays on. At the guard switch GS1 the door's own actuator is bent and hangs loose, and a spare actuator is zip-tied into the switch head, so the switch always thinks the door is closed. Somebody cheated it to stop nuisance trips. Remove the cheater and fit a new door actuator, then test it.`,
+      L.gst === '440N' ? `Open the guard with the machine running: it keeps going, and ${ctl}'s IN2 light stays on. On the SensaGuard GS1 a spare actuator is taped to the sensor face, and the door's own actuator is cracked and hangs loose, so the sensor always sees an actuator. Somebody cheated it to stop nuisance trips. Remove the spare actuator and fit a new one on the door, then test it.`
+        : `Open the guard with the machine running: it keeps going, and ${ctl}'s IN2 light stays on. At the guard switch GS1 the door's own actuator is bent and hangs loose, and a spare actuator is zip-tied into the switch head, so the switch always thinks the door is closed. Somebody cheated it to stop nuisance trips. Remove the cheater and fit a new door actuator, then test it.`,
       { part: 'guard', action: 'cheater' }, 'gs:bypass', { noSymptom: true }));
     return out;
   }
@@ -332,8 +345,9 @@
       look: (s, mm) => { const S = st(mm); return `${status(mm).text}. ` + (welded(S, 0) ? 'KS1 stays pulled in although its coil has no voltage: its main contacts have welded shut. ' : '') + (S.on ? 'KS1 and KS2 are pulled in.' : 'KS1 and KS2 should be dropped out.'); },
       meter: (s, mm) => [['KS1 coil A1', at(mm, 'sf:KS1.A1')], ['KS2 coil A1', at(mm, 'sf:KS2.A1')], ['Across KS1 21-22 (mirror contact)', meterAcross(mm, 'sf:KS1.21', 'sf:KS1.22')], ['Across KS2 21-22 (mirror contact)', meterAcross(mm, 'sf:KS2.21', 'sf:KS2.22')]] };
     if (L.guard) out.guard = { name: 'Guard switch GS1', actions: [['cheater', 'Remove the cheater, fit a new door actuator'], ['replace', 'Replace the guard switch']],
-      look: (s, mm) => st(mm).cx['gs:bypass'] ? 'The door\'s own actuator is bent and hangs loose. A spare actuator tongue is zip-tied into the switch head, so the switch always reads closed.' : (field(mm).guard ? 'The door actuator sits in the switch head.' : 'The door is open; its actuator is out of the switch head.'),
-      meter: (s, mm) => [['GS1 terminal 12 (channel 1 out)', at(mm, 'sf:GS1.12')], ['GS1 terminal 22 (channel 2 out)', at(mm, 'sf:GS1.22')]] };
+      look: (s, mm) => L.gst === '440N' ? (st(mm).cx['gs:bypass'] ? 'The door\'s own actuator is cracked and hangs loose. A spare actuator is taped to the sensor face, so it always sees one.' : (field(mm).guard ? 'The SensaGuard\'s light is green: it reads the coded actuator on the door.' : 'The door is open; the SensaGuard\'s light is red.'))
+        : st(mm).cx['gs:bypass'] ? 'The door\'s own actuator is bent and hangs loose. A spare actuator tongue is zip-tied into the switch head, so the switch always reads closed.' : (field(mm).guard ? 'The door actuator sits in the switch head.' : 'The door is open; its actuator is out of the switch head.'),
+      meter: (s, mm) => L.gst === '440N' ? [['GS1 OSSD1 (black)', at(mm, 'sf:GS1.OS1')], ['GS1 OSSD2 (white)', at(mm, 'sf:GS1.OS2')]] : [['GS1 terminal 12 (channel 1 out)', at(mm, 'sf:GS1.12')], ['GS1 terminal 22 (channel 2 out)', at(mm, 'sf:GS1.22')]] };
     if (L.curtain) out.curtainsf = { name: 'Light curtain LC1 and its cable', actions: [['cable', 'Replace the receiver cable']],
       look: (s, mm) => { const F = field(mm); return (F.clearA && F.clearB ? 'All beams are clear and the receiver shows green.' : 'The receiver shows red: a beam is blocked or a channel is off.') + (st(mm).cx['lc:2'] ? ' The cable is squashed flat where it runs under the guard fence.' : ''); },
       meter: (s, mm) => [['OSSD1 at the receiver (black)', at(mm, 'sf:LC1.OS1')], ['OSSD2 at the receiver (white)', at(mm, 'sf:LC1.OS2')], ['OSSD1 at ' + (L.glx ? cfgOf(mm).lcA : 'S32'), at(mm, L.glx ? 'sf:' + cfgOf(mm).lcA : 'sf:S32')], ['OSSD2 at ' + (L.glx ? cfgOf(mm).lcB : 'S42'), at(mm, L.glx ? 'sf:' + cfgOf(mm).lcB : 'sf:S42')]] };
@@ -375,13 +389,24 @@
       E('w:13', '200', 'sf:13', 'wire', 0.02); E('w:23', '200', 'sf:23', 'wire', 0.02);
       E('out:0', 'sf:13', 'sf:14', 'out', 0.05, { i: 0 }); E('out:1', 'sf:23', 'sf:24', 'out', 0.05, { i: 1 });
     }
-    // E-stop ES1: two NC contacts
+    // E-stop ES1: two NC contacts (your circuit: one contact block with S12 jumpered to S22, or channel 2 fed from S11)
+    if (!L.glx && c.es2 === 'S11') ch2[0] = 'sf:S11';
     N('sf:ES1.11', 'ES1 terminal 11 (channel 1, from ' + ch1[0].slice(3) + ')', 'field'); N('sf:ES1.12', 'ES1 terminal 12 (channel 1, to ' + ch1[1].slice(3) + ')', 'field');
-    N('sf:ES1.21', 'ES1 terminal 21 (channel 2, from ' + ch2[0].slice(3) + ')', 'field'); N('sf:ES1.22', 'ES1 terminal 22 (channel 2, to ' + ch2[1].slice(3) + ')', 'field');
     E('cab:es11', ch1[0], 'sf:ES1.11', 'cable', 0.3); E('c:es1', 'sf:ES1.11', 'sf:ES1.12', 'nc', 0.01, { dev: 'es', ch: 1 }); E('cab:es12', 'sf:ES1.12', ch1[1], 'cable', 0.3);
-    E('cab:es21', ch2[0], 'sf:ES1.21', 'cable', 0.3); E('c:es2', 'sf:ES1.21', 'sf:ES1.22', 'nc', 0.01, { dev: 'es', ch: 2 }); E('cab:es22', 'sf:ES1.22', ch2[1], 'cable', 0.3);
+    if (!L.glx && c.es === 'single') E('w:j1222', 'sf:S12', 'sf:S22', 'wire', 0.02);
+    else {
+      N('sf:ES1.21', 'ES1 terminal 21 (channel 2, from ' + ch2[0].slice(3) + ')', 'field'); N('sf:ES1.22', 'ES1 terminal 22 (channel 2, to ' + ch2[1].slice(3) + ')', 'field');
+      E('cab:es21', ch2[0], 'sf:ES1.21', 'cable', 0.3); E('c:es2', 'sf:ES1.21', 'sf:ES1.22', 'nc', 0.01, { dev: 'es', ch: 2 }); E('cab:es22', 'sf:ES1.22', ch2[1], 'cable', 0.3);
+    }
     // Guard switch GS1 on input 2
-    if (L.guard) {
+    if (L.guard && L.gst === '440N') {
+      // a SensaGuard: powered from 200, two self-testing OSSD outputs
+      N('sf:GS1.24', 'GS1 cable, brown (+24 V)', 'field'); N('sf:GS1.0V', 'GS1 cable, blue (0 V)', 'field');
+      N('sf:GS1.OS1', 'GS1 cable, black (OSSD1)', 'field'); N('sf:GS1.OS2', 'GS1 cable, white (OSSD2)', 'field');
+      E('cab:gs24', '200', 'sf:GS1.24', 'cable', 0.4); E('cab:gs0', 'sf:GS1.0V', '0V', 'cable', 0.4); E('gs:load', 'sf:GS1.24', 'sf:GS1.0V', 'rin', 600);
+      E('gs:o1', 'sf:GS1.24', 'sf:GS1.OS1', 'gsossd', 1.2); E('gs:o2', 'sf:GS1.24', 'sf:GS1.OS2', 'gsossd', 1.2);
+      E('cab:gso1', 'sf:GS1.OS1', 'sf:' + c.in2a, 'cable', 0.4); E('cab:gso2', 'sf:GS1.OS2', 'sf:' + c.in2b, 'cable', 0.4);
+    } else if (L.guard) {
       const to = k => 'sf:' + c[k];
       N('sf:GS1.11', 'GS1 terminal 11 (channel 1, from S11)', 'field'); N('sf:GS1.12', 'GS1 terminal 12 (channel 1 out)', 'field');
       N('sf:GS1.21', 'GS1 terminal 21 (channel 2, from S21)', 'field'); N('sf:GS1.22', 'GS1 terminal 22 (channel 2 out)', 'field');
@@ -418,7 +443,7 @@
     return { nodes, els };
   }
   function net(m) {
-    const key = typeOf(m) + JSON.stringify(cfgOf(m));
+    const key = typeOf(m) + (m.sfGuard ? 'g' : '') + JSON.stringify(cfgOf(m));
     if (!m._sfnet || m._sfnetKey !== key) { m._sfnet = build(m); m._sfnetKey = key; }
     return m._sfnet;
   }
@@ -432,9 +457,10 @@
         if (e.dev === 'gs') return F.guard || !!cx['gs:bypass'];
         return true;
       case 'no': return e.dev === 'rs' ? F.reset : false;
-      case 'mirror': return ksMirror(S, e.i);
+      case 'mirror': return ksMirror(S, e.i, cfgOf(m).kst === '100C');
       case 'out': return !ohms && S.pw && !!S.coil[e.i];
       case 'ossd': return !ohms && S.pw && !!S.os[e.i];
+      case 'gsossd': return !ohms && S.pw && (F.guard || !!cx['gs:bypass']);
       case 'src': return !ohms;
       default: return true;
     }
@@ -623,6 +649,63 @@
         bad: 'SR1 reset with KS1 welded shut. Wire the KS1 and KS2 mirror contacts in series with RESET into S34, so a welded contactor stops the reset.' }
     ]);
   }
+  // Step 6 Part 4d: the whole safety circuit of a machine in your factory, on the bench, the way a start-up engineer
+  // validates one (ISO 13849-2): every stop device, the reset, and the faults the circuit has to find by itself.
+  // type: the machine type; cfg: DEF.gsr's keys plus relay, gst; guarded: the machine has a guard door.
+  function validatePlan(type, cfg, guarded) {
+    const c = Object.assign({}, GOOD.gsr, cfg || {});
+    const m = { id: 'bench', st: type, mod: 'bottling', kind: 'station', short: 'Bench', io: { 'I:0/0': {} }, bench: true, sfCold: true, sfCfg: c, sfGuard: !!guarded,
+      sim: { estop: false, resetHeld: false, guard: true, person: false, flt: {}, events: [] } };
+    const L = layout(m), G = L.guard;
+    const why = (m, S) => S.xf ? 'SR1 is locked out' : !S.in1 ? 'input 1 (the E-stop) is not made'
+      : !S.in2 ? (G ? 'input 2 never made: GS1 is not on S32 and S42, the input 2 terminals (S11 and S21 are the pulse test outputs that feed the switch)'
+        : 'input 2 never made: SR1 is a GSR DI with nothing on S32 and S42. A machine with only an E-stop takes a GSR SI') : '';
+    const made = ok => [...press('resetHeld'), { check: (m, S) => S.on ? (c.ks === 'Y32' ? [false, 'SR1 reset, but KS1 and KS2 did not pull in: Y32 is a 50 mA signal output and cannot drive contactor coils. Feed the coils from the safety outputs 14 and 24.'] : true)
+      : [false, 'RESET did not close the safety circuit: ' + (why(m, S) || 'SR1 stayed off') + '.'], ok, stop: true }];
+    const reArm = () => [{ set: m => { m.sim.estop = true; }, secs: 0.2 }, { set: m => { m.sim.estop = false; }, secs: 0.3 }, ...press('resetHeld')];
+    return phases(m, [
+      { secs: 0.5, check: (m, S) => !S.on, ok: 'Off at power-up until someone presses RESET', bad: 'It came on at power-up without RESET.', stop: true },
+      ...made('A short press of RESET pulls in KS1 and KS2'),
+      { check: (m, S) => S.status15, ok: 'SAFETY_OK (I:0/15) is on while the circuit is made', bad: 'SAFETY_OK (I:0/15) is off with the circuit made.' },
+      { set: m => { m.sim.estop = true; }, secs: 0.1, check: (m, S) => bothOff(S), ok: 'ES1 drops KS1 and KS2 at once',
+        bad: G && c.in2a === 'S12' ? 'ES1 did not drop KS1 and KS2: GS1 is wired onto S12 and S22 with the E-stop, in parallel with it, so the closed guard keeps input 1 made. Put GS1 on input 2 (S32 and S42).'
+          : L.di && c.logic === 'OR' ? 'ES1 did not drop KS1 and KS2: with the logic switch on OR, the closed guard on input 2 alone keeps the outputs on. Use AND.' : 'ES1 did not drop KS1 and KS2.', stop: true },
+      { check: (m, S) => !S.status15, ok: 'SAFETY_OK goes off with ES1 pressed', bad: 'SAFETY_OK stayed on with ES1 pressed.' },
+      { set: m => { m.sim.estop = false; }, secs: 1, check: (m, S) => !S.on, ok: 'Pulling ES1 back out does not restart it', bad: 'Pulling ES1 back out restarted it by itself.', stop: true },
+      { check: (m, S) => !S.status15, ok: 'SAFETY_OK stays off until RESET',
+        bad: 'SAFETY_OK came back on as soon as ES1 was pulled out, before RESET: I:0/15 is wired from S12, which only shows the E-stop\'s channel 1. The PLC thinks the machine is safe while KS1 and KS2 are still out, and starts it the moment someone resets. Wire it from Y32.' },
+      ...(G ? [
+        ...made('RESET makes it again'),
+        { set: m => { m.sim.guard = false; }, secs: 0.1, check: (m, S) => bothOff(S), ok: 'Opening the guard door drops KS1 and KS2 at once',
+          bad: !L.di ? 'Opening the guard did not drop KS1 and KS2: SR1 is a GSR SI, with only one input, so nothing watches GS1. A machine with an E-stop and a guard switch takes a GSR DI.'
+            : c.logic === 'OR' ? 'Opening the guard did not drop KS1 and KS2: with the logic switch on OR, the E-stop input alone keeps the outputs on. Use AND.' : 'Opening the guard did not drop KS1 and KS2.', stop: true },
+        { check: (m, S) => !S.status15, ok: 'SAFETY_OK goes off with the guard open', bad: 'SAFETY_OK stayed on with the guard open: I:0/15 is wired from S12, which only shows the E-stop channel. Wire it from Y32.' },
+        { set: m => { m.sim.guard = true; }, secs: 1, check: (m, S) => !S.on, ok: 'Closing the guard does not restart it', bad: 'Closing the guard restarted it by itself.' }
+      ] : []),
+      { set: m => { m.sim.resetHeld = true; }, secs: 5, check: (m, S) => !S.on, ok: 'A RESET held in (stuck or taped down) does not reset it',
+        bad: 'SR1 reset with the RESET button held in. Set the reset to monitored manual (MM): it only resets on a short press, as the button is let go.', stop: true },
+      { set: m => { m.sim.resetHeld = false; }, secs: 0.3 },
+      ...made('A short press of RESET makes it'),
+      // a crushed cable shorts channel 1: the E-stop has to stop it on channel 2, and SR1 has to refuse a reset until it is found
+      { set: m => { setFault(m, 'es:short1', true); m.sim.estop = true; }, secs: 0.1, check: (m, S) => bothOff(S), ok: 'With channel 1 shorted (a crushed cable), ES1 still stops it on channel 2',
+        bad: c.es === 'single' ? 'With channel 1 shorted (a crushed cable), ES1 no longer stops it: with one contact block and S12 jumpered to S22, one fault takes the E-stop away. Fit a second contact block for channel 2, from S21 to S22.' : 'With channel 1 shorted, ES1 did not stop it.', stop: true },
+      { set: m => { m.sim.estop = false; }, secs: 0.3 }, ...press('resetHeld'),
+      { check: (m, S) => !S.on, ok: 'and SR1 refuses a reset while it is shorted (channel 2 opened on its own)', bad: 'SR1 reset with channel 1 still shorted.' },
+      { set: m => { setFault(m, 'es:short1', false); }, secs: 0.1 }, ...reArm(),
+      { check: (m, S) => S.on, ok: 'Short fixed: ES1 pressed and pulled out, RESET makes it again', bad: 'With the short fixed, RESET did not make it again.', stop: true },
+      // a short between the two channels
+      { set: m => { setFault(m, 'es:cross', true); }, secs: 0.1, check: (m, S) => !S.on && !!S.xf, ok: 'A short between ES1\'s two channels: SR1 finds it at once by its test pulses and locks out',
+        bad: c.es2 === 'S11' ? 'A short between ES1\'s two channels went unnoticed: with channel 2 fed from S11 as well, SR1 cannot tell the channels apart, and one more fault would take the E-stop away. Feed channel 2 from S21, the second pulse test output.' : 'A short between the two channels went unnoticed.' },
+      { set: m => { setFault(m, 'es:cross', false); m.benchOff = true; }, secs: 0.2 }, { set: m => { m.benchOff = false; }, secs: 0.3 }, ...press('resetHeld'),
+      { check: (m, S) => S.on, ok: 'Short fixed and the power switched off and on: RESET makes it again', bad: 'With the short fixed and the power cycled, RESET did not make it again.', stop: true },
+      // a welded safety contactor
+      { set: m => { setFault(m, 'ks1:weld', true); m.sim.estop = true; }, secs: 0.3 }, { set: m => { m.sim.estop = false; }, secs: 0.3 }, ...press('resetHeld'),
+      { check: (m, S) => !S.on, ok: 'With KS1 welded shut, RESET is refused (its mirror contact stays open)',
+        bad: c.mirror === 'no' ? 'SR1 reset with KS1 welded shut. Wire the KS1 and KS2 mirror contacts in series with RESET into S34, so a welded contactor stops the reset.'
+          : c.kst === '100C' ? 'SR1 reset with KS1 welded shut: the 100-C\'s auxiliary NC block closed when its coil dropped, although its main poles stayed welded. 100S safety contactors have mirror contacts, which never close while a main pole is welded (IEC 60947-4-1 Annex F).'
+            : 'SR1 reset with KS1 welded shut.' }
+    ]);
+  }
   function validateGLX(c) {
     const m = benchFor('glx', c);
     const codeTxt = S => S.cr.fp ? `CROUT fault ${hex(S.cr.code)} (${CROUT_CODE[S.cr.code] || ''})` : S.dL.fp ? `DCS_LC fault ${hex(S.dL.code)} (${DCS_CODE[S.dL.code] || ''})` : S.dE.fp ? `DCS_ESTOP fault ${hex(S.dE.code)}` : '';
@@ -704,7 +787,7 @@
 
   const api = { has, layout, DEF, cfgOf, st, field, step, inputs, outputs, ks, status, lights, faults, parts, repair, setFault, anyFault, measure, points, pointName, net,
     welded: (m, i) => welded(st(m), i), ksMirror: (m, i) => ksMirror(st(m), i), hex, DCS_CODE, CROUT_CODE, dcs, crout, dcsNew, croutNew,
-    FSG_DEF, fsgNew, fsgStep, FSG_TEXT, v24, SHEETS, AS_FOUND, GOOD, validate, norm };
+    FSG_DEF, fsgNew, fsgStep, FSG_TEXT, v24, SHEETS, AS_FOUND, GOOD, validate, validatePlan, norm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.PLCF = Object.assign(root.PLCF || {}, { safety: api });
 })(typeof window !== 'undefined' ? window : globalThis);

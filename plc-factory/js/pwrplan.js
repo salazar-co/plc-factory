@@ -28,7 +28,7 @@
     if (!ctx) { if (P.factoryUI) P.factoryUI.open('job'); g.toast('Build your line first: there is nothing to power yet.'); return; }
     if (document.pointerLockElement) document.exitPointerLock();
     if (g.clearKeys) g.clearKeys();
-    for (const o of [P.factoryUI, P.factoryPlan, P.machineBuilder, P.pipePlan, P.airPlan, P.sumpPlan, P.panelPlan]) if (o && o.isOpen && o.isOpen()) o.close();
+    for (const o of [P.factoryUI, P.factoryPlan, P.machineBuilder, P.pipePlan, P.airPlan, P.sumpPlan, P.panelPlan, P.safePlan]) if (o && o.isOpen && o.isOpen()) o.close();
     if (document.body.classList.contains('term') && g.closeTerm) g.closeTerm();
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     S = W.hasDraft(f) ? W.draft(f) : W.installed(f) || W.empty();

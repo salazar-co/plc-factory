@@ -244,6 +244,7 @@
     if (P.sumpPlan && P.sumpPlan.isOpen()) return; // or the sump
     if (P.panelPlan && P.panelPlan.isOpen()) return; // or a machine's control panel
     if (P.pwrPlan && P.pwrPlan.isOpen()) return; // or the 480 V side
+    if (P.safePlan && P.safePlan.isOpen()) return; // or the safety circuits
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -367,6 +368,7 @@
     if (P.sumpPlan && P.sumpPlan.isOpen()) { P.sumpPlan.key(e); return; } // and the sump planner
     if (P.panelPlan && P.panelPlan.isOpen()) { P.panelPlan.key(e); return; } // and the control panels
     if (P.pwrPlan && P.pwrPlan.isOpen()) { P.pwrPlan.key(e); return; } // and the 480 V side
+    if (P.safePlan && P.safePlan.isOpen()) { P.safePlan.key(e); return; } // and the safety circuits
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -635,6 +637,8 @@
       if (m.st === 'palletizer') rows.push(['On pallet', s.pallet.cases + ' / 8'], ['Full pallets', L.stats.pallets]);
       if (MOD && MOD.readout) rows.push(...MOD.readout(m));
       if (FAC && P.PANEL && m.st) rows.push(['Control panel', m.panel ? 'Wired by you' : 'The machine maker\'s']);
+      if (m.sfGuard) rows.push(['Guard door', s.guard === false ? 'OPEN' : 'Closed', s.guard === false ? 'bad' : '']);
+      if (FAC && P.SAFE && m.st) rows.push(['Safety circuit', m.sfMine ? 'Yours, validated' : 'The machine maker\'s']);
       rows.push(['Line OEE', Math.round(o.oee * 100) + '%']);
       return rows;
     }
@@ -692,7 +696,7 @@
       const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers());
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -743,6 +747,8 @@
       let sumped = false; try { sumped = sessionStorage.getItem('plcfactory.facsump') === '1'; sessionStorage.removeItem('plcfactory.facsump'); } catch (e) { /* ignore */ }
       let paneled = null; try { paneled = sessionStorage.getItem('plcfactory.facpanel'); sessionStorage.removeItem('plcfactory.facpanel'); } catch (e) { /* ignore */ }
       let powered = false; try { powered = sessionStorage.getItem('plcfactory.facpwr') === '1'; sessionStorage.removeItem('plcfactory.facpwr'); } catch (e) { /* ignore */ }
+      let safed = null; try { safed = sessionStorage.getItem('plcfactory.facsafe'); sessionStorage.removeItem('plcfactory.facsafe'); } catch (e) { /* ignore */ }
+      const sm = safed && MACHINES.find(m => m.st === safed);
       const pm = paneled && MACHINES.find(m => m.st === paneled);
       const rt = LINE && LINE.product, art = LINE && LINE.air, srt = LINE && LINE.sump;
       if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
@@ -755,6 +761,7 @@
       else if (sumped) setTimeout(() => toast('Your sump is saved, but it no longer fits the line as it stands, so a contractor\'s pump keeps the pit down. Open Pipe it, then Sump, to fix it.', 'warn'), 700);
       else if (powered && P.PWR && P.PWR.inService(save.factory)) setTimeout(() => toast(`Your 480 V side is in service: ${P.PWR.feedersOf(save.factory).filter(Boolean).length} feeders from MSB-1, and every motor on your branch circuits. MSB-1's power meter shows what the factory draws.`, 'ok'), 700);
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
+      else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);

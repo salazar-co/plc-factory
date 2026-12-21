@@ -490,6 +490,61 @@ your parts, and sheet 1 says which MSB-1 feeder the panel comes from. `FACTORY.f
 transformers, the product and sump pumps while they run, the compressors as the air runs them, the dryer). The HUD row "480 V power" comes from `PWR.row(f)`. Until yours is in service, the machines run on the
 makers' branch circuits and the contractor's temporary feeds, as before.
 
+### Your safety circuits (Part 4d)
+
+Each machine of your line has its own safety circuit (the engine is `js/safety.js`, as in step 5 part 3; your parts and
+wiring come from `js/safe.js`, DOM-free, `PLCF.SAFE`; the planner is `js/safeplan.js`, `PLCF.safePlan`, opened by "Make it
+safe" on the job panel), saved per machine type in `save.factory.safety[type] = { draft, installed, at, test }`.
+
+The capper, the case packer and the palletizer of your factory have a hinged guard door with an interlock switch GS1
+(`m.sfGuard`, set by `SAFE.attach`; the door is `m.sim.guard`, `m.sim.toggleGuard()` from E / Use on the door in the hall,
+the 3D door in `scene.js`). The machine makers' risk assessments (`SAFE.hazards(type)`, given, not the player's to do) ask
+for PL d (ISO 13849-1) on the E-stop of all seven and on the guard door of those three; the other four have bolted covers.
+The makers' circuits: a GSR DI with ES1 on input 1 and a 440K GS1 on input 2 on the three, a GSR SI with ES1 on the others.
+The bottling plant level is unchanged.
+
+```json
+{ "v": 1, "relay": "di", "es": "dual", "kst": "100S", "gst": "440N",
+  "es2": "S21", "in2a": "S32", "in2b": "S42", "mirror": "yes", "ks": "14/24", "aux": "Y32", "logic": "AND", "reset": "MM" }
+```
+
+- The parts: `relay` `si` (440R-S12R2, one dual-channel input) or `di` (440R-D22R2, two); `es` `dual` (two NC blocks) or
+  `single` (one, with S12 jumpered to S22 at SR1); `gst` (guarded machines only) `440K` (coded tongue, two NC, positive
+  opening), `440N` (SensaGuard, RFID-coded, two self-testing OSSDs on a 4-wire cable) or `802T` (a limit switch with a
+  roller lever: not an interlock device, ISO 14119); `kst` `100S` (safety contactors whose NC auxiliary is a mirror
+  contact, IEC 60947-4-1 Annex F) or `100C` (a standard contactor with a clip-on NC block that follows the coil).
+- The wiring rows (`SAFE.ROWS`, shown by `rowsFor(sys, type)`): `es2` what feeds ES1's channel 2 (`S21`, or `S11` like
+  channel 1); `in2a`/`in2b` where GS1's channels (or OSSD1/OSSD2) land (`S32`/`S42`, the E-stop's `S12`/`S22`, or the
+  test outputs `S11`/`S21`); `mirror` the KS mirror contacts in series with RESET into S34 (`yes`/`no`); `ks` what feeds
+  the KS coils (`14/24` or `Y32`, a 50 mA signal output); `aux` where the PLC's I:0/15 SAFETY_OK comes from (`Y32` or
+  `S12`); `logic` (GSR DI) `AND`/`OR`; `reset` `MM` (monitored manual) or `AM`. `null` = not chosen yet.
+- `SAFE.normSys(s, type)` cleans one up, `keyOf` is its key, `empty(type)` nothing chosen, `makers(type)` the maker's
+  drawing, `missing`/`complete`, `cfgOf(sys, type)` the settings `safety.js` runs (`m.sfCfg`, `DEF.gsr`'s keys plus
+  `relay`, `es`, `es2`, `kst`, `gst`).
+
+The checks (`SAFE.checks(type, sys)`): everything chosen and landed; a relay with an input for each device (a GSR SI on
+a guarded machine, or a GSR DI with nothing on input 2, fails); ES1 on two channels; GS1 a coded interlock; contactors
+with mirror contacts; and the performance level it reaches (`SAFE.pl`: PL e, Category 4, when every channel starts at
+its own pulse test output, the guard is on its own input and both contactors are checked by their mirror contacts;
+otherwise PL c at best, with the reasons) against the PL d asked for.
+
+The test (`SAFE.commission(f, type, sys)`) runs `safety.validatePlan(type, cfg, guarded)` on a bench copy (`m.bench`,
+cold start; `m.benchOff` switches its 24 V off): off at power-up; a short RESET pulls in KS1/KS2 and SAFETY_OK; ES1 drops
+them at once, pulling it out does not restart it and SAFETY_OK stays off until RESET; the guard drops them the same way;
+a held RESET is refused; ES1's channel 1 shorted (a crushed cable, `es:short1`): ES1 must still stop it and RESET is
+refused until it is fixed; a short between ES1's channels (`es:cross`): SR1 locks out (`m.sf.xf`, "SR1 FAULT", cleared by
+switching it off and on), which it can only see with each channel on its own test output; KS1 welded: RESET refused. 15
+steps on a machine with only an E-stop, 19 with a guard. `res.lines` (Checks; the bench), `res.bench` (each step),
+`res.pass`. Its key is `keyOf(sys)` plus `atKey(type)`. Put it in service (`SAFE.install`) needs a passed test.
+
+In service, `factory.js` `machines()` calls `SAFE.attach(M, f)` after the 480 V side: each machine gets `m.sfCfg` (yours,
+or null for the maker's) and `m.sfMine`. `safety.js` `layout(m)` then follows your relay and guard switch, `step` your
+wiring (`put(T, c.in2a, ...)`, `c.es`, `c.es2`, `c.kst` through `ksMirror`), `net(m)` your wiring for the meter (a
+SensaGuard's nodes are `sf:GS1.24`, `sf:GS1.0V`, `sf:GS1.OS1`, `sf:GS1.OS2`), and the prints' sheet 4 and the panel's Safety
+tab draw it (`prints.js` draws `cfgOf(m)` only when `m.sfMine` or `m.sfDraft` is set: every other print shows the maker's
+design, which the step 5 setup jobs compare the as-found settings against). The breakdowns are the same four; on a
+SensaGuard `gs:bypass` is a spare actuator taped to the sensor face. The HUD row "Safety circuits" comes from `SAFE.row(f)`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

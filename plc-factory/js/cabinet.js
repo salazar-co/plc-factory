@@ -191,7 +191,13 @@
     body += T(32, 58, 'two NC contacts', { s: 8.5 });
     body += tp('sf:ES1.11', 54, 76, '11') + tp('sf:ES1.12', 54, 108, '12', true) + tp('sf:ES1.21', 134, 76, '21') + tp('sf:ES1.22', 134, 108, '22', true);
     // guard switch or light curtain
-    if (L.guard) {
+    if (L.guard && L.gst === '440N') {
+      // your SensaGuard (step 6 Part 4d): a cable with +24 V, 0 V and two OSSDs, like a light curtain's
+      body += R(24, 142, 150, 96, '#fff4c2', { st: '#b8860b' }) + T(32, 156, 'GS1 SENSAGUARD', { w: 1, s: 11 }) + T(166, 170, F.guard ? 'closed' : 'OPEN', { a: 'end', s: 9, w: 1, c: F.guard ? '#0a7a2a' : '#c0392b' });
+      body += T(32, 170, 'switch cable', { s: 8.5 });
+      body += tp('sf:GS1.24', 40, 204, 'brown') + tp('sf:GS1.0V', 76, 204, 'blue') + tp('sf:GS1.OS1', 112, 204, 'OSSD1') + tp('sf:GS1.OS2', 152, 204, 'OSSD2');
+      body += T(40, 228, '+24 V   0 V   black   white', { s: 7.5 });
+    } else if (L.guard) {
       body += R(24, 142, 150, 96, '#fff4c2', { st: '#b8860b' }) + T(32, 156, 'GS1 GUARD SWITCH', { w: 1, s: 11 }) + T(166, 170, F.guard ? 'closed' : 'OPEN', { a: 'end', s: 9, w: 1, c: F.guard ? '#0a7a2a' : '#c0392b' });
       body += tp('sf:GS1.11', 54, 188, '11') + tp('sf:GS1.12', 54, 220, '12', true) + tp('sf:GS1.21', 134, 188, '21') + tp('sf:GS1.22', 134, 220, '22', true);
     }
@@ -215,7 +221,7 @@
       ttop.forEach((t, i) => { body += tp('sf:' + t, 226 + step * (i + 0.5), 88, t); });
       tbot.forEach((t, i) => { body += tp('sf:' + t, 226 + 31.6 * (i + 0.5), 214, t, true); });
       const led = (x, y, on, col, lab) => LED(x, y, on, col) + T(x + 9, y + 4, lab, { s: 9.5 });
-      body += led(236, 116, pw && lt.pwr === 'green', '#3dff6e', 'PWR') + led(236, 136, pw && lt.in1, '#3dff6e', 'IN1  E-stop') + (L.di ? led(236, 156, pw && lt.in2, '#3dff6e', 'IN2  ' + (L.guard ? 'guard' : 'curtain')) : '') + led(236, 176, pw && lt.out, '#3dff6e', 'OUT  14, 24');
+      body += (lt.flt ? led(236, 116, pw, '#ff3b30', 'FAULT') : led(236, 116, pw && lt.pwr === 'green', '#3dff6e', 'PWR')) + led(236, 136, pw && lt.in1, '#3dff6e', 'IN1  E-stop') + (L.di ? led(236, 156, pw && lt.in2, '#3dff6e', 'IN2  ' + (L.guard ? 'guard' : 'curtain')) : '') + led(236, 176, pw && lt.out, '#3dff6e', 'OUT  14, 24');
       body += T(330, 120, `Logic: ${c.logic === 'OR' ? 'IN1 OR IN2' : L.di ? 'IN1 AND IN2' : 'IN1'}`, { s: 9 }) + T(330, 134, `Reset: ${c.reset === 'AM' ? 'auto (AM)' : 'monitored (MM)'}`, { s: 9 });
       body += T(330, 160, 'Y32 to PLC slot 1 Pt15', { s: 9 }) + T(330, 174, `SAFETY_OK ${pw && S.status15 ? 'ON' : 'off'}`, { s: 9, w: 1, c: pw && S.status15 ? '#0a7a2a' : '#c0392b' });
     } else {

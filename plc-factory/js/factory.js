@@ -137,6 +137,7 @@
     if (P.SUMP) P.SUMP.normSave(out); // Part 3c: your floor sump
     if (P.PANEL) P.PANEL.normSave(out); // Part 4a: your machines' control panels
     if (P.PWR) P.PWR.normSave(out); // Part 4c: your 480 V side (branch circuits, starters, drives, feeders)
+    if (P.SAFE) P.SAFE.normSave(out); // Part 4d: your safety circuits, per machine type
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -178,7 +179,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -432,6 +433,8 @@
     if (P.PANEL) P.PANEL.attach(M, f);
     // Part 4c: your 480 V side in service (until then the machine makers' branch circuits on the contractor's temporary feeds)
     if (P.PWR) P.PWR.attach(M, f);
+    // Part 4d: the guard doors on the capper, case packer and palletizer, and your own safety circuits in service
+    if (P.SAFE) P.SAFE.attach(M, f);
     // Part 4b: OEE counts against your target pace once it is faster than the plant's (one case every 11 s)
     if (M[0] && f.rate) M[0].line.opts.ideal = Math.min(B.B.IDEAL_S, Math.round(SHIFT_S * B.B.CASE / f.rate * 10) / 10);
     return M;

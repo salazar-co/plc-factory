@@ -35,7 +35,7 @@
     if (!T().includes(pick)) pick = T().find(x => !PN.inService(f, x)) || T()[0];
     if (document.pointerLockElement) document.exitPointerLock();
     if (g.clearKeys) g.clearKeys();
-    for (const o of [P.factoryUI, P.factoryPlan, P.machineBuilder, P.pipePlan, P.airPlan, P.sumpPlan, P.pwrPlan]) if (o && o.isOpen && o.isOpen()) o.close();
+    for (const o of [P.factoryUI, P.factoryPlan, P.machineBuilder, P.pipePlan, P.airPlan, P.sumpPlan, P.pwrPlan, P.safePlan]) if (o && o.isOpen && o.isOpen()) o.close();
     if (document.body.classList.contains('term') && g.closeTerm) g.closeTerm();
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     el.hidden = false; document.body.classList.add('cpopen');
