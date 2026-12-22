@@ -977,6 +977,52 @@ program's test (the engine has no prescan: play only). Checked with Rockwell's m
 Logic Command and Status bits, the frequency in 0.01 Hz, F073; not checked: that F073 is also the idle fault's code, and
 the profile's exact tag names and "Start is a momentary start" (taken from the PowerFlex 4-class manuals).
 
+### Your line links (Part 6a)
+
+Each machine tells the one before it that it can take bottles: its READY output (O:0/4) pulls in a relay in its own panel
+(its CRn, the coil `wiring.js` names on O:0/4), and a contact of that relay, on a cable back over the tray, switches the
+machine before's own +24 V (wire 200) into its DS_READY input (I:0/7, the "relay contact in the next machine" of
+Part 4a). The engine is `js/link.js` (DOM-free, `PLCF.LINK`); the planner is `js/linkplan.js` (`PLCF.linkPlan`, overlay
+`#lkln`, ids `lk-*`), opened by "Link the line" (`#fc-link`) on the job panel. Until your links are in service the
+integrator's temporary cables do it: `Station.dsReady()` reads the next station's `readyOut`, as in the plants.
+
+`LINK.ctxOf(f)` lists the links from the infeed: link k runs from machine k+1's READY relay back to machine k's DS_READY,
+named `W-30k` (W-301 the rinser to the unscrambler ... W-306 the palletizer to the case packer), with its length (the
+floor distance between the two panels, `FACTORY.toW(q, 4.35, 1.5)`, + 6 m) and the two devices (`inD`: DS_READY's CR1,
+its X1 terminal and line; `outD`: the READY relay, its terminal and line). `ctx.key` is each link's two machines and
+length: a moved machine takes your links out of service until they are tested again.
+
+```json
+{ "draft": { "v": 1, "links": { "unscrambler": { "c": "11-14", "cable": "c4" }, "filler": { "c": "11-12", "cable": "c2" } } },
+  "installed": { "v": 1, "links": { ... } }, "at": "<ctx.key>", "test": { "pass": true, "at": 1797940000000, "key": "..." } }
+```
+
+- `links` is keyed by the machine the link tells (the one with DS_READY). `c` is the pair of terminals on the READY relay
+  the two cores land on, `LINK.PAIRS`: `11-14`, `11-12`, `12-14`, `21-24`, `21-22`, `22-24` (EN 50005: the first digit
+  is the pole, x1 common, x2 normally closed, x4 normally open). `LINK.closes(pair, coil)`: x1-x4 closed with the coil
+  pulled in, x1-x2 with it dropped out, x2-x4 never.
+- `cable`: `c2` (2-core 18 AWG TC-ER) or `c4` (4-core, a spare pair landed and tagged at both ends), `LINK.CABLES`, priced
+  per metre (for interest only). Core 1 black carries the machine before's +24 V out, core 2 white brings it back.
+- The test (`LINK.commission`) is a loop check of every link, five steps each: READY forced on (DS_READY must be ON),
+  forced off, the next machine's key switch to PROG (its outputs off), the next machine locked out, the cable unplugged at
+  the machine before (all OFF). A normally closed pair reads backwards (steps 1-4 fail: a stopped or dead machine looks
+  ready); x2-x4 never closes (step 1 fails). On the right contact steps 3 and 5 always pass on a cable: they are there
+  for links over the network (Part 6b), where a tag can hold its last value. A link with no contact or no cable is "Not
+  checked". `install` needs a passed test of the draft. `LINK.stepsOf(l)` lists the five steps (`id`, `text`, `coil`,
+  `plugged`, `want`); the planner draws them as a loop check sheet under the link's drawing and fills in what each step
+  read after a test.
+- In service (`LINK.attach`, after the network in `FACTORY.machines`): `sim.dsLink` on the machine before (asked first
+  by `Station.dsReady()`) is the next machine's `readyOut` through your contact, open while the cable is unplugged
+  (`line.links.cut[id]`, `LINK.pull(m, id, out)`); `m.hsIn` (the link in) and `m.hsOut` (the link out) on both machines.
+  The panel's 24 V view unplugs or plugs each link cable at that machine (Free play; on a shift only plug back), the prints
+  get sheet "Line links" (a sheet's number is its place in the set now: `numOf`), the machine's readout gets "Handshake
+  in" and "Handshake out", and the job board a "Line links" row.
+
+Tests: run-all group `links6a` (`plc-factory-tests/link-checks.js`) and the browser part `link`.
+
+Not in 6a: links over EtherNet/IP (produced and consumed tags, Part 6b), the timed line run on OEE (Part 6c), link
+breakdowns on a shift (Part 7). Checked: EN 50005 contact numbering (11/12/14, 21/22/24, A1/A2 on a 2-changeover relay).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

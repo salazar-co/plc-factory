@@ -21,6 +21,10 @@
   // (step 6 Part 4e) your Ethernet network: the controller's ports, the machine switch, the I/O tree
   const NT = () => P.NET;
   const hasNet = mm => !!(NT() && mm && mm.net);
+  // (step 6 Part 6a) your line links: the handshake cables at this panel, in its 24 V view
+  const LK = () => P.LINK;
+  const hasLink = mm => !!(LK() && mm && (mm.hsIn || mm.hsOut));
+  const lc = t => String(t || '').charAt(0).toLowerCase() + String(t || '').slice(1);
 
   function open(machine, at) {
     if (P.shiftUI && P.shiftUI.isOpen()) P.shiftUI.close();
@@ -510,6 +514,8 @@
     const loose = N && N.loops.find(l => l.d && !l.hmi && (md['scr:X' + l.d.term] || md['scr:' + l.d.addr] || md['w:' + l.d.line]) === 'open');
     if (loose && lv === 1) { const d = loose.d, where = md['scr:X' + d.term] ? `the X1-${d.term} screw` : md['scr:' + d.addr] ? `the ${d.addr} screw on the card` : `its terminals (the panel wire itself feels broken inside the insulation)`; return `Wire ${d.line} (${d.tag}) is loose under ${where}: it pulls out with a gentle tug.`; }
     if (loose && lv === 2 && !md['w:' + loose.d.line]) return 'Most screws look tight, but one wire on the strip or the cards does not look fully seated. You cannot tell which from here: measure.';
+    const lk = hasLink(m) ? LK().cablesOf(m).filter(id => LK().pulled(m, id)) : [];
+    if (lk.length) return `${lk.join(' and ')} ${lk.length > 1 ? 'hang' : 'hangs'} out of ${lk.length > 1 ? 'their' : 'its'} terminals: the handshake ${lk.length > 1 ? 'cables are' : 'cable is'} unplugged.`;
     return part && !loose ? part.look(m.sim, m) : 'All the terminal screws look tight.';
   }
   function sideActs() {
@@ -517,6 +523,7 @@
     const red = MT() ? MT().S(m).red : null, lpr = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(m, red) : null;
     if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(pt(lpr.d.addr)) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : nview && hasNet(m) ? ' (network sheet)' : ''}</button>`);
     if (nview && hasNet(m)) NT().cablesOf(m).forEach(id => { const out = NT().pulled(m, id); if (out || !sh) b.push(`<button data-a="net:${id}">${out ? 'Plug back in: ' : 'Pull out: '}${esc(NT().cableName(m, id))}</button>`); });
+    if (!pview && !sview && !nview && hasLink(m)) LK().cablesOf(m).forEach(id => { const out = LK().pulled(m, id); if (out || !sh) b.push(`<button data-a="link:${id}">${out ? 'Plug back in: ' : 'Unplug: '}${esc(LK().cableName(m, id))}</button>`); });
     if (nview && hasNet(m) && m.plc.mode === 'FAULT') b.push('<button data-a="netclear">Key switch to PROG (clears the major fault)</button>');
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
@@ -545,6 +552,16 @@
     if (!out && P.shift && P.shift.active) return toast('Not on a shift: pulling cables is for Free play.', 'warn');
     N.pull(m, id, !out); P.sound && P.sound.play('click', m);
     toast(out ? `${m.short}: ${N.cableName(m, id)} is plugged back in. The link light comes on; give the connection a few seconds.` : `${m.short}: you pulled ${N.cableName(m, id)}. Watch the display, the I/O tree and the HMI.`, out ? 'ok' : 'warn');
+  }
+  // (step 6 Part 6a) unplug a handshake cable at this panel, or plug it back (in a shift you can only put back what is out)
+  function linkCable(id) {
+    const K = LK(); if (!K || !hasLink(m)) return;
+    const out = K.pulled(m, id), inc = m.hsIn && m.hsIn.id === id, L = inc ? m.hsIn : m.hsOut;
+    if (!out && P.shift && P.shift.active) return toast('Not on a shift: unplugging cables is for Free play.', 'warn');
+    K.pull(m, id, !out); P.sound && P.sound.play('click', m);
+    const U = 'The ' + lc(inc ? m.short : L.uName);
+    toast(out ? `${id} is plugged back in. ${U}'s DS_READY follows the ${lc(L.dName)}'s READY again, and it feeds with no new START: a handshake is not a stop.`
+      : `You unplugged ${id}. ${U}'s DS_READY goes off, so it stops feeding the ${lc(L.dName)}: a broken handshake fails safe.`, out ? 'ok' : 'warn');
   }
   function olReset(n) {
     const s = m.sim;
@@ -577,6 +594,7 @@
     if (b.dataset.a && b.dataset.a.startsWith('olreset')) olReset(+b.dataset.a.split(':')[1] || 1);
     if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw' || b.dataset.a === 'view:sf' || b.dataset.a === 'view:net') { pview = b.dataset.a === 'view:pw'; sview = b.dataset.a === 'view:sf'; nview = b.dataset.a === 'view:net'; probe = null; }
     if (b.dataset.a && b.dataset.a.startsWith('net:')) netCable(b.dataset.a.slice(4));
+    if (b.dataset.a && b.dataset.a.startsWith('link:')) linkCable(b.dataset.a.slice(5));
     if (b.dataset.a === 'netclear' && NT() && NT().clearFault(m)) { toast(`${m.short}: key switch to PROG, the major fault is cleared. Outputs stay off: switch to RUN when the connections are back.`, 'ok'); if (G.status) G.status(); }
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {

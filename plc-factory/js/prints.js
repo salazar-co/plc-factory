@@ -15,9 +15,11 @@
   // The 24 V parts: your own panel's (step 6 Part 4), else the machine maker's
   const rat = m => { const PN = P.PANEL, s = m && m.panel; return { psu: '24 V DC ' + (s && PN && PN.PSU[s.psu] ? PN.fmtA(PN.PSU[s.psu].A) : '5 A'), f2: s && s.f2 && PN ? PN.fmtA(s.f2) : '2 A', f3: s && s.f3 && PN ? PN.fmtA(s.f3) : '4 A' }; };
   const SF = () => P.safety, hasSF = m => !!(SF() && m && SF().has(m));
-  // (step 6 Part 4e) your network adds a sheet after the others: sheet 5 inside, numbered last on the print
-  const hasNet = m => !!(P.NET && m && m.net), NS = m => 3 + (hasSF(m) ? 1 : 0) + (hasNet(m) ? 1 : 0);
-  const SHEETS = m => [[1, 'Power'], [2, 'Inputs'], [3, 'Outputs']].concat(hasSF(m) ? [[4, 'Safety']] : [], hasNet(m) ? [[5, 'Network']] : []);
+  // (step 6 Part 4e) your network adds a sheet after the others: sheet 5 inside; (Part 6a) your line links sheet 6.
+  // A sheet's number on the print is its place in the set.
+  const hasNet = m => !!(P.NET && m && m.net), hasLink = m => !!(P.LINK && m && (m.hsIn || m.hsOut));
+  const SHEETS = m => [[1, 'Power'], [2, 'Inputs'], [3, 'Outputs']].concat(hasSF(m) ? [[4, 'Safety']] : [], hasNet(m) ? [[5, 'Network']] : [], hasLink(m) ? [[6, 'Line links']] : []);
+  const NS = m => SHEETS(m).length, numOf = (m, k) => SHEETS(m).findIndex(x => x[0] === k) + 1 || k;
   // where a point went on your network: RIO1's socket, VB1's station
   function netPt(m, d) {
     const n = m.net, dv = n && d.net && n.dev[d.net]; if (!dv || !dv.pts) return null;
@@ -221,7 +223,7 @@
       s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="transparent"/>`;
       const np = d.net ? netPt(m, d) : null;
       if (np) {
-        s += lineNo(y, d.line) + T(220, y + 4, `PHOTO-EYE ON ${np.dev} SOCKET ${np.sock} (M12 CORDSET)  ·  ETHERNET/IP, SH ${NS(m)}  ·  NOT ON THIS CARD`, { s: 10.5 }) + L(700, y, mx, y, { d: '4 4', w: 1 });
+        s += lineNo(y, d.line) + T(220, y + 4, `PHOTO-EYE ON ${np.dev} SOCKET ${np.sock} (M12 CORDSET)  ·  ETHERNET/IP, SH ${numOf(m, 5)}  ·  NOT ON THIS CARD`, { s: 10.5 }) + L(700, y, mx, y, { d: '4 4', w: 1 });
         s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11, c: '#7a8590' }) + T(mx + 118, y + 4, np.alias, { s: 11, w: 1 }) + T(mx + 228, y + 4, d.tag, { s: 11 }) + '</g>';
         return;
       }
@@ -278,7 +280,7 @@
       const np = d.net ? netPt(m, d) : null;
       if (np) {
         s += lineNo(y, d.line) + T(mx - 6, y + 4, pt(d.addr).replace(/^Local:2:O\./, ''), { s: 12, w: 1, a: 'end', c: '#7a8590' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1] + '  SPARE', { s: 11, c: '#7a8590' });
-        s += L(mx + 110, y, 470, y, { d: '4 4', w: 1 }) + T(490, y + 4, `${d.tag} MOVED TO ${np.dev} STATION ${np.st}  ·  ${np.alias}  ·  ON ETHERNET/IP, SH ${NS(m)}`, { s: 10.5 }) + '</g>';
+        s += L(mx + 110, y, 470, y, { d: '4 4', w: 1 }) + T(490, y + 4, `${d.tag} MOVED TO ${np.dev} STATION ${np.st}  ·  ${np.alias}  ·  ON ETHERNET/IP, SH ${numOf(m, 5)}`, { s: 10.5 }) + '</g>';
         return;
       }
       s += lineNo(y, d.line) + T(mx - 6, y + 4, pt(d.addr).replace(/^Local:2:O\./, ''), { s: 12, w: 1, a: 'end' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1], { s: 11 });
@@ -303,12 +305,61 @@
     return s;
   }
 
+  // ---------- Sheet 6: your line links (step 6 Part 6a) ----------
+  // One link: the machine before's panel on the left (its own +24 V out on core 1, back on core 2 to its DS_READY input),
+  // the cable on the tray, the next machine's panel on the right (its READY relay: two changeover contacts, the cores on
+  // the pair you picked, the coil on its READY output). lk: { id, c, cable, len, inD, outD, uName, dName }
+  const LK_POS = { 12: 0, 11: 1, 14: 2, 22: 3, 21: 4, 24: 5 };
+  function linkDraw(lk, y0, o) {
+    o = o || {};
+    const LK = P.LINK, cb = LK && lk.cable ? LK.CABLES[lk.cable] : null, up = t => String(t || '').toUpperCase();
+    const pr = lk.c ? lk.c.split('-') : null, xs = k => 772 + LK_POS[k] * 34 + (LK_POS[k] > 2 ? 20 : 0);
+    let s = T(60, y0 + 16, `${lk.id}  ·  ${up(lk.dName)} TELLS ${up(lk.uName)} IT IS READY`, { s: 13, w: 1 });
+    // the machine before: F2, wire 200 out on core 1; core 2 back to X1-n and the input card
+    const yA = y0 + 92, yB = y0 + 150, yb = y0 + 178;
+    s += Rc(56, y0 + 30, 350, 226, { d: '6 4', w: 1.2 }) + T(66, y0 + 48, `${up(lk.uName)} PANEL  ·  RECEIVES`, { s: 10.5, w: 1 });
+    s += T(80, y0 + 70, '+24V DC FROM PS1 (SH 1)', { s: 10 }) + L(100, y0 + 74, 100, y0 + 80) + Rc(94, y0 + 80, 12, 20, { f: '#fff' }) + T(112, y0 + 94, 'F2', { s: 10 });
+    s += L(100, y0 + 100, 100, yA + 8) + L(100, yA + 8, 120, yA) + L(120, yA, 406, yA) + dot(100, yA + 8) + wireNo(160, yA, 200) + T(170, yA + 16, 'WIRE 200, +24 V (THIS PANEL\'S OWN)', { s: 9.5 });
+    s += Rc(72, yB - 22, 118, 50, { f: '#eef1f4', w: 1.6 }) + T(131, yB - 6, '5069-IB16 SLOT 1', { s: 9.5, a: 'middle', w: 1 }) + T(131, yB + 9, `Pt07  ${lk.inD.tag || 'DS_READY'}`, { s: 10, a: 'middle', w: 1 }) + T(131, yB + 22, 'Local:1:I.Pt07.Data', { s: 9, a: 'middle' });
+    s += L(190, yB, 406, yB) + term(250, yB, lk.inD.term) + wireNo(320, yB, lk.inD.line);
+    // the cable on the tray: core 1 black, core 2 white (and the spare pair)
+    s += L(406, yA, 700, yA, { w: 2.6 }) + L(406, yB, 700, yB, { w: 2.6 });
+    s += T(553, yA - 10, `CORE 1  BLACK`, { s: 10, a: 'middle', w: 1 }) + T(553, yB - 10, `CORE 2  WHITE`, { s: 10, a: 'middle', w: 1 });
+    s += T(553, yB + 26, `${lk.id}  ·  ${cb ? up(cb.name) : 'CABLE NOT PICKED'}`, { s: 10, a: 'middle', w: 1 }) + T(553, yB + 40, `${lk.len || '?'} M ON THE CABLE TRAY`, { s: 9.5, a: 'middle' });
+    if (cb && cb.cores > 2) s += T(553, yB + 54, 'CORES 3 RED, 4 GREEN: SPARE, LANDED AND TAGGED AT BOTH ENDS', { s: 9, a: 'middle' });
+    // the next machine: its READY relay with both poles, the cores on the pair you picked
+    s += Rc(700, y0 + 30, 344, 226, { d: '6 4', w: 1.2 }) + T(710, y0 + 48, `${up(lk.dName)} PANEL  ·  SENDS`, { s: 10.5, w: 1 });
+    s += Rc(756, y0 + 84, 230, yb - y0 - 84, { f: '#fff', w: 1.4 }) + T(760, y0 + 78, `${lk.outD.dev}  PLUG-IN RELAY, 2 CHANGEOVER CONTACTS, 24 V DC COIL`, { s: 9 });
+    for (const p of [1, 2]) {
+      const a = xs(p * 10 + 2), mm = xs(p * 10 + 1), b = xs(p * 10 + 4), top = y0 + 104;
+      s += L(a, yb, a, top) + L(a, top, a + 10, top) + L(b, yb, b, top) + L(b, top, b - 10, top) + L(mm, yb, mm, top + 30) + L(mm, top + 30, a + 9, top + 2, { w: 2 }) + dot(mm, top + 30);
+      for (const k of [p * 10 + 2, p * 10 + 1, p * 10 + 4]) s += C(xs(k), yb, 5, { f: '#fff' }) + T(xs(k), yb + 18, String(k), { s: 10, a: 'middle', w: 1 });
+    }
+    // the coil, from its READY output
+    const cx = 1008;
+    s += C(cx, y0 + 124, 13) + T(cx, y0 + 128, 'CR', { s: 9, a: 'middle', w: 1 }) + L(cx, y0 + 96, cx, y0 + 111) + L(cx, y0 + 137, cx, y0 + 150);
+    s += T(cx + 4, y0 + 94, 'A1', { s: 9 }) + T(cx + 4, y0 + 162, 'A2', { s: 9 }) + T(710, y0 + 63, `COIL A1: Pt04 ${lk.outD.tag || 'READY'}, LINE ${lk.outD.line} (SH 3)  ·  A2: 0 V`, { s: 9 });
+    // the cores into the relay: in at the panel edge, down under the terminal row, up into their terminals
+    // (each core has its own run down: the black one outside, the white one inside and deeper, so they never touch)
+    const land = (y, k, depth, vx) => { if (!k) return L(700, y, 728, y) + T(732, y + 4, '?', { s: 13, c: RED, w: 1 }); const x = xs(+k), yy = yb + depth; return L(700, y, vx, y) + L(vx, y, vx, yy) + L(vx, yy, x, yy) + L(x, yy, x, yb + 5) + dot(x, yb + 5); };
+    s += land(yA, pr && pr[0], 34, 740) + land(yB, pr && pr[1], 50, 722);
+    s += T(550, y0 + 274, `DRY CONTACT: ${up(lk.uName)}'S OWN 24 V GOES OUT ON CORE 1, THROUGH THE CONTACT AND BACK ON CORE 2. THE TWO PANELS' SUPPLIES ARE NOT JOINED.`, { s: 9, a: 'middle' });
+    return s;
+  }
+  // the sheet: the link this machine gets (from the next machine) on top, the one it sends (to the machine before) under it
+  function linkSheet(m) {
+    let s = sheetFrame(m, numOf(m, 6), NS(m), 'LINE LINKS: HANDSHAKES');
+    if (m.hsIn) s += linkDraw(m.hsIn, 40); else s += T(60, 70, 'NO HANDSHAKE IN: THIS MACHINE FEEDS NOTHING AFTER IT', { s: 11 });
+    if (m.hsOut) s += linkDraw(m.hsOut, 340); else s += T(60, 370, 'NO HANDSHAKE OUT: NOTHING FEEDS THIS MACHINE', { s: 11 });
+    return s;
+  }
+
   // ---------- Sheet 5: your Ethernet network (step 6 Part 4e) ----------
   // The line network on top (NC-1's switch to A1), the controller, the machine network under it (A2 to the machine
   // switch and each device on it), then the I/O tree's connection settings and the cable schedule.
   function netSheet(m) {
-    const N = P.NET, n = m.net, no = NS(m), sys = n.line && n.line.net, lin = n.mode === 'linear';
-    let s = sheetFrame(m, no, no, 'ETHERNET/IP NETWORK');
+    const N = P.NET, n = m.net, no = numOf(m, 5), sys = n.line && n.line.net, lin = n.mode === 'linear';
+    let s = sheetFrame(m, no, NS(m), 'ETHERNET/IP NETWORK');
     const box2 = (x, y, w, h, lines, o = {}) => Rc(x, y, w, h, { f: o.f || '#fff', w: 1.8 }) + lines.map((t, i) => T(x + w / 2, y + 18 + i * 15, t, { a: 'middle', s: i ? 10 : 11.5, w: !i })).join('');
     const howOf = (id, d) => (id === 'hmi' ? N.SHORT[d.how] || d.how : N.SHORT[d.how] || d.how);
     // the line network
@@ -370,7 +421,7 @@
     // Your own circuit (in service, or in the "Make it safe" planner) is drawn the way you designed it. Every other print
     // shows the maker's design: a setup job compares the as-found settings against it.
     const own = !Lo.glx && !!(m.sfMine || m.sfDraft), c = own ? S.cfgOf(m) : S.DEF.gsr, single = c.es === 'single';
-    let s = sheetFrame(m, 4, 4, 'SAFETY CIRCUIT');
+    let s = sheetFrame(m, numOf(m, 4), NS(m), 'SAFETY CIRCUIT');
     const XL = 80, XR = 1010, y0 = 112, rh = 48, LX = 218, RT = 780, NX = 480;
     const rows = [];
     const row = (key, fn) => rows.push([key, fn]);
@@ -532,7 +583,8 @@
     const D = devices(m), hl = hlAddr(), mk = {};
     if (sheet === 4 && !hasSF(m)) sheet = 1;
     if (sheet === 5 && !hasNet(m)) sheet = 1;
-    const body = sheet === 1 ? (m.kind === 'utility' ? utilPowerSheet(m, D) : powerSheet(m, D)) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : sheet === 5 ? netSheet(m) : outputSheet(m, D, hl, mk);
+    if (sheet === 6 && !hasLink(m)) sheet = 1;
+    const body = sheet === 1 ? (m.kind === 'utility' ? utilPowerSheet(m, D) : powerSheet(m, D)) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : sheet === 5 ? netSheet(m) : sheet === 6 ? linkSheet(m) : outputSheet(m, D, hl, mk);
     sheetEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:${zoom * 100}%">${body}</svg>`;
     box.querySelector('.pr-t').textContent = m.short + ' prints';
     box.querySelector('.pr-tabs').innerHTML = SHEETS(m).map(([k, n], i) => `<button data-sh="${k}" aria-pressed="${sheet === k}">${i + 1}. ${n}</button>`).join('');
@@ -575,9 +627,10 @@
     const pwr = !!(at && at.startsWith('pw')), sfa = !!(at && at.startsWith('sf') && hasSF(m));
     if (sfa) { sheet = 4; sel = at === 'sf:' ? null : sfKeyAt(at); }
     else if (at && at.startsWith('net') && hasNet(m)) sheet = 5;
-    else if (at && !at.startsWith('net')) { sel = pwr ? null : at; sheet = at.startsWith('O') || at.startsWith('aout:') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
+    else if (at && at.startsWith('link') && hasLink(m)) sheet = 6;
+    else if (at && !at.startsWith('net') && !at.startsWith('link')) { sel = pwr ? null : at; sheet = at.startsWith('O') || at.startsWith('aout:') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
-    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (sheet === 5) showSide(''); else if (at) info(at);
+    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (sheet === 5 || sheet === 6) showSide(''); else if (at) info(at);
   }
   // A 480 V point: what that branch is, and how to measure down it
   function powerInfo(at) {
@@ -638,6 +691,8 @@
     open, close, isOpen: () => !!m, devices,
     // the safety sheet on its own (the "Make it safe" planner draws your circuit with it)
     safetySVG: (mach, sel) => `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${safetySheet(mach, sel)}</svg>`,
+    // one line link on its own (the "Link it" planner draws the link you are setting up with it)
+    linkSVG: L => `<svg viewBox="40 0 1020 292" xmlns="http://www.w3.org/2000/svg"><rect x="40" y="0" width="1020" height="292" fill="#fbfaf5"/>${linkDraw(L, 8)}</svg>`,
     mark(mach, addr, text) { (marks[mach.id] = marks[mach.id] || {})[addr] = text; if (m === mach) draw(); },
     clearMarks() { for (const k in marks) delete marks[k]; }
   };

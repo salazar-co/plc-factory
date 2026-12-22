@@ -296,6 +296,7 @@
     if (P.pwrPlan && P.pwrPlan.isOpen()) return; // or the 480 V side
     if (P.safePlan && P.safePlan.isOpen()) return; // or the safety circuits
     if (P.netPlan && P.netPlan.isOpen()) return; // or the network
+    if (P.linkPlan && P.linkPlan.isOpen()) return; // or the line links
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -421,6 +422,7 @@
     if (P.pwrPlan && P.pwrPlan.isOpen()) { P.pwrPlan.key(e); return; } // and the 480 V side
     if (P.safePlan && P.safePlan.isOpen()) { P.safePlan.key(e); return; } // and the safety circuits
     if (P.netPlan && P.netPlan.isOpen()) { P.netPlan.key(e); return; } // and the network
+    if (P.linkPlan && P.linkPlan.isOpen()) { P.linkPlan.key(e); return; } // and the line links
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -742,6 +744,7 @@
       if (m.sfGuard) rows.push(['Guard door', s.guard === false ? 'OPEN' : 'Closed', s.guard === false ? 'bad' : '']);
       if (FAC && P.SAFE && m.st) rows.push(['Safety circuit', m.sfMine ? 'Yours, validated' : 'The machine maker\'s']);
       if ((m.net || m.drv) && P.NET) rows.push(P.NET.readout(m));
+      if ((m.hsIn || m.hsOut) && P.LINK) rows.push(...P.LINK.readout(m, MACHINES)); // (Part 6a) your handshake cables
       if (m.plc && m.plc.mode === 'FAULT' && m.plc.fault) rows.push(['PLC', `Major fault T03:C${m.plc.fault.code} (${m.plc.fault.mod})`, 'bad']);
       rows.push(['Line OEE', Math.round(o.oee * 100) + '%']);
       return rows;
@@ -803,7 +806,7 @@
     // the key switch shows a major fault (step 6 Part 4e) as soon as the controller takes it
     if (active && active.plc.mode !== shownMode) { shownMode = active.plc.mode; status(); }
     if (P.NET && MACHINES[0] && MACHINES[0].net) for (const text of P.NET.lineEvents(MACHINES)) { toast(text, 'warn'); alarms.push({ t: Date.now(), m: MACHINES[0].id, short: 'Network', text, ack: false }); }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers()) || !!(P.netPlan && P.netPlan.covers());
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers()) || !!(P.netPlan && P.netPlan.covers()) || !!(P.linkPlan && P.linkPlan.covers());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -869,6 +872,7 @@
       let powered = false; try { powered = sessionStorage.getItem('plcfactory.facpwr') === '1'; sessionStorage.removeItem('plcfactory.facpwr'); } catch (e) { /* ignore */ }
       let safed = null; try { safed = sessionStorage.getItem('plcfactory.facsafe'); sessionStorage.removeItem('plcfactory.facsafe'); } catch (e) { /* ignore */ }
       let netted = false; try { netted = sessionStorage.getItem('plcfactory.facnet') === '1'; sessionStorage.removeItem('plcfactory.facnet'); } catch (e) { /* ignore */ }
+      let linked = false; try { linked = sessionStorage.getItem('plcfactory.faclink') === '1'; sessionStorage.removeItem('plcfactory.faclink'); } catch (e) { /* ignore */ }
       const sm = safed && MACHINES.find(m => m.st === safed);
       const pm = paneled && MACHINES.find(m => m.st === paneled);
       const um = MACHINES.find(m => m.kind === 'utility');
@@ -885,6 +889,8 @@
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
       else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.' + (drvNote() ? ' ' + drvNote() : '') + (outBy('net').length || outBy('vfd').length ? ' ' + progsOutText() : ''), outBy('net').length || outBy('vfd').length || drvNote() ? 'warn' : 'ok'), 700);
       else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.' + (outBy('net').length ? ' ' + progsOutText() : ''), 'warn'), 700);
+      else if (linked && P.LINK && P.LINK.inService(save.factory)) setTimeout(() => { const L = P.LINK.inService(save.factory).ctx.links; toast(`Your line links are in service: ${L[0].id} to ${L[L.length - 1].id} carry each machine's READY back to the machine before it. Each panel's 24 V view lets you pull a link cable out, and the prints have a Line links sheet.`, 'ok'); }, 700);
+      else if (linked) setTimeout(() => toast('Your line links are saved, but the line has changed, so the integrator\'s temporary cables stay. Open Link the line to test them again.', 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);
       else if (paneled === 'utilities') setTimeout(() => toast('UCP-1 is wired and tested, but it can only go in service with your product piping in service. Open Pipe it to fix the piping.', 'warn'), 700);

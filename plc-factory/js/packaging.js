@@ -121,7 +121,8 @@
     airBar() { return this.dumped || this.sfDump ? 0 : this.line.air ? this.line.air.bar(this.idx) : 6; }
     next() { return this.line.stations[this.idx + 1] || null; }
     prev() { return this.line.stations[this.idx - 1] || null; }
-    dsReady() { const n = this.next(); return n ? n.readyOut : !this.dsHold; }
+    // (step 6 Part 6a) your line links: the machine before reads the next one's READY through your cable (link.js)
+    dsReady() { if (this.dsLink) return this.dsLink(this); const n = this.next(); return n ? n.readyOut : !this.dsHold; }
     pe(x) { const a = this.lx(x); return this.line.items.some(b => b.state === 'belt' && b.x - b.L / 2 <= a + 0.01 && b.x + b.L / 2 >= a - 0.01); }
     // A machine you built (step 6, machinekit.js) reads its own head position and devices from this.build:
     // job(tag, x) is the sensor that has that job (the plant's ideal eye at x without a build), hx(x) the head's working

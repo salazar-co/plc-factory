@@ -769,6 +769,25 @@ body.nwopen .views,body.nwopen .readout,body.nwopen .misc,body.nwopen .touchpad,
 .nw-dev{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}.nw-step summary{cursor:pointer;font-weight:700;margin:8px 0 2px}.nw-step summary.y{color:#7dffa8}.nw-step summary.n{color:#ff8a8a}
 @media (max-height:520px){#nwln .fp-bar{padding:4px 10px;gap:6px}#nwln .fp-bar b{font-size:18px}#nwln .fp-title{display:none}#nwln .fp-bar button{min-height:34px;padding:3px 8px}#nwln .fp-side{width:min(360px,48vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#nwln .fp-bar{flex-wrap:wrap}#nwln .fp-main{flex-direction:column}#nwln .fp-map{flex:none;height:42vh}#nwln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#nwln .fp-title{display:none}}
+/* Your line links (step 6 Part 6a) */
+#lkln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#lkln[hidden]{display:none}
+body.lkopen .views,body.lkopen .readout,body.lkopen .misc,body.lkopen .touchpad,body.lkopen #cross,body.lkopen #prompt,body.lkopen #lookhint{display:none!important}
+#lk-pick{min-height:36px;padding:4px 8px;font-size:15px;max-width:44vw}
+.lk-wrap{position:relative;padding:8px;display:flex;flex-direction:column;gap:8px;overflow:auto}
+.lk-strip{background:#10171c;border-radius:6px;padding:6px 8px}.lk-strip svg{display:block;width:100%;min-width:640px;height:auto}
+.lk-strip text{font:600 12.5px Inter,system-ui,sans-serif;fill:#cfd9e0}.lk-strip .lk-h{font-weight:800;fill:#fff;font-size:14px}.lk-strip .lk-lbl{fill:#9fb0bd;font-size:11.5px}
+.lk-m rect{fill:#18222a;stroke:#4a5a66;stroke-width:1.5}
+.lk-l{cursor:pointer}.lk-l .lk-hit{fill:transparent;stroke:none}.lk-l .lk-arrow{stroke:#8fa2b0;stroke-width:3;fill:none}.lk-l .lk-head{stroke:#8fa2b0;stroke-width:3;fill:none;stroke-linejoin:round}
+.lk-l.sel .lk-hit{fill:#2c2a1b;stroke:#ffd23f;stroke-width:2;rx:6}.lk-l.sel .lk-arrow,.lk-l.sel .lk-head{stroke:#ffd23f}
+.lk-l .lk-id{font-weight:800;font-size:12px}.lk-l.miss .lk-mk{fill:#ffb45c}.lk-l.set .lk-mk{fill:#cfd9e0}.lk-l.ok .lk-mk{fill:#7dffa8}.lk-l.bad .lk-mk{fill:#ff8a8a}.lk-l.bad .lk-arrow,.lk-l.bad .lk-head{stroke:#d45050}
+.lk-draw{flex:1;min-height:0;background:#fbfaf5;border-radius:6px;overflow:auto}.lk-draw svg{display:block;width:100%;min-width:720px;height:auto}
+.lk-sheet{color:#16202a;padding:4px 16px 14px;font-size:13px;min-width:600px}.lk-sheet h4{margin:4px 0 6px;font-size:13.5px;letter-spacing:.02em;text-transform:uppercase}.lk-sheet table{border-collapse:collapse;width:100%}.lk-sheet th,.lk-sheet td{border:1px solid #16202a55;padding:5px 8px;text-align:left}.lk-sheet th{background:#ecebe3;color:#16202a;font-weight:700}.lk-sheet td:nth-child(n+2){white-space:nowrap;font-family:ui-monospace,monospace;font-weight:700}.lk-sheet td.y{color:#1e7d43}.lk-sheet td.n{color:#b3262d;background:#fbe9e7}.lk-sheet p{margin:8px 0 0;color:#3a4650}
+.lk-relay{display:block;width:100%;max-width:320px;margin:4px 0 2px}.lk-relay text{font:700 12px ui-monospace,monospace;fill:#cfd9e0}.lk-relay .lk-h{font:800 13px Inter,system-ui,sans-serif;fill:#fff}
+.lk-relay .lk-rb{fill:#18222a;stroke:#4a5a66;stroke-width:1.5}.lk-relay .lk-rl{fill:none;stroke:#cfd9e0;stroke-width:2;stroke-linecap:round}.lk-relay .lk-rt{fill:#10171c;stroke:#cfd9e0;stroke-width:1.5}
+.lk-list tr.sel td{background:#22291c}.lk-list td.y{color:#7dffa8}.lk-list td.n{color:#ffb45c}.lk-list td:first-child{width:auto;white-space:nowrap}
+@media (max-height:520px){#lkln .fp-bar{padding:4px 10px;gap:6px}#lkln .fp-bar b{font-size:18px}#lkln .fp-title{display:none}#lkln .fp-bar button{min-height:34px;padding:3px 8px}#lkln .fp-side{width:min(360px,48vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#lkln .fp-bar{flex-wrap:wrap}#lkln .fp-main{flex-direction:column}#lkln .fp-map{flex:none;height:46vh}#lkln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#lkln .fp-title{display:none}}
 #cabview .cv-tabs{flex-wrap:wrap}#cabview .cv-tabs button{flex:1 1 40%}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
@@ -867,6 +886,7 @@ body.nwopen .views,body.nwopen .readout,body.nwopen .misc,body.nwopen .touchpad,
   <script src="js/net.js"></script>
   <script src="js/vfd.js"></script>
   <script src="js/util.js"></script>
+  <script src="js/link.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
@@ -895,6 +915,7 @@ body.nwopen .views,body.nwopen .readout,body.nwopen .misc,body.nwopen .touchpad,
 <script src="js/pwrplan.js"></script>
 <script src="js/safeplan.js"></script>
 <script src="js/netplan.js"></script>
+<script src="js/linkplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

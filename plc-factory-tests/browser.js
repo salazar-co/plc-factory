@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2248,6 +2248,111 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  vfd5d      drives on EtherNet/IP: Power it shows P046 5 / P047 15 / C143 / C144, the maker's program fails (VFD1 never starts), the starter rungs leave the belt to you, the answer's drive rungs, tags and I/O, it passes, and VFD1 runs the belt in the hall, F073 with its cable out, STOP and START run it again${notes.length ? ' | ' + notes.join(' | ') : ''}${errs.length > e0 ? ' | page errors: ' + errs.slice(e0).join(' / ') : ''}`);
+  }
+  // your line links (step 6 Part 6a): "Link the line" with nothing picked, a normally closed contact that fails the loop
+  // check, fixed, set up for an Apprentice, passed, in service; a handshake cable unplugged at the filler's panel and
+  // plugged back, the readout and the prints' Line links sheet; out of service again
+  if (part('link')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    const S = () => p.evaluate(() => { const s = PLCF.linkPlan.state(), el = document.querySelector('#lkln'); return { open: PLCF.linkPlan.isOpen(), sel: s.sel, status: el.querySelector('#lk-status').textContent,
+      links: el.querySelectorAll('#lk-strip [data-link]').length, miss: el.querySelectorAll('#lk-strip .lk-l.miss').length, suggest: !!el.querySelector('#lk-suggest'), draw: (el.querySelector('#lk-draw') || {}).textContent || '',
+      side: el.querySelector('#lk-side').textContent.replace(/\s+/g, ' '), sheet: (el.querySelector('#lk-draw .lk-sheet') || {}).textContent || '', last: s.last ? { pass: s.last.pass, lines: s.last.lines.map(l => l.text), bad: s.last.links.filter(x => !x.pass).map(x => x.id + ': ' + x.steps.filter(t => !t.ok).map(t => t.text).join(' / ')) } : null }; });
+    let s0 = null, pick = null, nc = null, fixed = null;
+    await step('link: link the line', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-link'); await p.waitForTimeout(500);
+      s0 = await S(); await p.screenshot({ path: path.join(OUT, 'link-empty.png') });
+      await p.click('#lk-strip [data-link="filler"]'); await p.waitForTimeout(300);
+      await p.click('#lk-side [data-ch="c:11-12"]'); await p.waitForTimeout(200);
+      await p.click('#lk-side [data-ch="cable:c2"]'); await p.waitForTimeout(300);
+      pick = await S(); await p.screenshot({ path: path.join(OUT, 'link-filler.png') });
+      // an Apprentice gets "Set it up for me"; then the filler's link back on the normally closed contact
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'apprentice' }); PLCF.linkPlan.close(); PLCF.linkPlan.open('filler'); }); await p.waitForTimeout(300);
+      await p.click('#lk-suggest'); await p.waitForTimeout(150); await p.click('#lk-suggest'); await p.waitForTimeout(300);
+      await p.click('#lk-side [data-ch="c:11-12"]'); await p.waitForTimeout(200);
+      await p.click('#lk-test'); await p.waitForTimeout(500);
+      nc = await S(); await p.screenshot({ path: path.join(OUT, 'link-failed.png') });
+      await p.click('#lk-side [data-ch="c:11-14"]'); await p.waitForTimeout(200);
+      await p.click('#lk-test'); await p.waitForTimeout(500);
+      fixed = await S(); await p.screenshot({ path: path.join(OUT, 'link-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'link-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.links !== 6 || s0.miss !== 6 || s0.suggest || !/12 to pick/.test(s0.status)) notes.push('the planner did not open empty with 6 links (no Set it up for me at Technician): ' + JSON.stringify(s0 && { open: s0.open, links: s0.links, miss: s0.miss, suggest: s0.suggest, status: s0.status }));
+    if (!pick || pick.sel !== 'filler' || !/W-303  ·  CAPPER TELLS FILLER IT IS READY/.test(pick.draw) || !/2-CORE 18 AWG TC-ER/.test(pick.draw) || !/10 to pick/.test(pick.status)) notes.push('picking the filler\'s link: ' + JSON.stringify(pick && { sel: pick.sel, status: pick.status, draw: pick.draw.slice(0, 200) }));
+    if (!nc || !nc.last || nc.last.pass || nc.last.bad.length !== 1 || !/^W-303: 1\. READY forced on at the capper's laptop: DS_READY OFF \(it should be ON\)\. 11-12 is CR3's normally closed contact/.test(nc.last.bad[0]) || !/Failed its loop check/.test(nc.status) || !/READY forced on at the capper's laptopONOFF ✗/.test(nc.sheet)) notes.push('the normally closed contact: ' + JSON.stringify(nc && { last: nc.last, sheet: nc.sheet }));
+    if (!fixed || !fixed.last || !fixed.last.pass || !/Passed its loop check/.test(fixed.status) || !/Passed: every step read what it should/.test(fixed.sheet) || /✗/.test(fixed.sheet)) notes.push('fixed: ' + JSON.stringify(fixed && { last: fixed.last, sheet: fixed.sheet }));
+    const seen = new Set();
+    await step('link: put them in service', async () => {
+      await p.click('#lk-install');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /line links are in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /Your line links are in service: W-301 to W-306 carry each machine's READY back/.test(t))) notes.push('no toast after Put them in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('link: the line on your links', async () => {
+      live = await p.evaluate(() => ({ on: PLCF.game.MACHINES.filter(m => m.sim && m.sim.dsLink).length, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Line links') || [])[1] }));
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await lineStart();
+      await p.evaluate(() => PLCF.hmi.close());
+      await p.waitForTimeout(3000);
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'))); await p.waitForTimeout(500);
+      live.acts = await p.evaluate(() => [...document.querySelectorAll('#cabview .cv-acts [data-a^="link:"]')].map(b => b.textContent));
+      await p.click('#cabview .cv-acts [data-a="link:W-303"]'); await p.waitForTimeout(800);
+      live.pulled = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'filler'); return { ds: m.sim.dsReady(), ro: PLCF.LINK.readout(m, PLCF.game.MACHINES).map(r => r[0] + ': ' + r[1]), look: document.querySelector('#cabview').textContent.replace(/\s+/g, ' '), toasts: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | ') }; });
+      await p.screenshot({ path: path.join(OUT, 'link-cab.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      // walk up to the filler: the HUD shows its two handshakes
+      await p.evaluate(() => { const g = PLCF.game, m = g.MACHINES.find(x => x.st === 'filler'), c = g.scene.centre(g.scene.views.find(v => v.m === m)); g.setMode('walk'); Object.assign(g.scene.player, { x: c.x, z: c.z, yaw: 0, pitch: -0.12 }); }); await p.waitForTimeout(1500);
+      live.hud = await p.evaluate(() => ({ name: document.querySelector('#ro-name').textContent, ro: document.querySelector('#ro').textContent }));
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'))); await p.waitForTimeout(500);
+      await p.click('#cabview .cv-acts [data-a="link:W-303"]'); await p.waitForTimeout(800);
+      live.back = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'filler'), c = PLCF.game.MACHINES.find(x => x.st === 'capper'); return { ds: m.sim.dsReady(), ready: !!c.sim.readyOut, pulled: PLCF.LINK.pulled(m, 'W-303') }; });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'link')); await p.waitForTimeout(500);
+      live.sheet = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      live.tabs = await p.evaluate(() => [...document.querySelectorAll('#prints .pr-tabs button')].map(b => b.textContent).join(', '));
+      await p.screenshot({ path: path.join(OUT, 'link-prints.png') });
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!live || live.on !== 6 || !/^Yours: 6 handshake cables/.test(live.row || '')) notes.push('in service: ' + JSON.stringify(live && { on: live.on, row: live.row }));
+    if (live && (!live.acts || live.acts.join(' | ') !== 'Unplug: W-303, the handshake from the capper | Unplug: W-302, the handshake to the rinser')) notes.push('the panel\'s link cables: ' + JSON.stringify(live.acts));
+    if (live && (!live.pulled || live.pulled.ds || !/Handshake in: W-303 from the capper: unplugged/.test(live.pulled.ro.join(' | ')) || !/W-303 hangs out of its terminals/.test(live.pulled.look) || !/You unplugged W-303\. The filler's DS_READY goes off/.test(live.pulled.toasts))) notes.push('W-303 unplugged: ' + String(JSON.stringify(live.pulled)).slice(0, 600));
+    if (live && (!live.back || live.back.pulled || live.back.ds !== live.back.ready)) notes.push('W-303 plugged back: ' + JSON.stringify(live.back));
+    if (live && (!live.hud || !/Handshake inW-303 from the capper: unplugged/.test(live.hud.ro) || !/Handshake outW-302 to the rinser: CR2 (pulled in|dropped out)/.test(live.hud.ro))) notes.push('the HUD by the filler: ' + JSON.stringify(live.hud));
+    if (live && (!/W-303 · CAPPER TELLS FILLER IT IS READY/.test(live.sheet || '') || !/W-302 · FILLER TELLS RINSER IT IS READY/.test(live.sheet || '') || !/LINE LINKS: HANDSHAKES/.test(live.sheet || '') || !/Line links/.test(live.tabs || ''))) notes.push('the prints: ' + (live.tabs || '') + ' / ' + (live.sheet || '').slice(0, 200));
+    let after = null;
+    await step('link: take them out of service', async () => {
+      await p.evaluate(() => PLCF.linkPlan.open()); await p.waitForTimeout(400);
+      const st = await p.evaluate(() => document.querySelector('#lk-status').textContent);
+      if (!/In service/.test(st)) notes.push('link planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#lk-uninst').click(); document.querySelector('#lk-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.some(x => x.sim && x.sim.dsLink)))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ on: PLCF.game.MACHINES.filter(x => x.sim && x.sim.dsLink).length, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Line links') || [])[1] }));
+    });
+    if (!after || after.on || after.row !== 'The integrator\'s temporary handshake cables (yours are planned)') notes.push('after taking them out of service: ' + JSON.stringify(after));
+    await step('link: clear the job', async () => {
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'technician' }); });
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  link       "Link the line": empty (6 links, 12 to pick), the filler's link picked by hand, set up for an Apprentice, the NC contact failed the loop check ("reads backwards"), fixed and passed, in service; W-303 unplugged at the filler's panel stopped its DS_READY and came back, the Line links sheet${notes.length ? '\n        ' + notes.join('\n        ') : ''}${errs.length > e0 ? '\n        page errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

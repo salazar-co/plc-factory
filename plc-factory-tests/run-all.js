@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, piping, air, sump, panel, heads, power480, safety4d, network4e, utilities4f, programs5a, loop5b, programs5c, drives5d, trace, wiring, power, safety, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, piping, air, sump, panel, heads, power480, safety4d, network4e, utilities4f, programs5a, loop5b, programs5c, drives5d, links6a, trace, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts, factory)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -352,6 +352,7 @@ if (want('programs5a') && (!PLANT || PLANT === 'factory')) time('your own progra
 if (want('loop5b') && (!PLANT || PLANT === 'factory')) time('TIC-101, the drink temperature loop', () => require('./loop-checks.js')(P, check));
 if (want('programs5c') && (!PLANT || PLANT === 'factory')) time('lost connections and UCP-1\'s own program', () => require('./prog5c-checks.js')(P, check));
 if (want('drives5d') && (!PLANT || PLANT === 'factory')) time('drives run over EtherNet/IP', () => require('./prog5d-checks.js')(P, check));
+if (want('links6a') && (!PLANT || PLANT === 'factory')) time('your line links', () => require('./link-checks.js')(P, check));
 if (want('trace')) time('test timeline', () => require('./trace-checks.js')(P, check, wantPlant));
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));
