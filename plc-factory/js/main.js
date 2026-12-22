@@ -39,6 +39,9 @@
   if (FAC && save.factory) { save.factory = FAC.norm(save.factory); if (!save.factory) delete save.factory; }
   // Part 5a: your own programs tested on a build that has changed since go out of service (kept to load again)
   const progsOut = FAC && save.factory && P.PROGS ? P.PROGS.prune(save.factory) : [];
+  // Part 5b: UCP-1's I/O list got TV-1xx's positioner on a new OF4, so a UCP-1 panel you wired before is out of service
+  const ofNew = !!(FAC && save.factory && P.UTIL && P.UTIL.ofNew && !save.of5b && P.UTIL.ofNew(save.factory));
+  if (ofNew) save.of5b = 1;
   // Your factory, Part 1: the line you laid out and built stands in the hall (the bottling plant's machines stand in, ids f1..f7)
   if (FAC && save.factory && save.factory.layout) MACHINES.push(...FAC.machines(save.factory));
   const MOD = PLANT_MOD || (FAC && MACHINES.length ? P.BOTTLE : null);
@@ -112,7 +115,8 @@
     // the 480 V side keeps running its clock with the power off too (motors coast down, overloads cool)
     const o = P.faults ? P.faults.elecOut(m, m.loto.power ? m.plc.out() : ZERO, SCAN_MS / 1000) : m.plc.out();
     m.sim.applyOutputs(m.loto.power ? o : ZERO);
-    if (m.sim.setAO) m.sim.setAO(m.loto.power && m.plc.AO ? m.plc.AO : ZERO.map(() => 0));
+    // (Part 5b) an analog output goes through your panel's wiring when it is in service (UCP-1's TV-1xx positioner)
+    if (m.sim.setAO) m.sim.setAO(m.loto.power && m.plc.AO ? (m.panel && P.PANEL && P.PANEL.ao ? P.PANEL.ao(m, m.plc.AO) : m.plc.AO) : ZERO.map(() => 0));
   }
 
   // ---------- Toasts ----------
@@ -467,6 +471,7 @@
       const TO = { trace: !!P.trace };
       const own = w.own && P.PROGS && FAC && save.factory;
       const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO) : own ? P.PROGS.commission(s.draft, m.build, save.factory, { panel: m.panel || null, trace: TO.trace })
+        : w.test.kind === 'loop' ? loopTest(m, s, TO) // Part 5b: UCP-1's TIC on your real piping
         : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim, TO) : P.runTest(s.draft, w.test, m.init, TO);
       lastResult = { id: w.id, r };
       if (P.trendUI) P.trendUI.setTest(r.trace, { num: w.num, title: X(w.title), pass: r.pass });
@@ -546,8 +551,19 @@
       <ul>${r.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(X(l.text))}</li>`).join('')}</ul>${r.pass ? '' : lookAt(r.lines[r.lines.length - 1])}
       ${r.trace && P.trendUI ? `<p class="look"><button id="wo-timeline" class="${r.pass ? '' : 'primary'}">${r.pass ? 'Open the test timeline' : 'See what happened: open the timeline'}</button> ${r.pass ? 'Every signal of the test, scan by scan.' : 'Every signal of the test, scan by scan, with the failed check marked. Tap any moment to see the ladder as it was.'}</p>` : ''}</div>`;
   }
+  // (Part 5b) the loop test: five minutes of your line with UCP-1's TIC on your product piping
+  function loopTest(m, s, TO) {
+    const r = P.UTIL && save.factory ? P.UTIL.loopRun(save.factory, s.draft, { trace: TO.trace, panel: m.panel || null }) : null;
+    return r || { pass: false, lines: [{ pass: false, text: 'The loop test needs your product piping in service, with the heat exchanger and the temperature transmitter after it.' }] };
+  }
   // Friendly failure: point at the rung(s) that drive the output the test was watching.
   function lookAt(l) {
+    if (l && l.loop) {
+      const tag = esc(P.tagOf(l.loop) || l.loop), al = P.logixAddr(l.loop), rs = active.save.draft.rungs;
+      const w = rs.map((r, i) => r.out.op === 'PID' && r.out.addr === l.loop ? i : -1).filter(i => i >= 0);
+      if (!w.length) return `<p class="look">No PID writes ${tag}${al ? ` (${esc(al)})` : ''} yet. Add a rung that ends in a PID on ${tag}.</p>`;
+      return `<p class="look">The loop is ${w.map(i => `<button class="link" data-goto="${i}">rung ${i}</button>`).join(' and ')}, the PID that writes ${tag}. The timeline has the drink and the valve for every second of the test; with the line running, the live trend shows them now.</p>`;
+    }
     if (!l || !l.addr) return `<p class="look">Tip: put the terminal side by side, open the Ladder tab and watch power flow while the machine runs. Step 1 rung shows the scan one rung at a time.</p>`;
     const tag = esc(P.tagOf(l.addr) || l.addr), al = P.logixAddr(l.addr), at = al ? ` (${esc(al)})` : '', rs = active.save.draft.rungs;
     const w = rs.map((r, i) => r.out.addr === l.addr ? i : -1).filter(i => i >= 0);
@@ -561,7 +577,7 @@
     const br = r.rows.slice(1).map(row => row.map(cellTxt).filter(Boolean).join(', ')).filter(Boolean);
     const o = r.out, d = P.OUT_OPS[o.op] || {};
     const out = d.math ? `${o.op} ${V(o.src)} ${d.math} ${V(o.srcB)} → ${T(o.addr)}` : o.op === 'CPT' ? `CPT ${T(o.addr)} = ${P.exprText(o.expr)}`
-      : o.op === 'MOV' ? `MOV ${o.src !== undefined && o.src !== '' ? V(o.src) : o.pre} → ${T(o.addr)}` : o.op === 'PID' ? `PID ${T(o.addr)}, PV ${T(o.src)}, SP ${o.pre}, Kp ${o.kp || 0}, Ki ${o.ki || 0}`
+      : o.op === 'MOV' ? `MOV ${o.src !== undefined && o.src !== '' ? V(o.src) : o.pre} → ${T(o.addr)}` : o.op === 'PID' ? `PID ${T(o.addr)}, PV ${T(o.src)}, SP ${o.pre}, Kp ${o.kp || 0}, Ki ${o.ki || 0}, E = ${o.ca ? 'PV − SP' : 'SP − PV'}`
         : o.op === 'BSL' ? `BSL ${T(o.addr)}, source ${T(o.src)}, length ${o.pre}` : `${o.op} ${T(o.addr)}${o.pre && d.unit ? ' preset ' + o.pre + (d.unit === 'ms' ? ' ms' : '') : ''}`;
     return `${main || 'always'}${br.length ? '; branch with ' + br.join('; ') : ''} → ${out}`;
   }
@@ -791,12 +807,15 @@
     if (xv.length) parts.push(`${and(xv)} open${xv.length > 1 ? '' : 's'} with the filler`);
     if (motors.length) parts.push(`${and(motors)} start${motors.length > 1 ? '' : 's'} in Auto ${xv.length ? 'once every valve reports open' : 'with the filler'}`);
     if (aodd.length) parts.push(`${and(aodd)} get${aodd.length > 1 ? '' : 's'} air with the filler`);
-    return `UCP-1 runs the utilities now: ${parts.join(', and ') || 'it watches the air and the sump'}. Its HMI on the panel by MSB-1 shows the trips and alarms; RESET there clears a trip.`;
+    const fixed = pl.tic && m.save && m.save.done && m.save.done[P.UTIL.TIC_WO];
+    const tic = !pl.tic ? '' : fixed ? ` ${pl.tic.name} holds the drink at ${pl.tic.sp.toFixed(1)} °C: it drives ${pl.tic.tv} from ${pl.tic.tt} through the OF4.`
+      : ` ${pl.tic.name} drives ${pl.tic.tv} from ${pl.tic.tt} through the OF4, with the loop as the integrator's start-up engineer left it: WO-7811 in UCP-1's terminal.`;
+    return `UCP-1 runs the utilities now: ${parts.join(', and ') || 'it watches the air and the sump'}. Its HMI on the panel by MSB-1 shows the trips and alarms; RESET there clears a trip.${tic}`;
   }
   function intro() {
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
-      if (progsOut.length) persist();
+      if (progsOut.length || ofNew) persist();
       let built = false; try { built = sessionStorage.getItem('plcfactory.facbuilt') === '1'; sessionStorage.removeItem('plcfactory.facbuilt'); } catch (e) { /* ignore */ }
       let inst = null; try { inst = sessionStorage.getItem('plcfactory.facinst'); sessionStorage.removeItem('plcfactory.facinst'); } catch (e) { /* ignore */ }
       const mine = inst && MACHINES.find(m => m.st === inst && m.yours);
@@ -826,6 +845,7 @@
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);
       else if (paneled === 'utilities') setTimeout(() => toast('UCP-1 is wired and tested, but it can only go in service with your product piping in service. Open Pipe it to fix the piping.', 'warn'), 700);
+      else if (ofNew) setTimeout(() => toast('UCP-1 has a new card: TV-101\'s positioner goes on a 5069-OF4 analog output in slot 4, so UCP-1 holds the drink at 4 °C by itself (TIC-101). Your UCP-1 panel is out of service until you wire the positioner and test it again: Wire the machines, then UCP-1.', 'warn'), 700);
       else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list. Wire the machines shows what moved.', 'warn'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
       else if (progsOut.length) setTimeout(() => toast(`Your own program for the ${progsOut.map(t => P.PROGS.NAME[t]).join(' and ')} was tested on a machine that has changed since, so it runs its maker's program again. Its terminal can load yours (Your own program) to fix it and test it again.`, 'warn'), 700);

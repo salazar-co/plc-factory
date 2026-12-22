@@ -17,7 +17,9 @@
 // the integrator's drawing and its test, in service, by MSB-1 in the hall with its HUD rows, its HMI with a trip and RESET, its
 // panel, prints and terminal, the central HMI without it, out of service); your own program (a capper built and installed: "Your
 // own program" first in its terminal, a blank project, the starter rungs and their timeline, the answer in service, the HUD row,
-// a reload, back to the maker's program and your last program loaded again). Then the player's technician
+// a reload, back to the maker's program and your last program loaded again); TIC-101, UCP-1's drink temperature loop (the
+// OF4 in the planner, the start-up engineer's loop lets the drink go warm, the faceplate, QA's work order failing then
+// passing with its timeline, the PID's Action row, the live trend, the OF4 in the panel and on the prints). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -30,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -677,7 +679,11 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       const t0 = await p.evaluate(() => { PLCF.paused = true; return document.querySelectorAll('#toasts .toast').length; });
       await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(300);
       const said = await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
-      const r = await run(1500);
+      // the bowl's pressure only falls while the filler draws from it: if the line was backed up when HV-101 shut (how
+      // far it got depends on the game's own loop before the pause), run on until it fills again, up to 30 s more
+      const r = await run(1500), ev = r.ev.slice();
+      for (let k = 0; k < 30 && !(r.pf < 0.3); k++) { const r2 = await run(100); ev.push(...r2.ev); r.pf = r2.pf; }
+      r.ev = ev;
       shut = { valve: await p.evaluate(() => PLCF.game.LINE.product.valveOpen('HV-101')), said: /HV-101 shut/.test(said), starved: r.ev.filter(e => /no drink getting in/.test(e)).length, pf: r.pf, toasts: t0 };
       await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(200);
       shut.reopened = await p.evaluate(() => { PLCF.paused = false; return PLCF.game.LINE.product.valveOpen('HV-101'); });
@@ -1628,6 +1634,9 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => { const g = PLCF.game; g.setMode('walk'); Object.assign(g.scene.player, { x: -0.2, z: -3.4, yaw: 0.3, pitch: -0.12 }); }); await p.waitForTimeout(1500);
       live.hud = await p.evaluate(() => ({ name: document.querySelector('#ro-name').textContent, ro: document.querySelector('#ro').textContent }));
       await p.screenshot({ path: path.join(OUT, 'util-hall.png') });
+      // (Part 5b) UCP-1 starts with TIC-101 as the start-up engineer left it: download the integrator's program, the
+      // loop fixed, so this part sees a plain run (the 'tic' part does the work order)
+      await p.evaluate(() => { const g = PLCF.game, u = g.MACHINES.find(m => m.kind === 'utility'); g.download(u, u.good); });
       // the line from the central HMI (UCP-1 is not one of its tiles); the pump runs on UCP-1
       await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
       live.tiles = await p.evaluate(() => document.querySelectorAll('#hmi .hm-tile').length);
@@ -1705,6 +1714,143 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  util       UCP-1: offered once the piping is in service, the integrator's drawing, the test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service; by MSB-1 with the HUD; not on the central HMI; the pump runs on it; its HMI (no START), a trip and RESET; its panel, prints and terminal; the pipe planner's note; out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // Part 5b, TIC-101 (util.js, panel.js, hmi.js): UCP-1 wired with the OF4 for TV-101's positioner; the start-up engineer's
+  // loop lets the drink go warm (the HMI's faceplate and alarm); QA's work order fails with the wrong way, the timeline;
+  // the answer passes and holds the drink near 4 °C; the PID's Action row, the live trend, the OF4 in the panel and on the prints
+  if (part('tic')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    await step('tic: utilities in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory;
+        // UCP-1 as new: the 'util' part before this one leaves UCP-1's save (its PLC keeps the integrator's program it
+        // downloaded, and the same piping gives the same I/O list), and this part starts from the start-up engineer's loop
+        delete PLCF.game.save.m.u1;
+        for (const M of [PLCF.PIPE, PLCF.AIR, PLCF.SUMP]) { const c = M.ctxOf(f), s = M.suggest(c); M.setDraft(f, s); M.saveTest(f, M.commission(s, c)); M.install(f, c); }
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+    });
+    // UCP-1 in the panel planner: the integrator's drawing puts TV-101's positioner on the OF4
+    let plan = null;
+    await step('tic: wire UCP-1 with the OF4', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-wire'); await p.waitForTimeout(500);
+      await p.selectOption('#cp-mach', 'utilities'); await p.waitForTimeout(500);
+      await p.click('#cp-start'); await p.waitForTimeout(400);
+      await p.click('#cp-test');
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.panelPlan.state().testing)) break; }
+      await p.waitForTimeout(400);
+      plan = await p.evaluate(() => ({ svg: document.querySelector('#cpln svg') ? document.querySelector('#cpln svg').textContent.replace(/\s+/g, ' ') : '', side: document.querySelector('#cp-side').textContent.replace(/\s+/g, ' '), pass: !!(PLCF.panelPlan.state().last && PLCF.panelPlan.state().last.pass) }));
+      await p.screenshot({ path: path.join(OUT, 'tic-planner.png') });
+      const seen = new Set();
+      await p.click('#cp-install');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /UCP-1 runs the utilities now/.test(t))) break; }
+      plan.toast = [...seen].find(t => /UCP-1 runs the utilities now/.test(t)) || [...seen].join(' | ');
+      await p.waitForTimeout(800);
+    });
+    if (!plan || !plan.pass || !/AO \(OF4\)/.test(plan.svg) || !/OF4/.test(plan.svg) || !/Slot 4: the 5069-OF4 output card/.test(plan.side) || !/TV-101 TV101/.test(plan.side) || !/I\/O checkout.*Ch00 forced to 50 %: 12\.00 mA through TV-101's positioner/.test(plan.side)) notes.push('the planner: ' + JSON.stringify(plan && { pass: plan.pass, svg: plan.svg.slice(0, 160), side: (plan.side.match(/Slot 4.{0,120}/) || [''])[0], co: (plan.side.match(/Ch00 forced.{0,60}/) || [''])[0] }));
+    if (plan && !/TIC-101 drives TV-101 from TT-101 through the OF4, with the loop as the integrator's start-up engineer left it: WO-7811 in UCP-1's terminal/.test(plan.toast || '')) notes.push('the in-service toast: ' + plan.toast);
+    // the line runs on the start-up engineer's loop: TV-101 stays shut and the drink goes warm, on UCP-1's HMI
+    const runFor = secs => p.evaluate(n => {
+      const g = PLCF.game, F = PLCF.faults, M = g.MACHINES, PN = PLCF.PANEL;
+      for (let i = 0; i < n; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(F.elecAI(m, PLCF.lx.ai(m.sim))); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); if (m.sim.setAO) m.sim.setAO(m.panel && PN.ao ? PN.ao(m, m.plc.AO) : m.plc.AO); m.sim.step(0.01); }
+    }, Math.round(secs * 100));
+    let warm = null;
+    await step('tic: the start-up engineer\'s loop', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.evaluate(() => PLCF.hmi.close());
+      await runFor(60);
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(900);
+      warm = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'), h = document.querySelector('#hmi'); return { text: h.textContent.replace(/\s+/g, ' '), charts: h.querySelectorAll('.hm-tic-tr').length, lines: h.querySelectorAll('.hm-tic-tr polyline').length, drink: u.line.product.drinkT(), pos: u.sim.tvPos }; });
+      await p.screenshot({ path: path.join(OUT, 'tic-hmi-warm.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!warm || !/TIC-101: the drink's temperature loop/.test(warm.text) || !/E = SP − PV/.test(warm.text) || !/Drink warm: TT-101 reads/.test(warm.text) || warm.charts !== 2 || warm.lines < 3 || warm.drink < 10 || warm.pos > 0.01) notes.push('the warm drink on the HMI: ' + JSON.stringify(warm && { drink: warm.drink, pos: warm.pos, charts: warm.charts, lines: warm.lines, text: (warm.text.match(/TIC-101: the drink.{0,200}/) || [''])[0] }));
+    // QA's work order: the starter fails the wrong way round; the timeline; the answer passes
+    let wo = null;
+    await step('tic: QA\'s work order', async () => {
+      await p.evaluate(() => { PLCF.game.save.m.u1.pens = ['I:1.1', 'O:1.0']; PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.kind === 'utility')); }); await p.waitForTimeout(800);
+      await p.click('[data-wo="WO-U2"]'); await p.waitForTimeout(400);
+      wo = { brief: await p.evaluate(() => document.querySelector('#wo-body').textContent.replace(/\s+/g, ' ')) };
+      await p.click('#wo-starter'); await p.waitForTimeout(300);
+      await p.evaluate(() => document.querySelector('#wo-test').click());
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !!document.querySelector('#wo-result .result'))) break; }
+      await p.waitForTimeout(300);
+      wo.fail = await p.evaluate(() => document.querySelector('#wo-result').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'tic-wo-fail.png') });
+      await p.click('#wo-timeline'); await p.waitForTimeout(900);
+      wo.tl = await p.evaluate(() => [...document.querySelectorAll('#term .tr-title, #term .tr-fail')].map(e => e.textContent).join(' ').replace(/\s+/g, ' ') + ' | ' + [...document.querySelectorAll('#term .tr-row, #term [data-sig]')].slice(0, 40).map(e => e.textContent).join(' ').replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'tic-timeline.png') });
+      // the PID's Action row in the editor
+      await p.evaluate(() => { const g = PLCF.game, e = g.editor, i = e.prog.rungs.findIndex(r => r.out && r.out.op === 'PID'); document.querySelector('[data-tab="ladder"]').click(); e.sel = { r: i, coil: true }; e.render(); });
+      await p.waitForTimeout(500);
+      wo.form = await p.evaluate(() => { const b = [...document.querySelectorAll('button[data-ca]')]; return b.map(x => (x.querySelector('b') || x).textContent + (x.classList.contains('on') ? '*' : '')).join(' | '); });
+      await p.screenshot({ path: path.join(OUT, 'tic-pid-form.png') });
+      // the answer
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.click('#wo-ans'); await p.waitForTimeout(200); await p.click('#wo-ans'); await p.waitForTimeout(300);
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.evaluate(() => document.querySelector('#wo-test').click());
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => /passed/.test((document.querySelector('#wo-result .result') || { textContent: '' }).textContent))) break; }
+      wo.pass = await p.evaluate(() => ({ res: document.querySelector('#wo-result').textContent.replace(/\s+/g, ' '), done: !!PLCF.game.save.m.u1.done['WO-U2'] }));
+      await p.screenshot({ path: path.join(OUT, 'tic-wo-pass.png') });
+      // the live trend with TT101 and TV101 while the line runs
+      await runFor(30);
+      await p.evaluate(() => document.querySelector('[data-tab="trends"]').click()); await p.waitForTimeout(300);
+      await p.evaluate(() => { const b = document.querySelector('[data-tv="live"]'); if (b) b.click(); }); await p.waitForTimeout(1500);
+      wo.live = await p.evaluate(() => (document.querySelector('#tr-pens') || { textContent: '' }).textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'tic-live-trend.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!wo || !/WO-7811/.test(wo.brief) || !/TIC-101: keep the drink cold/.test(wo.brief) || !/Load starting program/.test(wo.brief)) notes.push('the work order: ' + (wo && wo.brief.slice(0, 200)));
+    if (wo && !/Commissioning test failed/.test(wo.fail || '') || wo && !/TV-101 stayed shut with the drink warmer than the setpoint: the loop pushes the wrong way/.test(wo.fail || '') || wo && !/The loop is rung \d+, the PID that writes TV101/.test(wo.fail || '')) notes.push('the failing test: ' + (wo && (wo.fail || '').slice(0, 400)));
+    if (wo && !(/WO-7811 TIC-101: keep the drink cold failed/.test(wo.tl || '') && /Went wrong at 60\.\d+ s/.test(wo.tl || ''))) notes.push('the timeline: ' + (wo.tl || '').slice(0, 300));
+    if (wo && !/E = SP − PV\*/.test(wo.form || '')) notes.push('the PID form: ' + wo.form);
+    if (wo && (!wo.pass || !/Commissioning test passed/.test(wo.pass.res) || !/Settled: TT-101 within 0\.5 °C of 4\.0 °C/.test(wo.pass.res) || !wo.pass.done)) notes.push('the answer: ' + JSON.stringify(wo.pass));
+    if (wo && !(/TT101/.test(wo.live || '') && /TV101/.test(wo.live || ''))) notes.push('the live trend pens: ' + wo.live);
+    // after the answer: the drink comes back to 4 °C; the faceplate; the OF4 in the panel and on the prints
+    let fixed = null;
+    await step('tic: the loop holds the drink', async () => {
+      await runFor(150);
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(900);
+      fixed = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'), h = document.querySelector('#hmi'); return { text: h.textContent.replace(/\s+/g, ' '), pv: u.plc.word('I:1.1'), pos: u.sim.tvPos, n: (u.sim.ticHist || []).length }; });
+      await p.screenshot({ path: path.join(OUT, 'tic-hmi.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(500);
+      await p.evaluate(() => { const r = document.querySelector('#cabview [data-p="aout:0"]'); if (r) r.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }); await p.waitForTimeout(400);
+      fixed.cab = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'tic-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'aout:0')); await p.waitForTimeout(600);
+      fixed.prints = await p.evaluate(() => document.querySelector('#prints').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'tic-prints.png') });
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!fixed || !(fixed.pv > 3.3 && fixed.pv < 4.7) || !(fixed.pos > 0.1 && fixed.pos < 0.8) || !/E = PV − SP/.test(fixed.text) || !/Mode ?Auto/.test(fixed.text) || /Drink warm/.test(fixed.text.split('Alarm history')[0])) notes.push('the fixed loop: ' + JSON.stringify(fixed && { pv: fixed.pv, pos: fixed.pos, n: fixed.n, text: (fixed.text.match(/TIC-101: the drink.{0,240}/) || [''])[0] }));
+    if (fixed && (!/Slot 4 5069-OF4/.test(fixed.cab || '') || !/Local:4:O\.Ch00 TV101, analog output/.test(fixed.cab || '') || !/\d+\.\d\d mA/.test(fixed.cab || ''))) notes.push('the OF4 in the panel: ' + (fixed.cab || '').slice(0, 300));
+    if (fixed && (!/5069-OF4 SLOT 4/.test(fixed.prints || '') || !/POSITIONER, AIR TO OPEN/.test(fixed.prints || '') || !/TV-101 valve positioner/.test(fixed.prints || ''))) notes.push('the prints: ' + (fixed.prints || '').slice(0, 300));
+    await step('tic: clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  tic        TIC-101: UCP-1 wired with the OF4; the start-up engineer's loop lets the drink go to ${warm ? warm.drink.toFixed(0) : '?'} °C (the faceplate, "Drink warm"); WO-7811 fails the wrong way with its timeline, the answer passes and holds ${fixed ? fixed.pv.toFixed(2) : '?'} °C; the PID's Action row, the live trend, the OF4 in the panel and the prints${notes.length ? ' -- ' + notes.join(' / ') : ''}${errs.length > e0 ? ' -- errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // Part 5a, your own program (progs.js): a capper you built has "Your own program" first in its terminal; a blank project
   // fails as empty; the starter rungs pass the basics but not the job (with a timeline); the answer passes and goes in service

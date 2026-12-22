@@ -735,8 +735,75 @@ The terminal (main.js `renderWO`): a note (runs its maker's program until yours 
 Download and test, Start a blank project, Add starter rungs, Load your last program (when one is kept) and Back to the
 maker's program (while yours is in service). At boot a toast says which programs a rebuild took out of service.
 
-Not in 5a: UCP-1's own program and the heat exchanger's PID loop (5b), the drives, VB1 and RIO1 by their network tags and
-the connection fault bits (5c), naming your own tags.
+Not in 5a: TIC-101, the heat exchanger's PID loop on UCP-1 (5b), UCP-1's own program and what your programs do when a
+network connection drops (5c), the drives started and sped over EtherNet/IP (5d), naming your own tags.
+
+### TIC-101, UCP-1's drink temperature loop (Part 5b)
+
+Once the product piping with its heat exchanger and the temperature transmitter after it is in service, UCP-1 drives the
+exchanger's ice-water valve TV-1xx itself (`js/util.js`, DOM-free). `planFrom` adds to UCP-1's plan
+`ao = [{ addr: 'O:1.0', tag: 'TV101', dev: 'TV-101', src: { k: 'tv', id: hx } }]` (a 5069-OF4 in slot 4, channel 0,
+`Local:4:O.Ch00.Data`, 0-100 % = 4-20 mA) and `tic = { tag: 'TIC101', name: 'TIC-101', hx, tv, tt, pv: <TT's I:1.x>,
+cv: 'O:1.0', sp, kp, ki }`; `ioOf` lists TV101, and `pl.key` gets the output (so a UCP-1 panel wired before 5b goes out of
+service: main.js says so once, `UTIL.ofNew(f)`, `save.of5b`). `TIC = { sp: 4.0, lo: 2.0, hi: 6.0, kp: 40, ki: 2, stroke: 6 }`:
+QA's setpoint and spec, the integrator's tuning (Ki = Kp / 20, an integral time of 20 s) and the actuator's full stroke in s.
+
+**The PID's control action** (`plc.js`): `o.ca` set gives E = PV - SP (Studio 5000's .CA bit 1, a cooling valve), unset
+E = SP - PV (bit 0, the default, a heater). The ladder editor's PID form has an Action row (`data-ca` 0/1), the rung box
+shows `E  PV − SP` or `E  SP − PV`, and `describe()` says it. The integrator's program ends with the loop:
+`XIC FILLER_RUN → PID TV101, PV TT101, SP 4.0, Kp 40, Ki 2, E = PV − SP` (rung false: the output 0, the valve shuts).
+
+**In the hall** (`Cell.step`): TV-1xx's positioner follows the card's output (after your panel's wiring: main.js routes
+`m.plc.AO` through `PANEL.ao(m, AO)` when `m.panel`) at `1 / TIC.stroke` per second; no signal or `flt.tvWire` shuts it
+(air to open). The first step calls `rt.ticStart(hx, TIC.sp)`: the valve's position and the drink as if the loop had held
+4.0 °C. `rt.setTv(id, pos)` marks the valve as UCP-1's (`rt.tvAuto(id)`): the hand presses (`tvStep`, the pipe planner,
+the hall) are refused with a toast. The Cell keeps `ticHist` (a sample a second for 4 minutes: PV, the PID's output, the
+valve %) for the HMI faceplate. With a TIC, UCP-1's HMI also alarms "Drink cold" under 2.0 °C while the filler runs.
+
+**The thermowell** (`piping.js`): every temperature transmitter reads the drink through a first-order lag
+`HEAT.sensor = 8` s (`tSens`), which with the exchanger's 20 s and the valve's stroke is what makes too much gain swing.
+
+**What UCP-1 starts with**: `startProg(m, s)` = the integrator's program with TIC-1xx as its start-up engineer left it
+(`ticStarter`: E = SP - PV, Kp 40, Ki 0) until you have closed WO-7811 once, then the integrator's. `sync` uses it when
+UCP-1's I/O list is new. With the start-up engineer's loop the valve stays shut and the drink goes to the tank's 18 °C
+("Drink warm" on UCP-1's HMI, foam at the filler).
+
+**QA's work order** `ticWO` (`id 'WO-U2'`, WO-7811, "TIC-101: keep the drink cold", `starter` = the start-up engineer's
+loop, `answer` = the integrator's program, `test: { kind: 'loop' }`). main.js runs `UTIL.loopRun(save.factory, prog,
+{ trace, panel: m.panel })`:
+
+- `LOOP = { seconds: 300, from: 60, stop: [120, 160], warm: [190, 230, 2.5], last: 250, band: 0.5, swings: 3 }`: five
+  minutes of your real piping (`PIPE.runtime`), the filler filling at the job's pace, stopped from 2:00 to 2:40, the ice
+  water warming from 1.0 to 2.5 °C from 3:10 to 3:50; UCP-1's Cell and PLC at 10 ms.
+- Lines: the drink at the filler inside QA's 2-6 °C for 95 % of the filling time after the first minute; TT-1xx settled
+  within 0.5 °C of 4.0 over the last 50 s; the valve swinging end to end (under 20 % to over 80 %) 3 times at most. Each
+  line has `loop: 'O:1.0'`, so the terminal points at the PID rung.
+- Why it didn't settle, in this order: no PID writes the valve; the PID's PV is not the TT's tag; the setpoint is not 4.0;
+  the output is high but the valve stays shut (no current reaches the positioner: the wiring); the valve open with the
+  drink too cold or shut with it too warm (the wrong action); wide open and still warm (the exchanger's limit); off the
+  setpoint with Ki 0 (the offset); still on its way (too little gain); swinging (the integral too fast when Kp / Ki is
+  under 10 s, else too much gain).
+- The timeline (`trace.runs[0]`) records UCP-1's tags. Its first check (the drink in QA's band) keeps its value while the
+  filler is stopped, so a loop that lets the drink go warm is marked where the drink first went out, not where the filler
+  starts again.
+
+**The OF4 on your panel** (`panel.js`): `devicesOf` gives each O:1.x an `aout` device (wires `+` and `-`), `terminals`
+adds AO0/AR0..AO3/AR3, the suggested drawing lands TV101:+ on AOk and TV101:- on ARk (k = its channel), the bill of
+materials adds the 5069-OF4 ($980), and the I/O checkout forces each channel to 50 %: "Ch00 forced to 50 %: 12.00 mA
+through TV-101's positioner". Swapped wires and the wrong channel fail with what is wrong. `ao(m, AO)` routes the card's
+outputs through your wiring, `aoOn(m, d)` gives the channel a positioner's loop is closed on (or -1), `maOf(pct)` the mA.
+The panel planner draws the OF4 card, the AO terminal group and a side section on the card; the cabinet shows slot 4 under
+the IF8 with each channel's mA (probe `aout:k`: what the program writes, the loop current, the valve); the prints' sheet 3
+draws the output loop under the OB16's rows (and `info('aout:k')`).
+
+**The faceplate** (`hmi.js ticFace`): on UCP-1's HMI, PV, SP, the output (% and mA), the valve, the mode (Auto while the
+filler runs) and the tuning (Kp, Ki, the action), then two 4-minute trends: TT-1xx against the setpoint and QA's band, and
+what the PID writes against where the valve is. UCP-1's HUD readout adds a TIC-1xx row (the valve's opening and the
+output).
+
+Tests: run-all group `loop5b` (`plc-factory-tests/loop-checks.js`, 5 checks, about 30 s) and the browser part `tic`.
+
+Not in 5b: UCP-1's own program (5c), cascade, feed-forward or derivative, manual mode on the faceplate, the ice-water plant.
 
 ## Game loop
 

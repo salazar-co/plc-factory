@@ -37,7 +37,7 @@
   const WIRE_A = { F2: 4, F3: 7 };    // what each fuse protects: the 22 AWG sensor cordsets, the 18 AWG output wiring
   const SPARE = 1.25;                 // size the supply and fuses for everything that can be on at once, plus 25%
   const MAKER = { psu: 'p50', f2: 2, f3: 4 };
-  const PRICE = { box: 1450, cpu: 4200, ib16: 390, ob16: 480, if8: 1050, fuse: 24, tb: 2.1, cord: 28, cable: 9 };
+  const PRICE = { box: 1450, cpu: 4200, ib16: 390, ob16: 480, if8: 1050, of4: 980, fuse: 24, tb: 2.1, cord: 28, cable: 9 };
   const CPU = 'CompactLogix 5380 controller 5069-L320ER';
   const CARDS = [['Slot 1', '5069-IB16', '16 sinking inputs, 24 V DC'], ['Slot 2', '5069-OB16', '16 sourcing outputs, 24 V DC, 0.5 A each'], ['Slot 3', '5069-IF8', '8 analog inputs, set up per channel']];
 
@@ -50,6 +50,8 @@
   // ---------- The devices on the maker's I/O list, and the wires each brings to the panel ----------
   const COLOR = { brown: '#8a5a2b', blue: '#2f6fd0', black: '#222', red: '#c62828', dc: '#1f4fa8', ret: '#9db7e8' };
   function wiresOf(d) {
+    // (Part 5b) a valve positioner on the OF4: the card drives the loop current out of its + terminal and back on its return
+    if (d.aout) return [{ k: '+', name: '+ (signal in)', c: COLOR.red, ok: 'AO' + d.ch }, { k: '-', name: '− (signal return)', c: COLOR.black, ok: 'AR' + d.ch }];
     if (d.analog) return [{ k: '+', name: '+ (loop supply)', c: COLOR.red, ok: '24' }, { k: '-', name: '− (loop out)', c: COLOR.black, ok: 'AI' + d.ch }];
     if (d.isIn) {
       if (d.three) return [{ k: 'p', name: 'brown (+24 V)', c: COLOR.brown, ok: '24' }, { k: 'n', name: 'blue (0 V)', c: COLOR.blue, ok: '0' }, { k: 'o', name: 'black (signal)', c: COLOR.black, ok: 'X' + d.term }];
@@ -63,6 +65,7 @@
   function what(d) {
     if (d.what0) return d.what0; // (Part 4f) UCP-1's points say what they are
     if (d.analog) return 'Weight transmitter, 2-wire 4-20 mA loop';
+    if (d.aout) return 'Valve positioner, 4-20 mA input';
     if (d.net) return d.isIn ? `Plugged into ${d.net} (your network): no wire to this card` : `Its valve is on ${d.net} now (your network): nothing on this terminal`;
     if (d.hmi) return 'Set from the HMI over the network: no wire';
     if (d.none) return 'Nothing on your build does this job: nothing to wire';
@@ -86,16 +89,23 @@
       const ch = +a.split('.')[1], x = m.io[a];
       out.push({ analog: true, isIn: true, addr: a, ch, tag: x.tag, desc: x.desc, dev: x.dev || 'WT' + (ch + 1), kind: 'ai', what0: x.what || null, zero: x.zero || null, zeroText: x.zeroText || null });
     }
+    // (Part 5b) the analog outputs (O:1.x, a 5069-OF4 in slot 4): UCP-1's ice-water valve positioner
+    for (const a of Object.keys(m.io || {}).filter(a => /^O:1\.\d+$/.test(a))) {
+      const ch = +a.split('.')[1], x = m.io[a];
+      out.push({ aout: true, isIn: false, addr: a, ch, tag: x.tag, desc: x.desc, dev: x.dev || 'AO' + ch, kind: 'ao', what0: x.what || null });
+    }
     for (const d of out) { d.wl = d.hmi || d.none ? [] : wiresOf(d); d.what = what(d); }
     return out;
   }
   // The terminals on this panel: +24 V and 0 V (a row each), X1-n (prewired to its card point), the IF8's inputs
   function terminals(devs) {
     const t = [{ id: '24', name: '+24 V', note: 'wire 200, after F2' }, { id: '0', name: '0 V', note: 'DC common' }], x = [];
-    for (const d of devs) if (!d.analog) x.push(d.hmi ? { id: 'X' + d.term, n: d.term, name: 'X1-' + d.term, note: 'spare', spare: true } : { id: 'X' + d.term, n: d.term, name: 'X1-' + d.term, note: `${ptOf(d.addr)} ${d.tag}`, isIn: d.isIn, addr: d.addr, tag: d.tag, none: !!d.none });
+    for (const d of devs) if (!d.analog && !d.aout) x.push(d.hmi ? { id: 'X' + d.term, n: d.term, name: 'X1-' + d.term, note: 'spare', spare: true } : { id: 'X' + d.term, n: d.term, name: 'X1-' + d.term, note: `${ptOf(d.addr)} ${d.tag}`, isIn: d.isIn, addr: d.addr, tag: d.tag, none: !!d.none });
     x.sort((a, b) => a.n - b.n);
     const ai = devs.some(d => d.analog) ? [0, 1, 2, 3, 4, 5, 6, 7].map(k => ({ id: 'AI' + k, name: 'AI' + k, note: 'IF8 Ch' + pad2(k) + ' in', ai: k })) : [];
-    return t.concat(x, ai);
+    // (Part 5b) the OF4's channels: each a current out (+) and its return (−)
+    const ao = devs.some(d => d.aout) ? [0, 1, 2, 3].flatMap(k => [{ id: 'AO' + k, name: 'AO' + k, note: 'OF4 Ch' + pad2(k) + ' out (+)', ao: k }, { id: 'AR' + k, name: 'AR' + k, note: 'OF4 Ch' + pad2(k) + ' return (−)', ar: k }]) : [];
+    return t.concat(x, ai, ao);
   }
   const termName = (id, devs) => { if (!id) return 'nowhere'; const t = terminals(devs).find(x => x.id === id); return t ? (t.id === '24' || t.id === '0' ? `a ${t.name} terminal` : `${t.name} (${t.note})`) : id; };
 
@@ -109,9 +119,10 @@
 
   // ---------- The panel you build (saved per machine type) ----------
   //   { v: 1, type, psu: 'p50', f2: 2, f3: 4, ai: { 0: 'mA' }, dev: { PE_FILL: 'pnp', STOP_PB: 'nc' }, w: { 'PE_FILL:o': 'X3' } }
+  // (UCP-1's TV-1xx positioner, Part 5b: its wires on 'AOk' and 'ARk', the OF4's channel k; the channels are 4-20 mA)
   // psu, f2, f3 null until you pick them; dev: a sensor's output (pnp | npn), a pushbutton's contact block (no | nc);
   // w: where each wire is landed ('24', '0', 'Xn', 'AIk'), or missing (not landed).
-  const TERM_RE = /^(24|0|X\d{1,2}|AI[0-7])$/;
+  const TERM_RE = /^(24|0|X\d{1,2}|AI[0-7]|AO[0-3]|AR[0-3])$/;
   // every tag a machine of this type can have, whatever head it has (Part 4b: an inline filler's FILL1..FILL4, IN_GATE...)
   function tagsOf(type) {
     if (isUtil(type)) return { has: t => /^[A-Z][A-Z0-9_]{0,23}$/.test(t) }; // UCP-1's tags follow what is piped
@@ -160,7 +171,7 @@
     const parts = [];
     for (const d of devs) {
       if (d.analog) { f2 += 0.02; parts.push([d.dev, 0.02, 'F2']); continue; }
-      if (d.hmi || d.none) continue;
+      if (d.hmi || d.none || d.aout) continue;
       if (d.isIn) { const a = V_NOM / R.rin + (d.three ? V_NOM / R.sensor : 0); f2 += a; }
       else { const a = V_NOM / (LR[d.kind] || 1000); f3 += a; parts.push([d.dev, a, 'F3']); }
     }
@@ -218,7 +229,7 @@
     // build ("none") keeps its terminal and passes its signal straight through, as the maker's panel does.
     const loopOf = {}, pass = [];
     for (const d of devs) {
-      if (d.analog) continue;
+      if (d.analog || d.aout) continue;
       if (d.hmi) { loops.push({ isIn: true, k: d.k, d, hmi: true }); continue; }
       const L = d.line, n = d.term, a = d.addr, lp = { isIn: d.isIn, k: d.k, d, els: [], three: !!d.three };
       const add = e => { lp.els.push(e.id); return e; };
@@ -249,7 +260,7 @@
       return N(`${d.line}:${wk}~`, `${d.dev} ${wn} wire, its loose end${t && /^AI/.test(t) ? ' (on ' + t + ', an analog input)' : ''}`, 'field');
     };
     for (const d of devs) {
-      if (d.analog || d.hmi || d.none) continue;
+      if (d.analog || d.aout || d.hmi || d.none) continue;
       const lp = loopOf[d.tag], L = d.line, add = e => { lp.els.push(e.id); return e; }, wn = k => d.wl.find(x => x.k === k).name.split(' (')[0].split(',')[0];
       const dv = d.dev + (d.ext ? ` (in the ${d.ext})` : '');
       if (d.isIn) {
@@ -466,11 +477,33 @@
     return out;
   }
 
+  // (Part 5b) The analog output loop: the OF4 channel's current goes out of AOk, through the positioner's + to −, and back
+  // on ARk. Returns what each positioner gets, by its own channel (O:1.ch), in % of 4-20 mA: 0 with no loop.
+  function ao(m, AO) {
+    const sys = m.panel, out = [0, 0, 0, 0]; if (!sys) return (AO || out).slice(0, 4);
+    for (const d of devicesOf(m)) if (d.aout) {
+      const p = sys.w[d.tag + ':+'], q = sys.w[d.tag + ':-'];
+      if (!/^AO[0-3]$/.test(p || '') || q !== 'AR' + p.slice(2)) continue;
+      out[d.ch] = Math.max(0, Math.min(100, +(AO || [])[+p.slice(2)] || 0));
+    }
+    return out;
+  }
+  const maOf = pct => 4 + 0.16 * pct;
+  // (Part 5b) the output card channel a positioner's loop is closed on (+ on AOk and − on ARk), or -1. The
+  // integrator's panel is wired by the drawing.
+  function aoOn(m, d) {
+    const sys = m.panel; if (!sys) return d.ch;
+    const p = sys.w[d.tag + ':+'], q = sys.w[d.tag + ':-'];
+    return /^AO[0-3]$/.test(p || '') && q === 'AR' + p.slice(2) ? +p.slice(2) : -1;
+  }
+
   // ---------- Why a device misbehaves: its wires and parts against the maker's drawing ----------
   function diag(sys, d, devs) {
     const why = [], get = k => sys.w[d.tag + ':' + k], wn = w => w.name.split(' (')[0].split(',')[0];
     if (d.three && get('p') === '0' && get('n') === '24') why.push(`${d.dev}'s brown and blue wires are swapped: the sensor gets its supply the wrong way round and stays dead.`);
     else if (d.analog && get('+') && get('-') && get('+') === 'AI' + d.ch && get('-') === '24') why.push(`${d.dev}'s two wires are the wrong way round: no current can flow round the loop (0 mA).`);
+    else if (d.aout && get('+') && get('-') && /^AR/.test(get('+')) && /^AO/.test(get('-'))) why.push(`${d.dev}'s two wires are the wrong way round: the positioner only passes current from + to −, so it gets 0 mA and the valve stays shut (air to open).`);
+    else if (d.aout && /^AO[0-3]$/.test(get('+') || '') && /^AR[0-3]$/.test(get('-') || '') && get('+').slice(2) !== get('-').slice(2)) why.push(`${d.dev}'s + is on ${get('+')} but its − on ${get('-')}: a channel's current only comes back on its own return, so no loop is made.`);
     else if (d.led && get('a') === '0' && get('b') === 'X' + d.term) why.push(`${d.dev}'s two wires are the wrong way round: an LED segment only lights with + on its X1 terminal.`);
     else for (const w of d.wl) {
       const t = get(w.k);
@@ -503,12 +536,12 @@
   }
   function checkout(f, type, sys) {
     sys = normSys(sys, type);
-    const m = machineFor(f, type, sys), N = net(m), devs = N.devs, D = devs.filter(d => !d.analog && !d.hmi && !d.none);
+    const m = machineFor(f, type, sys), N = net(m), devs = N.devs, D = devs.filter(d => !d.analog && !d.aout && !d.hmi && !d.none);
     const ins = D.filter(d => d.isIn), outs = D.filter(d => !d.isIn), zero = new Array(16).fill(false);
     const rest = new Array(16).fill(false); for (const d of ins) rest[d.k] = restRaw(d);
     const blownNow = () => { const e = W().elec(m); return e.f2 ? 'F2' : e.f3 ? 'F3' : null; };
     const run = (raw, cmd, n) => { let bits, dv; for (let i = 0; i < n; i++) { bits = inputs(m, raw, 0.01); dv = outputs(m, cmd, 0.01); } return { bits, dv, last: pst(m).last }; };
-    const tags = {}; for (const d of devs) if (!d.analog) tags[d.k + (d.isIn ? 'i' : 'o')] = d;
+    const tags = {}; for (const d of devs) if (!d.analog && !d.aout) tags[d.k + (d.isIn ? 'i' : 'o')] = d;
     const nameIn = k => { const d = tags[k + 'i']; return d ? `${d.tag} (Pt${pad2(k)})` : `spare input Pt${pad2(k)}`; };
     const nameOut = k => { const d = tags[k + 'o']; return d ? `${d.dev} (${d.tag})` : `spare output Pt${pad2(k)}`; };
     const res = { rows: [], power: null, pass: false, vMin: V_NOM };
@@ -594,6 +627,18 @@
       if (!row.ok) row.why = diag(sys, d, devs);
       res.rows.push(row);
     }
+    // (Part 5b) each valve positioner: its channel at 50 % should put 12 mA through it, and the valve half open
+    for (const d of devs.filter(x => x.aout)) {
+      const cmd = [0, 0, 0, 0]; cmd[d.ch] = 50;
+      const got = ao(m, cmd), row = { tag: d.tag, dev: d.dev, isIn: false, op: `Ch${pad2(d.ch)} forced to 50 %`, why: [] };
+      const p = sys.w[d.tag + ':+'], q = sys.w[d.tag + ':-'], on = /^AO[0-3]$/.test(p || '') && q === 'AR' + p.slice(2) ? +p.slice(2) : null;
+      row.ok = Math.abs(got[d.ch] - 50) < 0.01;
+      row.text = row.ok ? `Ch${pad2(d.ch)} forced to 50 %: ${maOf(50).toFixed(2)} mA through ${d.dev}'s positioner, the valve strokes to half open.`
+        : on !== null && on !== d.ch ? `Ch${pad2(d.ch)} forced to 50 %: ${d.dev}'s positioner is on Ch${pad2(on)}, which sits at ${maOf(0).toFixed(2)} mA, so the valve stays shut.`
+          : `Ch${pad2(d.ch)} forced to 50 %: ${d.dev}'s positioner gets 0 mA (no loop), and the valve stays shut.`;
+      if (!row.ok) row.why = diag(sys, d, devs);
+      res.rows.push(row);
+    }
     res.vMin = pst(m).vMin;
     res.pass = res.power.ok && res.rows.every(r => r.ok === true);
     return res;
@@ -602,7 +647,7 @@
   function shortWhy(sys, devs, F, raw, cmd) {
     const why = [];
     for (const d of devs) {
-      if (d.analog) continue;
+      if (d.analog || d.aout) continue;
       const g = k => sys.w[d.tag + ':' + k];
       if (d.isIn && !d.three && d.wl.length) { const a = g('p'), b = g('o'); if ((a === '24' && b === '0') || (a === '0' && b === '24')) why.push(`${d.dev}'s two wires are on +24 V and 0 V: ${d.pb ? 'its contact' : 'the contact'} joins them straight together${d.pb && restRaw(d) !== (choiceOf(sys, d) === 'no') ? ' when it closes' : ''}.`); }
       if (d.isIn && d.three) { const o = g('o'); if (o === '24' || o === '0') why.push(`${d.dev}'s black (output) wire is on ${o === '24' ? '+24 V' : '0 V'}: it shorts the sensor's output.`); }
@@ -641,10 +686,11 @@
   // ---------- Price list ----------
   function bom(f, type, sys) {
     sys = normSys(sys, type);
-    const devs = devsFor(f, type), lines = [], ana = devs.some(d => d.analog);
+    const devs = devsFor(f, type), lines = [], ana = devs.some(d => d.analog), aout = devs.some(d => d.aout);
     const nT = terminals(devs).filter(t => /^X/.test(t.id)).length + 8;
     lines.push(['Enclosure, backplate, DIN rail and wire duct', PRICE.box], [CPU, PRICE.cpu], ['5069-IB16 input card', PRICE.ib16], ['5069-OB16 output card', PRICE.ob16]);
     if (ana) lines.push(['5069-IF8 analog input card', PRICE.if8]);
+    if (aout) lines.push(['5069-OF4 analog output card', PRICE.of4]);
     if (sys.psu) lines.push([PSU[sys.psu].name, PSU[sys.psu].price]);
     if (sys.f2) lines.push([`F2 ${fmtA(sys.f2)} fuse and holder`, PRICE.fuse]);
     if (sys.f3) lines.push([`F3 ${fmtA(sys.f3)} fuse and holder`, PRICE.fuse]);
@@ -715,7 +761,7 @@
   }
 
   const PANEL = { PSU, PSU_IDS, FUSES, BASE_A, WIRE_A, SPARE, MAKER, CARDS, CPU, PRICE, COLOR, ptOf, money, fmtA, TYPES, isUtil,
-    wiresOf, devicesOf, terminals, termName, machineFor, devsFor, normSys, empty, keyOf, choiceOf, aiCfg, suggest, loadsOf, checks,
+    wiresOf, devicesOf, terminals, termName, machineFor, devsFor, normSys, empty, keyOf, choiceOf, aiCfg, suggest, loadsOf, checks, ao, aoOn, maOf,
     net, inputs, outputs, ai, pst, diag, restRaw, opRaw, opText, checkout, commission, benchMachine, benchNotes, bom,
     normSave, ioKey, draft, hasDraft, setDraft, clearDraft, installed, testKey, testOf, saveTest, inService, sameAsDraft, install, uninstall, row, attach };
   if (root.PLCF) root.PLCF.PANEL = PANEL;

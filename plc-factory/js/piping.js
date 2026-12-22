@@ -49,21 +49,21 @@
   // and CO2 only stays in cold drink, so above 6 °C it foams out of the bottle. Plate packs cooled by ice water from the
   // plant's ice bank, counterflow. UA kW/K; dp: bar at 1 L/s, drink side and water side; L: frame length (local x).
   const HX = {
-    phe15: { name: 'Plate heat exchanger PHE-15', spec: '15 plates, 0.9 m²', UA: 4.0, dp: 0.60, dpw: 0.45, L: 0.55, san: true, price: 5200,
+    phe15: { name: 'Plate heat exchanger PHE-15', spec: '15 plates, 0.9 m²', hold: 1.2, UA: 4.0, dp: 0.60, dpw: 0.45, L: 0.55, san: true, price: 5200,
       teaches: 'Gasketed plates in a frame: undo the tie bars and the pack opens for cleaning and inspection. The smallest pack: cheap, but the drink leaves warmer and it loses the most pressure.' },
-    phe25: { name: 'Plate heat exchanger PHE-25', spec: '25 plates, 1.6 m²', UA: 7.2, dp: 0.32, dpw: 0.25, L: 0.75, san: true, price: 6900,
+    phe25: { name: 'Plate heat exchanger PHE-25', spec: '25 plates, 1.6 m²', hold: 2.1, UA: 7.2, dp: 0.32, dpw: 0.25, L: 0.75, san: true, price: 6900,
       teaches: 'Gasketed plates in a frame. More plates means more area: the drink gets closer to the ice water\'s temperature and the flow splits over more channels, so it loses less pressure.' },
-    phe41: { name: 'Plate heat exchanger PHE-41', spec: '41 plates, 2.8 m²', UA: 12.6, dp: 0.18, dpw: 0.14, L: 1.0, san: true, price: 9600,
+    phe41: { name: 'Plate heat exchanger PHE-41', spec: '41 plates, 2.8 m²', hold: 3.6, UA: 12.6, dp: 0.18, dpw: 0.14, L: 1.0, san: true, price: 9600,
       teaches: 'A big gasketed pack: room for a faster line, and the drink leaves within a degree or two of the ice water.' },
     phe61: { name: 'Plate heat exchanger PHE-61', spec: '61 plates, 4.2 m²', UA: 18.8, dp: 0.11, dpw: 0.09, L: 1.3, san: true, price: 12800,
       teaches: 'For the fastest lines: a filler with 4 fill valves draws about 4 L/s. The pressure lost in a pack goes with the square of the flow, so 4 times the flow loses 16 times the pressure in a small one.' },
     bphe30: { name: 'Brazed plate heat exchanger BPHE-30', spec: '30 plates, 1.4 m², brazed', UA: 6.4, dp: 0.38, dpw: 0.30, L: 0.3, san: false, price: 1450,
       teaches: 'Cheap and compact: the plates are brazed together into one block. It can\'t be opened to clean or inspect, so drink would spoil in it: fine for water or glycol, not for product.' } };
-  const HX_TEXT = 'Comes with its ice-water hook-up: two isolation valves and a temperature control valve (TV) on the supply, with a positioner you set by hand until Part 5\'s PID loop drives it from the temperature transmitter.';
+  const HX_TEXT = 'Comes with its ice-water hook-up: two isolation valves and a temperature control valve (TV) on the supply, with a positioner you set by hand. Once UCP-1 is in service its loop TIC-1xx drives it from the temperature transmitter after the exchanger.';
   // The drink, the hall and the ice water (°C, bar). The control valve on the ice-water supply: equal percentage, Kv 6.3,
   // rangeability 30. cp: kW/K for each L/s. tauBare: seconds for bare 1½ in tube full of drink to warm most of the way to
   // the hall (scaled by size); insulated 8 times slower. lag, mean: the exchanger's outlet lag and its flow average, s.
-  const HEAT = { tank: 18, room: 24, ice: 1.0, cold: 6, sup: 2.8, ret: 0.8, kv: 6.3, range: 30, cpP: 3.99, cpW: 4.19, tauBare: 3300, insul: 8, lag: 20, mean: 15, margin: 0.1 };
+  const HEAT = { tank: 18, room: 24, ice: 1.0, cold: 6, sup: 2.8, ret: 0.8, kv: 6.3, range: 30, cpP: 3.99, cpW: 4.19, tauBare: 3300, insul: 8, lag: 20, flush: 5, mean: 15, margin: 0.1, sensor: 8 };
   const INSUL = 26; // $ a metre of insulation (closed-cell, with a jacket), for 1½ in tube
   // Pumps. fam: cf = centrifugal family (H = w^2 H0 - a w q - b q^2, q in m3/h), pd = positive displacement (q m3/h at full
   // speed, slip = the share it loses at 10 bar), aodd = air-operated diaphragm (q7 m3/h at 6.9 bar air into no pressure).
@@ -111,7 +111,7 @@
     airop: { cat: 'valve', name: 'Air-operated on/off valve (sanitary)', K: 2.5, auto: true, san: true, rated: 10, price: 1450, tag: 'XV',
       teaches: 'A seat valve that air opens on a PLC output, with a switch top that tells the PLC open or closed. Not a lockout point: a signal can open it. Its pilot and switch top go to UCP-1, the utilities panel (Wire the machines); until UCP-1 is in service it is held open on its manual override.' },
     control: { cat: 'valve', name: 'Control valve, 4–20 mA (sanitary)', K: 6, ch: 'eq', auto: true, set: true, san: true, rated: 10, price: 4200, tag: 'FV',
-      teaches: 'Goes to a position from a 4–20 mA signal, and its positioner reports where it is. Until a PID loop drives it (Part 5) you set the positioner by hand.' },
+      teaches: 'Goes to a position from a 4–20 mA signal, and its positioner reports where it is. In the product line you set its positioner by hand (the heat exchanger\'s TV is the one UCP-1\'s loop drives).' },
     relief: { cat: 'valve', name: 'Pressure relief valve (sanitary)', relief: true, san: true, rated: 10, price: 850, tag: 'PSV',
       teaches: 'Opens above its set pressure and sends the flow back to the tank or a drain. A positive displacement pump needs one. Put in backwards, it never opens.' },
     mixproof: { cat: 'valve', name: 'Mix-proof valve (double seat)', K: 4, auto: true, san: true, rated: 10, price: 6800, tag: 'XV',
@@ -607,14 +607,15 @@
   // The ice-water side's pressure in the plates: the return plus the plates' own loss (the valve upstream takes the rest)
   const waterP = (d, tv) => HEAT.ret + d.dpw * Math.pow(iceFlow(d, tv) / 3.6, 2);
   // Settled: what the exchanger does with a mean drink flow qL (L/s) and its valve at tv. Counterflow effectiveness-NTU.
-  function hxSteady(d, qL, tv, tIn) {
-    tIn = tIn === undefined ? HEAT.tank : tIn;
+  // ice: the ice water's supply temperature (HEAT.ice unless the loop test warms it)
+  function hxSteady(d, qL, tv, tIn, ice) {
+    tIn = tIn === undefined ? HEAT.tank : tIn; ice = ice === undefined ? HEAT.ice : ice;
     const qw = iceFlow(d, tv) / 3.6, Cp = Math.max(0, qL) * HEAT.cpP, Cw = qw * HEAT.cpW;
-    if (Cw < 1e-9) return { out: tIn, wOut: HEAT.ice, kw: 0, qw: 0, e: 0 };       // no ice water: no cooling
-    if (Cp < 1e-9) return { out: HEAT.ice, wOut: HEAT.ice, kw: 0, qw, e: 1 };      // drink standing in the plates goes to the ice water
+    if (Cw < 1e-9) return { out: tIn, wOut: ice, kw: 0, qw: 0, e: 0 };       // no ice water: no cooling
+    if (Cp < 1e-9) return { out: ice, wOut: ice, kw: 0, qw, e: 1 };      // drink standing in the plates goes to the ice water
     const Cmin = Math.min(Cp, Cw), Cr = Cmin / Math.max(Cp, Cw), N = d.UA / Cmin, x = Math.exp(-N * (1 - Cr));
-    const e = Math.abs(1 - Cr) < 1e-6 ? N / (1 + N) : (1 - x) / (1 - Cr * x), kw = e * Cmin * (tIn - HEAT.ice);
-    return { out: tIn - kw / Cp, wOut: HEAT.ice + kw / Cw, kw, qw, e };
+    const e = Math.abs(1 - Cr) < 1e-6 ? N / (1 + N) : (1 - x) / (1 - Cr * x), kw = e * Cmin * (tIn - ice);
+    return { out: tIn - kw / Cp, wOut: ice + kw / Cw, kw, qw, e };
   }
   const tvOf = (e, st) => (st && st.tv && st.tv[e.id] !== undefined ? st.tv[e.id] : e.set && e.set.tv !== undefined ? e.set.tv : TV_DEF);
   // how fast a pipe full of drink warms toward the hall (s): bigger tube holds more drink for its skin; insulation slows it
@@ -661,8 +662,11 @@
   function heatStep(th, path, tv, dt, qFill, qHx) {
     if (!path || !path.l) { th.tF = th.tHx = HEAT.tank; return th; }
     th.q += (Math.abs(qHx) - th.q) * Math.min(1, dt / HEAT.mean);
-    const s = hxSteady(path.l.def, th.q, tv); th.kw = s.kw; th.qw = s.qw; th.wOut = s.wOut;
-    th.tHx += (s.out - th.tHx) * Math.min(1, dt / HEAT.lag);
+    const s = hxSteady(path.l.def, th.q, tv, undefined, th.ice); th.kw = s.kw; th.qw = s.qw; th.wOut = s.wOut;
+    // the drink standing in the plates: ice water flowing chills it (HEAT.lag); with the ice water shut only fresh drink
+    // pushing through moves it (its flow over the plates' hold-up); with neither it stays where it is
+    const rate = s.qw > 1e-6 ? 1 / HEAT.lag : Math.min(1 / HEAT.flush, Math.abs(qHx) / path.l.def.hold);
+    th.tHx += (s.out - th.tHx) * Math.min(1, dt * rate);
     // what goes into the pipe: the exchanger's drink, mixed with any that went round it straight from the tank
     const share = qFill > 1e-6 ? Math.min(1, Math.abs(qHx) / qFill) : 1, tIn = HEAT.tank + (th.tHx - HEAT.tank) * share;
     const Vl = path.V * 1000, a = Vl > 1e-6 ? Math.max(0, qFill) / Vl : 0, b = 1 / path.tau;
@@ -768,7 +772,7 @@
       const tts = []; sys.runs.forEach(r => r.parts.forEach(p => { if (p.kind === 'tt') tts.push(p.id); }));
       const after = tts.filter(id => { const pn = net.partNode[id]; return pn && hp.frac[pn.at] !== undefined; });
       add('temp', after.length, `${after[0]} after ${hp.l.id} shows the drink's temperature on its way to the filler`,
-        `Add a temperature transmitter after ${hp.l.id}${tts.length ? ` (${list(tts)} ${tts.length > 1 ? 'are' : 'is'} before it, where the drink is still warm)` : ''}: without it nobody can see what goes to the filler, and Part 5's PID loop has nothing to work from`);
+        `Add a temperature transmitter after ${hp.l.id}${tts.length ? ` (${list(tts)} ${tts.length > 1 ? 'are' : 'is'} before it, where the drink is still warm)` : ''}: without it nobody can see what goes to the filler, and UCP-1's loop TIC-1xx has nothing to work from`);
     }
     return { checks: out, ok: out.every(c => c.ok), ready: out.filter(c => ['pieces', 'ends', 'path'].includes(c.id)).every(c => c.ok), bad, g, net, sys, conn, hp };
   }
@@ -924,8 +928,8 @@
       if (tv <= 0.001 || kwRun < 0.5) { /* nothing more to say until the ice water flows */ }
       else if (sizes.length > 1) {
         const tOf = m => { const fsz = m / 1000 / Math.max(1e-6, qF / nv), cy = Math.max(nv * 900 / (ctx.rate || 480), fsz + 1.0); return hxSteady(d, qX * fsz / cy, tv).out; };
-        heatNotes.push(`With ${tvTag} where it is, 500 mL bottles get ${fC(tOf(500))} drink and 1 L bottles ${fC(tOf(1000))}: a valve set by hand can't follow the load (Part 5's PID loop moves it to hold the temperature)`);
-      } else heatNotes.push(`At half the pace (a slow start-up) the drink would come out at ${fC(hxSteady(d, mean / 2, tv).out)}: a valve set by hand can't follow the load (Part 5's PID loop moves it to hold the temperature)`);
+        heatNotes.push(`With ${tvTag} where it is, 500 mL bottles get ${fC(tOf(500))} drink and 1 L bottles ${fC(tOf(1000))}: a valve set by hand can't follow the load (UCP-1's loop TIC-1xx moves it to hold the temperature)`);
+      } else heatNotes.push(`At half the pace (a slow start-up) the drink would come out at ${fC(hxSteady(d, mean / 2, tv).out)}: a valve set by hand can't follow the load (UCP-1's loop TIC-1xx moves it to hold the temperature)`);
       res.heat = { id: e.id, trace, tRun, tAfter, mean, tv, kw: kwRun, cold: HEAT.cold, stop: [300, 900] };
       res.tRun = tRun; res.tAfter = tAfter;
     }
@@ -1127,6 +1131,7 @@
     // (Part 3c) the drink's temperature: it starts settled as if the line had been running at the job's pace
     const hp = heatPath(sys, net), hxE = hp && hp.l ? hp.l.eq : null, tvNow = () => (hxE ? tvOf(hxE, st) : 0);
     let th = heatState(hp, tvNow(), 0);
+    const tSens = {}; // (Part 5b) what each temperature transmitter reads (it lags the drink)
     if (hxE) {
       const nv = ctx.valves || 1, s0 = { run: {}, level: Object.assign({}, st.level), fill: nv, cav: {} }; sys.eq.forEach(e => { if (e.kind === 'pump') s0.run[e.id] = true; });
       const o = hydraulics(net, s0, 20), qO = Math.max(0, o.Q[fillK]) * 1000, qX = Math.abs(o.Q[hp.k]) * 1000, kg = Math.max(...(ctx.sizes || [1000])) / 1000;
@@ -1150,6 +1155,8 @@
         if (dirty || since > 0.5) { const el = since; sol = hydraulics(net, st, dirty ? 6 : 2); dirty = false; since = 0; for (const id in st.level) lastLv[id] = st.level[id]; rt.watch(el); rt.drainQ = drainFlow(); }
         // the drink's temperature, and what a relief line dumps down a floor drain (the sump takes it, Part 3c)
         heatStep(th, hp, tvNow(), dt, open ? Math.max(0, sol.Q[fillK]) * 1000 : 0, hp && hp.l ? Math.abs(sol.Q[hp.k]) * 1000 : 0);
+        // (Part 5b) a temperature transmitter's RTD sits in a thermowell: it follows the drink HEAT.sensor seconds behind
+        for (const id in tSens) tSens[id] += (tempAt(hp, th, net.partNode[id].at) - tSens[id]) * Math.min(1, dt / HEAT.sensor);
         rt.toDrain += rt.drainQ * dt * 1000;
         // the tanks drain through their outlets and fill from returns
         for (const e of sys.eq) if (e.kind === 'tank') {
@@ -1191,7 +1198,21 @@
       gush() { return gushShare(th.tF); },
       // the heat exchanger's ice-water valve: its position now, and a press in the hall (10% more, round to shut after wide open)
       tv(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); return e ? tvOf(e, st) : null; },
-      tvStep(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e) return null; const v = tvOf(e, st); st.tv[id] = v >= 0.999 ? 0 : Math.min(1, Math.round((v + 0.1) * 10) / 10); return st.tv[id]; },
+      tvStep(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e || rt.tvAuto(id)) return null; const v = tvOf(e, st); st.tv[id] = v >= 0.999 ? 0 : Math.min(1, Math.round((v + 0.1) * 10) / 10); return st.tv[id]; },
+      // (Part 5b) UCP-1's TIC loop moves the valve through its positioner (pos 0 shut .. 1 open); the hand setting waits
+      setTv(id, pos) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e) return null; rt.ctl = rt.ctl || { run: {} }; (rt.ctl.tv = rt.ctl.tv || {})[id] = true; st.tv[id] = Math.max(0, Math.min(1, pos)); return st.tv[id]; },
+      tvAuto(id) { return !!(rt.ctl && rt.ctl.tv && rt.ctl.tv[id]); },
+      // (Part 5b) when UCP-1 takes the valve over, the drink starts where its loop holds it (sp, °C, at the running flow):
+      // the valve's position for that, and the exchanger, the pipe and the transmitters as if it had run there
+      ticStart(id, sp) {
+        const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e || !hp || !hp.l || hp.l.eq !== e) return e ? tvOf(e, st) : null;
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 30; k++) { const mid = (lo + hi) / 2; if (hxSteady(hp.l.def, th.q, mid, undefined, th.ice).out > sp) lo = mid; else hi = mid; }
+        const ice = th.ice; st.tv[id] = Math.round((lo + hi) / 2 * 1000) / 1000;
+        th = heatState(hp, st.tv[id], th.q); if (ice !== undefined) th.ice = ice;
+        for (const k in tSens) delete tSens[k];
+        return st.tv[id];
+      },
       valveOpen(id) { const l = net.links.find(x => x.id === id); return l ? openOf(l, st) : 0; },
       // (Part 4f) an automated valve on UCP-1 goes where its solenoid sends it (pos 0 shut .. 1 open), off its manual override
       setValve(id, pos) {
@@ -1215,7 +1236,7 @@
           if (d.reads === 'p') { const p = pAt(net, sol.H, pn.at); return { p, text: fbar(Math.max(0, p)), on: part.kind === 'ps' ? p >= (part.set || 0.5) : undefined }; }
           if (d.reads === 'dp') { const nx = nextNode(net, pn); const dp = nx >= 0 ? (sol.H[pn.at] - sol.H[nx]) / BAR : 0; return { p: dp, text: fbar(dp) }; }
           if (d.reads === 'q' || d.meter) { const q = flowAt(net, sol, pn.at, pn.run); return { q, text: flowText(Math.abs(q)), on: Math.abs(q) > 0.05e-3 }; }
-          if (d.reads === 't') { const t = tempAt(hp, th, pn.at); return { t, text: fC(t) }; }
+          if (d.reads === 't') { const t = tSens[id] !== undefined ? tSens[id] : (tSens[id] = tempAt(hp, th, pn.at)); return { t, text: fC(t) }; }
           if (d.cat === 'valve' || d.cat === 'inline') { const k = net.links.findIndex(l => l.id === id); const q = k >= 0 ? sol.Q[k] : 0; return { q, open: k >= 0 ? (net.links[k].type === 'valve' ? openOf(net.links[k], st) : sol.status[k] === 'open' ? 1 : 0) : 0, text: d.meter ? flowText(Math.abs(q)) : '' }; }
         }
         const e = sys.eq.find(o => o.id === id);

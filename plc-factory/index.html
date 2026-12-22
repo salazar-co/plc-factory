@@ -435,6 +435,13 @@ body.building #hud,body.building .misc{visibility:hidden}
 .hm-soft{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:14px}.hm-soft .sp{flex:1}
 .hm-soft button{min-height:44px}.hm-start{background:#1f9d4c!important;color:#fff!important}.hm-stop{background:#d42020!important;color:#fff!important}.hm-reset{background:#2a6edb!important;color:#fff!important}
 .hm-note{font-size:12.5px;color:#9fb0bd}
+/* (step 6 Part 5b) TIC-101's faceplate on UCP-1's HMI */
+.hm-tic{display:grid;grid-template-columns:minmax(200px,270px) 1fr;gap:12px;align-items:start}
+@media (max-width:700px){.hm-tic{grid-template-columns:1fr}}
+.hm-tic-tr{width:100%;height:auto;display:block;background:#0f151b;border:1px solid #33414d;border-radius:6px;margin-bottom:6px}
+.hm-keys{display:flex;flex-wrap:wrap;gap:4px 14px;margin:2px 0 4px;font-size:12.5px;color:#c9d6e0}
+.hm-key{display:inline-flex;align-items:center;gap:6px}.hm-key i{width:16px;height:3px;border-radius:2px;display:inline-block}
+.hm-key i.sp{background:none;border-top:2px dashed #c9d6e0;height:0}.hm-key i.band{height:10px;background:#6fe39a;opacity:.3}
 .hm-sf{margin:6px 0 2px;font-size:13px;padding:4px 8px;border-radius:6px;border-left:4px solid #1f9d4c;background:#16261c}.hm-sf.bad{border-left-color:#d42020;background:#2a1717}
 body.hmiopen #hud,body.hmiopen .misc{visibility:hidden}
 @media (max-height:520px){.hm-bar{padding:4px 10px}.hm-body{padding:6px 10px 16px}.hm-tile{width:150px}}

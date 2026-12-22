@@ -107,7 +107,7 @@
         <div class="hm-cols">${(plc.mode === 'RUN' ? P.UTIL.hmiRows(m) : [['Controller', [['Mode', plc.mode === 'FAULT' ? 'Faulted' : 'PROG: nothing runs in Auto', 'bad']]]]).map(grp).join('')}
         <div><h3>Inputs</h3>${ins.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div>
         <div><h3>Outputs</h3>${outs.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div></div>
-        <h3>Alarm history</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
+        ${ticFace(m)}<h3>Alarm history</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
     } else {
       const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out();
       const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
@@ -120,6 +120,41 @@
         ${trend(m)}<h3>Alarms</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
     }
     if (html !== box._last) { box.innerHTML = html; box._last = html; }
+  }
+  // (step 6 Part 5b) TIC-1xx's faceplate on UCP-1's HMI: the loop's numbers, then its last 4 minutes: the drink against
+  // its setpoint and QA's band, and what the PID writes against where the valve is
+  const TIC_C = { pv: '#338ced', cv: '#e76624', pos: '#00a888' };
+  function ticFace(m) {
+    const t = m.util && m.util.tic, U = P.UTIL; if (!t || !U) return '';
+    const plc = m.plc, s = m.sim, on = m.loto.power && plc.mode === 'RUN', run = on && !!plc.I[+m.util.filler.split('/')[1]];
+    const pid = ((plc.program && plc.program.rungs) || []).map(r => r.out).find(o => o && o.op === 'PID' && o.addr === t.cv) || null;
+    const pv = on ? +plc.word(t.pv) : NaN, cv = on && plc.AO ? +plc.AO[+t.cv.split('.')[1]] || 0 : 0, pos = s.tvPos === undefined ? NaN : s.tvPos * 100;
+    const sp = pid ? +pid.pre || 0 : U.TIC.sp, f1 = v => (Number.isFinite(v) ? v.toFixed(1) : '---'), tv = t.tv.replace('-', ''), tt = t.tt.replace('-', '');
+    const rows = [[`PV: ${t.tt}`, f1(pv) + ' °C', !on ? '' : pv > U.TIC.hi || pv < U.TIC.lo ? 'bad' : Math.abs(pv - sp) > 0.5 ? 'warm' : 'ok'], ['SP', pid ? f1(sp) + ' °C' : 'No PID'],
+      [`Output: ${tv}`, `${f1(cv)} % (${on ? (4 + 0.16 * cv).toFixed(1) : '0.0'} mA)`], [`${t.tv} valve`, Number.isFinite(pos) ? Math.round(pos) + ' % open' : '---'],
+      ['Mode', !on ? 'Off: PLC not running' : !pid ? `No PID writes ${tv}` : run ? 'Auto' : 'Off: the filler is stopped', !on || !pid ? 'bad' : run ? 'ok' : ''],
+      ['Tuning', pid ? `Kp ${+pid.kp || 0}, Ki ${+pid.ki || 0} /s, E = ${pid.ca ? 'PV − SP' : 'SP − PV'}` : '---']];
+    return `<h3>${esc(t.name)}: the drink's temperature loop</h3><div class="hm-tic"><dl class="hm-ro">${rows.map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl>
+      <div>${ticCharts(s.ticHist || [], sp, U.TIC, t)}</div></div>
+      <p class="hm-note">Tune ${esc(t.name)} in UCP-1's terminal (the PID rung), with ${esc(tt)} and ${esc(tv)} on the live trend. QA's spec is ${U.TIC.lo} to ${U.TIC.hi} °C at the filler.</p>`;
+  }
+  function ticCharts(h, sp, Q, t) {
+    const W = 600, H = 92, L = 34, R = 8, T = 8, n = 240, x = i => (L + (W - L - R) * (n - 1 - (h.length - 1 - i)) / (n - 1)).toFixed(1);
+    const line = (vals, y, col) => { const pts = vals.map((v, i) => (Number.isFinite(v) ? `${x(i)},${y(v)}` : null)).filter(Boolean); return pts.length > 1 ? `<polyline points="${pts.join(' ')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/>` : ''; };
+    const pvs = h.map(r => r[0]).filter(Number.isFinite), hi = Math.max(8, Math.ceil(Math.max(sp + 2, ...pvs, 0) / 2) * 2), y1 = v => (T + (H - T) * (1 - Math.max(0, Math.min(hi, v)) / hi)).toFixed(1);
+    const ticks = []; for (let v = 0; v <= hi; v += hi > 12 ? 4 : 2) ticks.push(v);
+    const grid = (vs, y, unit) => vs.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#26323c" stroke-width="1"/><text x="${L - 5}" y="${+y(v) + 4}" text-anchor="end" fill="#9fb8cc" font-size="11">${v}${unit}</text>`).join('');
+    const xl = `<text x="${L}" y="${H + 14}" fill="#9fb8cc" font-size="11">4 min ago</text><text x="${W - R}" y="${H + 14}" text-anchor="end" fill="#9fb8cc" font-size="11">now</text>`;
+    const c1 = `<svg class="hm-tic-tr" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="${esc(t.tt)} over the last 4 minutes against the setpoint">
+      <rect x="${L}" y="${y1(Q.hi)}" width="${W - L - R}" height="${(+y1(Q.lo) - +y1(Q.hi)).toFixed(1)}" fill="#6fe39a" fill-opacity="0.08"/>${grid(ticks, y1, '°')}
+      <line x1="${L}" x2="${W - R}" y1="${y1(sp)}" y2="${y1(sp)}" stroke="#c9d6e0" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${W - R - 4}" y="${+y1(sp) - 5}" text-anchor="end" fill="#c9d6e0" font-size="11">SP ${sp.toFixed(1)} °C</text>
+      ${line(h.map(r => r[0]), y1, TIC_C.pv)}${xl}</svg>`;
+    const y2 = v => (T + (H - T) * (1 - Math.max(0, Math.min(100, v)) / 100)).toFixed(1);
+    const c2 = `<svg class="hm-tic-tr" viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="What ${esc(t.name)} writes to ${esc(t.tv)} and where the valve is, over the last 4 minutes">${grid([0, 50, 100], y2, '%')}
+      ${line(h.map(r => r[1]), y2, TIC_C.cv)}${line(h.map(r => r[2]), y2, TIC_C.pos)}${xl}</svg>`;
+    const key = (c, txt) => `<span class="hm-key"><i style="background:${c}"></i>${esc(txt)}</span>`;
+    return `<p class="hm-keys">${key(TIC_C.pv, t.tt + ' drink, °C')}<span class="hm-key"><i class="sp"></i>Setpoint</span><span class="hm-key"><i class="band"></i>QA's ${Q.lo}-${Q.hi} °C</span></p>${c1}
+      <p class="hm-keys">${key(TIC_C.cv, 'Output, what ' + t.name + ' writes')}${key(TIC_C.pos, t.tv + ' valve position')}</p>${c2}`;
   }
   el.addEventListener('click', e => { const b = e.target.closest('[data-mach]'); if (b) { view = G().byId(b.dataset.mach); frame(); live(); } });
   // Recipe / changeover (bottling: one bottle size at a time)

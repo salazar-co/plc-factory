@@ -433,6 +433,8 @@
       return;
     }
     if (k === 'tv') {
+      // (Part 5b) with UCP-1's TIC loop on it, the valve follows the loop's output through its positioner
+      if (rt.tvAuto && rt.tvAuto(id)) { g.toast(`TV-${id.slice(2)} follows TIC-${id.slice(2)} on UCP-1 now: its positioner is at ${Math.round(rt.tv(id) * 100)}%. The loop's faceplate is on UCP-1's HMI.`); return; }
       const v = rt.tvStep(id); if (v === null) return;
       const e = rt.sys.eq.find(o => o.id === id), qw = PI.iceFlow(PI.HX[e.model], v) / 3.6, tag = 'TV-' + id.slice(2), T = rt.drinkT();
       g.toast(v <= 0.001 ? `${tag} shut: no ice water goes through ${id} now, and the drink will warm up (${T.toFixed(1)} °C at the filler now).`

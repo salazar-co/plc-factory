@@ -30,10 +30,12 @@
   const AIR_OPEN = 4.0;   // bar: an air-operated valve's actuator needs about this much to lift its spring
   const AODD_MIN = 2.0;   // bar: a diaphragm pump stalls below this
   const TMR = { fts: 3000, dry: 5000, valve: 5000 };
+  // (Part 5b) the heat exchanger's loop: QA's drink spec at the filler, the integrator's tuning, the valve's actuator
+  const TIC = { sp: 4.0, lo: 2.0, hi: 6.0, kp: 40, ki: 2, stroke: 6 }; // the integrator's tuning: Ki = Kp / 20 (an integral time of 20 s)
   const FT_MIN = 0.05;    // L/s: a flow meter reading under this is "no flow" for the dry-run trip
   // The HMI's alarms. Low air matches the plant's own warning: the filter-regulators are set at 5.5 bar and need about
   // 0.3 bar more coming in, so under 5.8 bar at the header the machines are about to run short (they want 5.0 at least)
-  const AL = { air: 5.8, warm: 6.0, lo: 3.6, hi: 20.5, on: 1.0, settle: 3.0 };
+  const AL = { air: 5.8, warm: 6.0, cold: 2.0, lo: 3.6, hi: 20.5, on: 1.0, settle: 3.0 }; // cold: QA's low limit, with a TIC (Part 5b)
   const RANGE = { pt: [0, 10, 'bar'], dpt: [0, 2, 'bar'], tt: [0, 50, '°C'], ft: [0, 5, 'L/s'], lt: [0, 100, '%'], apt: [0, 10, 'bar'] };
   const PRICE = { cr: 38, lp: 85 };
   // its 120 V feed: a circuit in the lighting panel LP-1 (left of MSB-1), and its own breaker CB1 in the panel
@@ -179,6 +181,16 @@
       else if (p.kind === 'mag' || p.kind === 'coriolis') { const a = addAI(t, `Flow meter ${p.id} on ${at}, L/s`, p.id, (p.kind === 'mag' ? 'Magnetic' : 'Coriolis') + ' flow meter, passive 4-20 mA output', RANGE.ft, { k: 'q', id: p.id }); if (a) fts[p.id] = a; }
     }
     if (c.air) for (const r of c.air.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt') addAI(tagOf(p.id), `Air header pressure transmitter ${p.id}, bar`, p.id, 'Pressure transmitter, 2-wire 4-20 mA loop', RANGE.apt, { k: 'ap', id: p.id });
+    // (Part 5b) the heat exchanger's ice-water valve: a positioner on a 4-20 mA output (a 5069-OF4 in slot 4), and the
+    // loop TIC on the drink's temperature transmitter (the first one there is)
+    const ao = []; let tic = null;
+    const hxE = sys.eq.find(x => x.kind === 'hx'), tt = ai.find(x => x.src.k === 't');
+    if (hxE && tt) {
+      const n = numOf(hxE.id);
+      ao.push({ addr: 'O:1.0', tag: 'TV' + n, desc: `TV-${n}, the ice-water valve on ${hxE.id}: 4-20 mA to its positioner, 0 % shut to 100 % open (air to open)`, dev: 'TV-' + n,
+        what: `Valve positioner on TV-${n}, 2-wire 4-20 mA input (the output card drives the loop current)`, src: { k: 'tv', id: hxE.id } });
+      tic = { tag: 'TIC' + n, name: 'TIC-' + n, n, hx: hxE.id, tv: 'TV-' + n, tt: tt.dev, pv: tt.addr, cv: 'O:1.0', sp: TIC.sp, kp: TIC.kp, ki: TIC.ki };
+    }
 
     // each motor pump's protection: the low-level switch of a tank that feeds it (a run permissive), and for the dry-run
     // trip, what tells running dry from waiting: a pressure switch on its discharge, else a pressure transmitter there
@@ -204,9 +216,9 @@
       if (tmr < N_T) { p.fts = { bit: 'B3:0/' + b++, tmr: 'T4:' + tmr++ }; }
       if (p.dry && tmr < N_T) { p.dryT = { bit: 'B3:0/' + b++, tmr: 'T4:' + tmr++ }; } else if (p.dry) delete p.dry;
     }
-    const pl = { ins, outs, ai, left, pumps, xvs, svs, tanks, sws, comps, cp, bits, tmrs, reset: 'I:0/' + RESET_PT, filler: 'I:0/0' };
+    const pl = { ins, outs, ai, ao, tic, left, pumps, xvs, svs, tanks, sws, comps, cp, bits, tmrs, reset: 'I:0/' + RESET_PT, filler: 'I:0/0' };
     pl.key = JSON.stringify([ins.map(x => x.tag + x.addr), outs.map(x => x.tag + x.addr), ai.map(x => x.tag + x.addr + x.range.join()),
-      pumps.map(p => [p.id, p.lsl || '', p.dry ? p.dry.addr : '']), xvs.map(v => v.id)]);
+      pumps.map(p => [p.id, p.lsl || '', p.dry ? p.dry.addr : '']), xvs.map(v => v.id)].concat(ao.length ? [ao.map(x => x.tag + x.addr + x.src.id)] : []));
     return pl;
   }
 
@@ -216,6 +228,7 @@
     if (!pl) return io;
     for (const x of pl.ins.concat(pl.outs)) io[x.addr] = { tag: x.tag, desc: x.desc, cls: x.cls };
     for (const x of pl.ai) io[x.addr] = { tag: x.tag, desc: x.desc, dev: x.dev, what: x.what, zero: 'Loop test at 4 mA', zeroText: 'its 4 mA zero', range: x.range };
+    for (const x of pl.ao || []) io[x.addr] = { tag: x.tag, desc: x.desc, dev: x.dev, what: x.what, ao: true };
     const B = pl.bits, T = pl.tmrs;
     if (B.open) io[B.open] = { tag: 'VALVES_OPEN', desc: 'Every air-operated valve reports open (its switch top)' };
     if (B.vflt) io[B.vflt] = { tag: 'VALVE_FLT', desc: 'Valve fault: a valve was not where it was sent for 5 s (latched until RESET)' };
@@ -274,6 +287,9 @@
         R.push(otu(`RESET on the HMI, or ${p.id}'s switch out of Auto, clears its dry-run trip`, [[c('XIC', RS)], [c('XIO', p.auto)]], p.dryT.bit, [[0, 0], [0, 1]]));
       }
     }
+    // (Part 5b) the drink's temperature: a PI loop on the transmitter, TV-1xx on the output card, while the filler runs.
+    // A cooling valve has to open more when the drink is warmer than the setpoint: E = PV - SP (the PID's .CA bit set)
+    if (pl.tic) { const t = pl.tic; R.push(rung(`${t.name}: hold the drink at ${t.sp.toFixed(1)} °C while the filler runs. ${t.tv} cools: more open when the drink is warm, so E = PV - SP`, [[c('XIC', FR)]], { op: 'PID', addr: t.cv, src: t.pv, pre: t.sp, kp: t.kp, ki: t.ki, ca: 1 })); }
     return { version: 1, rungs: R };
   }
 
@@ -435,6 +451,88 @@
     if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.slice(); }
     return run;
   }
+  // ---------- (Part 5b) The loop test: TIC-1xx on your real product piping ----------
+  // Five minutes of the line: the filler fills at the job's pace, stops for 40 s at 2:00 and starts again; from 3:10 the
+  // ice water warms from 1.0 to 2.5 °C over 40 s (the ice builder falling behind). UCP-1 runs prog (the integrator's if
+  // none). Checks: the drink at the filler inside QA's 2-6 °C for 95 % of the filling time after the first minute,
+  // settled within 0.5 °C of the setpoint over the last 50 s, and the valve not swinging end to end (no more than 3).
+  const LOOP = { seconds: 300, from: 60, stop: [120, 160], warm: [190, 230, 2.5], last: 250, band: 0.5, swings: 3 };
+  function loopRun(f, prog, opts) {
+    const pl = plan(f), PI = PIPE(), M = P.MK; if (!pl || !pl.tic) return null;
+    const c = ctxOf(f), rt = PI.runtime(c.pipe.sys, c.pipe.ctx), tc = pl.tic;
+    useRanges(pl);
+    const filler = { type: 'filler', lights: [false] };
+    const line = { product: rt, stations: [filler], air: { pl: { p: 6.5 }, read: () => ({ state: 'load', p: 6.5, trip: false }) }, sump: null };
+    const cell = new Cell(pl, line), plc = new P.PLC(); cell.tvPos = rt.ticStart(tc.hx, TIC.sp) || 0;
+    // your UCP-1 panel's wiring (opts.panel): TV-1xx's positioner gets what its loop is wired to
+    const PN = P.PANEL, bm = opts && opts.panel && PN ? benchMachine(pl, opts.panel) : null;
+    plc.load(prog || program(pl));
+    const TRC = opts && opts.trace && P.trace ? P.trace : null;
+    const rec = TRC ? TRC.recorder(plc, { name: `${tc.name}: the drink's temperature`, seconds: LOOP.seconds, key: TYPE }) : null;
+    // the filler: fills a bottle (its weight in grams) and indexes the next one in, at the job's pace
+    const sz = M && M.sizesOf ? M.sizesOf(f)[0] : 500, g = sz === 1000 || sz === '1000' ? 1025 : 525, nv = c.pipe.ctx.valves || 1;
+    const cy = nv * 900 / (f.rate || 480);
+    let fillG = 0, idx = 0;
+    const ice0 = PI.HEAT.ice;
+    const n = Math.round(LOOP.seconds * 100), at = { n: 0, ok: 0 }, last = { lo: Infinity, hi: -Infinity, cv: 0, pos: 0, k: 0 }, sw = { n: 0, side: 0 };
+    // bandOk: the drink in QA's band while filling; it keeps its value while the filler is stopped, so the timeline
+    // marks where the drink first went out (not where the filler started again)
+    let qw = 0, qn = 0, worst = null, bandOk = true;
+    for (let i = 0; i < n; i++) {
+      const t = i / 100, running = !(t >= LOOP.stop[0] && t < LOOP.stop[1]);
+      if (t >= LOOP.warm[0]) rt.th.ice = ice0 + (LOOP.warm[2] - ice0) * Math.min(1, (t - LOOP.warm[0]) / (LOOP.warm[1] - LOOP.warm[0]));
+      filler.lights[0] = running;
+      if (rec) rec.before(plc);
+      plc.setInputs(cell.inputs()); plc.setAnalog(LX().ai(cell));
+      plc.scan(10);
+      cell.applyOutputs(plc.O); cell.setAO(bm ? PN.ao(bm, plc.AO) : plc.AO); cell.step(0.01);
+      // a bottle under the valve fills until its weight; then the next one indexes in
+      let open = false;
+      if (running) { if (idx > 0) idx -= 0.01; else { open = true; } }
+      const gs = rt.fill(0.01, open, running);
+      if (open) { fillG += gs * 0.01; if (fillG >= g) { fillG = 0; idx = Math.max(1.0, cy - g / Math.max(1, gs)); } }
+      if (rec) rec.after(plc);
+      const tf = rt.drinkT(), pv = rt.read(tc.tt).t, pos = rt.tv(tc.hx);
+      if (t >= LOOP.from && running) { at.n++; bandOk = tf >= TIC.lo && tf <= TIC.hi; if (bandOk) at.ok++; else if (!worst || Math.abs(tf - TIC.sp) > Math.abs(worst.t - TIC.sp)) worst = { t: tf, at: t }; }
+      if (t >= LOOP.last) { last.lo = Math.min(last.lo, pv); last.hi = Math.max(last.hi, pv); last.cv += plc.AO[+tc.cv.split('.')[1]] || 0; last.pos += pos * 100; last.k++; }
+      if (t >= LOOP.from) { const side = pos <= 0.2 ? -1 : pos >= 0.8 ? 1 : 0; if (side && sw.side && side !== sw.side) sw.n++; if (side) sw.side = side; }
+      if (running) { const e = rt.read(tc.hx); if (e) { qw += e.qw || 0; qn++; } }
+      if (rec) rec.check(() => [[bandOk, '', ''], [t < LOOP.last || Math.abs(pv - TIC.sp) <= LOOP.band, '', ''], [sw.n <= LOOP.swings, '', '']]);
+    }
+    const share = at.n ? at.ok / at.n : 0, cvL = last.k ? last.cv / last.k : 0, posL = last.k ? last.pos / last.k : 0, off = Math.max(Math.abs(last.lo - TIC.sp), Math.abs(last.hi - TIC.sp));
+    const lines = [], fx = x => x.toFixed(1), mmss = x => { const q = Math.round(x); return Math.floor(q / 60) + ':' + String(q % 60).padStart(2, '0'); };
+    // the loop in the program that was tested: the PID that writes the valve's output
+    const pr = prog || program(pl), pid = ((pr && pr.rungs) || []).map(r => r.out).find(o => o && o.op === 'PID' && o.addr === tc.cv) || null;
+    lines.push({ pass: share >= 0.95, text: share >= 0.95 ? `The drink at the filler stayed between ${TIC.lo} and ${TIC.hi} °C (QA's spec) ${Math.round(share * 100)}% of the filling time after the first minute`
+      : `The drink at the filler was outside QA's ${TIC.lo}-${TIC.hi} °C for ${Math.round((1 - share) * 100)}% of the filling time after the first minute (${fx(worst.t)} °C at ${mmss(worst.at)}).` });
+    const settled = off <= LOOP.band;
+    // the integral time Kp / Ki (s): a loop on a 20 s exchanger with a thermowell wants about 20 s; under 10 s it is the
+    // integral that makes it swing
+    const ti = pid && +pid.ki > 0 ? (+pid.kp || 0) / +pid.ki : Infinity, tooFast = ti < 10;
+    let why = '';
+    if (!settled) {
+      const away = last.lo > TIC.sp + LOOP.band || last.hi < TIC.sp - LOOP.band;
+      if (!pid) why = ` No PID writes ${tc.tag.replace('TIC', 'TV')} (${tc.cv}), so ${tc.tv} stays shut and nothing cools the drink.`;
+      else if (pid.src !== tc.pv) why = ` The PID's PV is ${P.tagOf ? P.tagOf(pid.src) || pid.src : pid.src}, not ${tc.tt}'s tag: it is steering by the wrong measurement.`;
+      else if (Math.abs((+pid.pre || 0) - TIC.sp) > 0.05) why = ` The PID's setpoint is ${+pid.pre || 0} °C: QA's spec is ${fx(TIC.sp)} °C.`;
+      else if (cvL > 50 && posL < 5) why = ` ${tc.name} writes ${Math.round(cvL)}% but ${tc.tv} stays shut: no current reaches its positioner. Check its two wires on the OF4 (+ on AO, − on AR of its channel).`;
+      else if (last.hi < TIC.sp - LOOP.band && cvL > 5) why = ` ${tc.tv} stayed ${Math.round(cvL)}% open with the drink colder than the setpoint: the loop pushes the wrong way. A cooling valve has to open more when the drink is warm: E = PV - SP.`;
+      else if (last.lo > TIC.sp + LOOP.band && cvL < 1) why = ` ${tc.tv} stayed shut with the drink warmer than the setpoint: the loop pushes the wrong way. A cooling valve has to open more when the drink is warm: E = PV - SP.`;
+      else if (last.lo > TIC.sp + LOOP.band && cvL > 90) why = ` ${tc.tv} is wide open and the drink is still warm: the exchanger can't take out more (more plates, or colder ice water).`;
+      else if (away && !(+pid.ki > 0)) why = ' It settled off the setpoint: with no integral (Ki 0) a loop always keeps an offset. Add some Ki.';
+      else if (away) why = ' It is still working its way to the setpoint: too little gain. Raise Kp, then Ki.';
+      else why = ` It kept swinging around the setpoint.${tooFast ? ` The integral is too fast for the exchanger (Kp / Ki = ${fx(ti)} s): lower Ki.` : ' Too much gain for the valve and the exchanger: lower Kp.'}`;
+    }
+    lines.push({ pass: settled, text: settled ? `Settled: ${tc.tt} within ${LOOP.band} °C of ${fx(TIC.sp)} °C over the last 50 s`
+      : `Not settled: ${tc.tt} read ${fx(last.lo)} to ${fx(last.hi)} °C over the last 50 s, more than ${LOOP.band} °C off ${fx(TIC.sp)} °C.${why}` });
+    lines.push({ pass: sw.n <= LOOP.swings, text: sw.n <= LOOP.swings ? `${tc.tv} steady: ${sw.n ? `it swung end to end ${sw.n} time${sw.n > 1 ? 's' : ''}` : 'it never swung end to end'}`
+      : `${tc.tv} swung end to end ${sw.n} times: a valve that hunts like that wears out its packing and positioner.${tooFast ? ` The integral is too fast for the exchanger (Kp / Ki = ${fx(ti)} s): lower Ki.` : ' Too much gain: lower Kp.'}` });
+    for (const l of lines) l.loop = tc.cv; // main.js points at the PID rung that writes the valve
+    const pass = lines.every(l => l.pass);
+    const run = { name: `${tc.name}: the drink's temperature`, pass, lines, why: [], seconds: LOOP.seconds, ice: qn ? qw / qn : 0, share, swings: sw.n, settled: [last.lo, last.hi] };
+    if (rec) { const k = lines.findIndex(l => !l.pass); run.trace = { runs: [rec.end(k, k >= 0 ? lines[k].text : '')] }; }
+    return run;
+  }
   function benchMachine(pl, sys) { const PN = P.PANEL; return { id: 'pb-' + TYPE, st: TYPE, kind: 'utility', pseudo: true, io: ioOf(pl), loads: [], panel: PN.normSys(sys, TYPE), loto: { power: true } }; }
 
   // ---------- In the hall: UCP-1 runs the real utilities ----------
@@ -468,9 +566,26 @@
     inputs() { return readIns(this.pl, this.W); }
     analog() { return readAI(this.pl, this.W); }
     applyOutputs(O) { this.out = O.slice(); }
+    setAO(a) { this.ao = a ? a.slice(0, 4) : [0, 0, 0, 0]; }
     step(dt) {
       this.t += dt;
       const rt = this.pipe(); if (!rt) return;
+      // (Part 5b) TV-1xx's positioner follows the output card's 4-20 mA at the actuator's speed; no signal (a broken
+      // wire, the card off) and the spring shuts it (air to open)
+      const tc = this.pl.tic;
+      if (tc && rt.setTv) {
+        const sig = this.flt.tvWire ? 0 : Math.max(0, Math.min(100, (this.ao || [])[0] || 0)) / 100;
+        if (this.tvPos === undefined) this.tvPos = (rt.ticStart ? rt.ticStart(tc.hx, TIC.sp) : rt.tv(tc.hx)) || 0;
+        const k = dt / TIC.stroke; this.tvPos += Math.max(-k, Math.min(k, sig - this.tvPos));
+        rt.setTv(tc.hx, this.tvPos);
+        // the faceplate's trend: a sample a second for 4 minutes (PV, the output, the valve)
+        this.ticT = (this.ticT || 0) + dt;
+        if (this.ticT >= 1) {
+          this.ticT = 0; const r = rt.read(tc.tt), h = this.ticHist || (this.ticHist = []);
+          const plc = this.m && this.m.plc, cv = plc && plc.AO ? +plc.AO[+tc.cv.split('.')[1]] || 0 : (this.ao || [])[0] || 0;
+          h.push([r ? r.t : NaN, Math.max(0, Math.min(100, cv)), this.tvPos * 100]); if (h.length > 240) h.shift();
+        }
+      }
       const air = this.airP();
       rt.ctl = rt.ctl || { run: {} };
       // the pumps' Auto circuits: CR-1xx's contact (or the diaphragm pump's air solenoid)
@@ -534,7 +649,8 @@
       if (ma < AL.lo) out.push({ id: x.tag + ':lo', text: `${x.dev} signal fault: ${isNaN(ma) ? 'no' : ma.toFixed(1) + ' mA'} signal, under ${AL.lo} mA: a broken wire or a dead transmitter. Its reading can't be trusted.` });
       else if (ma > AL.hi) out.push({ id: x.tag + ':hi', text: `${x.dev} signal fault: ${ma.toFixed(1)} mA, over ${AL.hi} mA: ${x.src.k === 't' ? 'an open RTD drives it to full scale' : 'the transmitter is over its range or failed high'}.` });
       else if (x.src.k === 'ap' && v < AL.air) out.push({ id: x.tag + ':low', text: `Low air: ${x.dev} reads ${v.toFixed(1)} ${u} (alarm under ${AL.air.toFixed(1)} bar). The machines' regulators are set at 5.5 bar, so they are about to run short: check the compressors.` });
-      else if (x.src.k === 't' && v > AL.warm) out.push({ id: x.tag + ':warm', text: `Drink warm: ${x.dev} reads ${v.toFixed(1)} ${u} (alarm over ${AL.warm} °C). Warm drink foams out of the bottles: check the heat exchanger's ice water.` });
+      else if (x.src.k === 't' && v > AL.warm) out.push({ id: x.tag + ':warm', text: `Drink warm: ${x.dev} reads ${v.toFixed(1)} ${u} (alarm over ${AL.warm} °C). Warm drink foams out of the bottles: check the heat exchanger's ice water${pl.tic ? ` and ${pl.tic.name} on this HMI` : ''}.` });
+      else if (x.src.k === 't' && pl.tic && x.addr === pl.tic.pv && v < AL.cold && I(pl.filler)) out.push({ id: x.tag + ':cold', text: `Drink cold: ${x.dev} reads ${v.toFixed(1)} ${u} (QA's spec is ${AL.cold.toFixed(0)}-${AL.warm.toFixed(0)} °C). The bottles sweat before the labeler, and the ice water is wasted: check ${pl.tic.name} on this HMI.` });
     }
     return out;
   }
@@ -544,7 +660,7 @@
     const pumps = pl.pumps.map(p => p.id), xv = pl.xvs.map(v => v.id);
     return {
       id: 'WO-U1', num: 'WO-7801', from: 'The utilities integrator', title: 'UCP-1: the integrator\'s utilities program',
-      brief: `UCP-1 came with the integrator's program for the utilities as they are piped: ${pumps.length ? list(pumps) + ' run' + (pumps.length > 1 ? '' : 's') + ' in Auto with the filler' : 'no pump to run'}${xv.length ? `, after ${list(xv)} report open` : ''}. Download and test runs it on the integrator's bench: the filler starts and stops, ${pl.pumps.some(p => p.fts) ? 'a starter that doesn\'t answer trips, ' : ''}${xv.length ? 'a valve that sticks is a valve fault, ' : ''}and RESET on the HMI clears the trips. Your own programs come in Part 5.`,
+      brief: `UCP-1 came with the integrator's program for the utilities as they are piped: ${pumps.length ? list(pumps) + ' run' + (pumps.length > 1 ? '' : 's') + ' in Auto with the filler' : 'no pump to run'}${xv.length ? `, after ${list(xv)} report open` : ''}. Download and test runs it on the integrator's bench: the filler starts and stops, ${pl.pumps.some(p => p.fts) ? 'a starter that doesn\'t answer trips, ' : ''}${xv.length ? 'a valve that sticks is a valve fault, ' : ''}and RESET on the HMI clears the trips.${pl.tic ? ` ${pl.tic.name}, the drink temperature loop, is QA's job: WO-7811.` : ''} Writing UCP-1's whole program yourself comes in Part 5c.`,
       req: ['Every output off with the filler stopped', 'The valves open and the pumps start with the filler, and stop with it', 'A pump with no run signal trips in 3 s; running dry (no pressure or no flow) for 5 s trips it; a valve not where it was sent for 5 s is a valve fault', 'RESET on the HMI clears the trips'],
       learn: ['An interposing relay (CR-1xx) lets a 24 V DC PLC output switch a starter\'s 120 V AC Auto circuit: the PLC\'s output card never sees the starter\'s voltage.',
         'A switch top on an air-operated valve tells the PLC where the valve really is. Start a pump only once the valves on its way report open: a pump against a shut valve heats up, or, if it is a positive displacement pump, bursts something.',
@@ -555,11 +671,39 @@
       answer: good, starter: good, test: test(pl)
     };
   }
+  // (Part 5b) TIC-1xx as the integrator's start-up engineer left it: E = SP - PV (the wrong way for a cooling valve)
+  // and no integral. UCP-1 runs it until you fix it (WO-7811).
+  const TIC_WO = 'WO-U2';
+  function ticStarter(pl, good) {
+    const p = clone(good), r = pl.tic && p.rungs.find(x => x.out && x.out.op === 'PID' && x.out.addr === pl.tic.cv);
+    if (!r) return p;
+    r.comment = `${pl.tic.name}: hold the drink at ${pl.tic.sp.toFixed(1)} °C while the filler runs (start-up settings)`;
+    r.out.kp = 40; r.out.ki = 0; delete r.out.ca;
+    return p;
+  }
+  function ticWO(pl, good) {
+    const t = pl.tic;
+    return {
+      id: TIC_WO, num: 'WO-7811', from: 'QA', title: `${t.name}: keep the drink cold`,
+      brief: `QA wants the drink at the filler at ${TIC.sp.toFixed(1)} °C, in spec from ${TIC.lo} to ${TIC.hi} °C: warmer and it foams out of the bottles, colder and the bottles sweat before the labeler and the ice water is wasted. ${t.tv} on ${t.hx}'s ice water used to be set by hand. Now UCP-1 drives it from ${t.tt} with ${t.name}, a PID loop out through the 5069-OF4 in slot 4, but the integrator's start-up engineer left the loop half done. Watch it on the live trend, fix the PID and tune it. The test runs five minutes of the line: the filler stops for 40 s, and the ice water warms from 1.0 to 2.5 °C.`,
+      req: [`${t.tt} settles within ${LOOP.band} °C of ${TIC.sp.toFixed(1)} °C`, `The drink at the filler stays between ${TIC.lo} and ${TIC.hi} °C for 95% of the filling time after the first minute, through the filler stop and the ice water warming`, `${t.tv} doesn't hunt from end to end (${LOOP.swings} swings at most)`],
+      learn: [`${t.tv} is air to open: its positioner turns the 4-20 mA from the card into air on the actuator, 4 mA shut and 20 mA wide open. With no signal or no air its spring shuts it, so a broken wire warms the drink instead of freezing the pipe.`,
+        'The control action: Studio 5000\'s PID picks it with the .CA bit, E = SP - PV or E = PV - SP. It follows what the output does to the process: opening a heating valve raises the temperature (E = SP - PV), opening a cooling valve lowers it (E = PV - SP). The wrong one runs to an end and stays there.',
+        'Proportional alone always leaves an offset: it takes some error to hold the valve open. The integral (Ki, per second like the PID\'s .KI) keeps moving the output while any error is left, until there is none.',
+        `The integral time is Kp / Ki seconds. A good first try is the process's own time: ${t.tt} answers a valve change in about 20 s (the exchanger, then its thermowell), so Ki = Kp / 20. Much faster and the loop swings; much slower and it takes minutes to come back after a stop.`,
+        `Tune it with the trend: put ${t.tt.replace('-', '')} (the PV) and ${t.tv.replace('-', '')} (the output) on the live trend, make a change (a filler stop is a good one) and watch. An overshoot that dies out in a swing or two is right; a valve that keeps hunting has too much gain.`],
+      hints: [`Put ${t.tt.replace('-', '')} and ${t.tv.replace('-', '')} on the live trend (the terminal's Trends tab, Live) with the line running. When the drink gets colder, which way does ${t.tv.replace('-', '')} go?`,
+        `In the PID box, the Action row: for a cooling valve it is E = PV - SP.`,
+        'With the action right the drink settles a little warm and stays there: the offset proportional alone leaves. Give it some Ki: Kp / 20 is a good start.'],
+      answer: good, starter: ticStarter(pl, good), test: { kind: 'loop' }
+    };
+  }
   function machine(pl, line) {
     useRanges(pl);
     const io = ioOf(pl), good = program(pl), sim = new Cell(pl, line);
     const Sim = function () { return new Bench(pl); };
-    const m = { id: ID, kind: 'utility', st: TYPE, name: NAME, short: SHORT, origin: [SPOT.cx, SPOT.z0], rot: 0, io, wos: [wo(pl, good)], init: [], good, loads: [], sim, Sim, line, air: false, util: pl, ukey: pl.key };
+    const wos = [wo(pl, good)].concat(pl.tic ? [ticWO(pl, good)] : []);
+    const m = { id: ID, kind: 'utility', st: TYPE, name: NAME, short: SHORT, origin: [SPOT.cx, SPOT.z0], rot: 0, io, wos, init: [], good, loads: [], sim, Sim, line, air: false, util: pl, ukey: pl.key };
     sim.m = m;
     return m;
   }
@@ -573,13 +717,21 @@
     const m = machine(pl, host.sim.line); M.push(m);
     return m;
   }
+  // (Part 5b) what UCP-1 runs when its I/O list is new: the integrator's program, with TIC-1xx as its start-up engineer
+  // left it until you have fixed it once (WO-7811)
+  function startProg(m, s) { const w = m.util && m.util.tic && m.wos.find(x => x.id === TIC_WO); return w && !(s && s.done && s.done[TIC_WO]) ? w.starter : m.good; }
+  // (Part 5b) main.js boot: a UCP-1 panel you wired before TV-1xx's positioner joined its I/O list (it is out of service)
+  function ofNew(f) {
+    const PN = P.PANEL, pu = f && f.panels && f.panels[TYPE]; if (!PN || !pu || !pu.installed || PN.inService(f, TYPE)) return false;
+    const pl = plan(f); return !!(pl && pl.tic && !String(pu.at || '').includes(pl.tic.tv.replace('-', '') + ':'));
+  }
   // main.js: a saved program from another I/O list (the piping changed since) is replaced by the integrator's program
   // for this one, once. Returns true if it did.
   function sync(m, s) {
     if (!m || m.kind !== 'utility' || !s) return false;
     if (s.ukey === m.ukey) return false;
     const fresh = !s.ukey; s.ukey = m.ukey;
-    s.draft = clone(m.good); s.plcProg = clone(m.good);
+    const p = startProg(m, s); s.draft = clone(p); s.plcProg = clone(p);
     return !fresh;
   }
 
@@ -610,6 +762,8 @@
     }
     for (const v of pl.xvs.concat(pl.svs)) { const p = s.pos[v.id] || 0; rows.push([v.id, p >= 0.98 ? 'Open' : p <= 0.02 ? 'Shut' : 'Moving']); }
     if (plc) for (const x of pl.ai.slice(0, 4)) rows.push([x.dev, `${LX().fmt(+plc.AI[pt(x.addr)] || 0, x.addr)} ${x.range[2]}`]);
+    // (Part 5b) the drink's loop: what TIC-1xx writes and where the valve is
+    if (pl.tic && plc && plc.AO) rows.push([pl.tic.name, `${pl.tic.tv} ${Math.round((s.tvPos || 0) * 100)}% open (output ${(+plc.AO[pt(pl.tic.cv)] || 0).toFixed(0)}%)`]);
     const n = (s.active || []).length;
     rows.push(['Alarms', n ? `${n} active on UCP-1's HMI` : 'None', n ? 'bad' : '']);
     return rows;
@@ -655,7 +809,7 @@
   }
 
   const UTIL = { ID, TYPE, NAME, SHORT, SPOT, STROKE, AIR_OPEN, TMR, AL, RANGE, N_IN, RESET_PT, LP,
-    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions,
+    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO, ticStarter, ticWO, startProg, ofNew,
     wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines };
   if (root.PLCF) root.PLCF.UTIL = UTIL;
   if (typeof module !== 'undefined' && module.exports) module.exports = { UTIL };

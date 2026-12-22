@@ -80,6 +80,18 @@
       return { title: `Local:3:I.Ch${String(ach).padStart(2, '0')} ${m.io['I:1.' + ach].tag}_RAW, analog input`, main: ma.toFixed(2) + ' mA', rows: [['Value the program should get', (powered() ? LX.fromMA(ma, rg[0], rg[1]).toFixed(1) : '---') + ' ' + rg[2]]],
         note: `On the drawings the transmitter is ${rg[0]} to ${rg[1]} ${rg[2]}: 4 mA = ${rg[0]} ${rg[2]}, 20 mA = ${rg[1]} ${rg[2]}.${ma < 3.6 ? ' Under 3.6 mA nothing is driving the loop: an open wire or a dead transmitter.' : ''}` };
     }
+    // (Part 5b) UCP-1's 5069-OF4: the loop current on that channel (the meter in series with the positioner)
+    const och = /^aout:\d$/.test(probe) ? +probe.slice(5) : -1;
+    if (och >= 0 && m.io['O:1.' + och]) {
+      const PN = P.PANEL, x = m.io['O:1.' + och], pct = powered() && m.plc.AO ? +m.plc.AO[och] || 0 : 0, dev = x.dev || x.tag;
+      const ds = PN ? PN.devicesOf(m).filter(d => d.aout) : [], on = ds.filter(d => PN.aoOn(m, d) === och), closed = on.length > 0 && !(m.sim.flt && m.sim.flt.tvWire);
+      const ma = closed && powered() ? (PN ? PN.maOf(pct) : 4 + 0.16 * pct) : 0, pos = m.sim.tvPos;
+      return { title: `Local:4:O.Ch${String(och).padStart(2, '0')} ${x.tag}, analog output`, main: ma.toFixed(2) + ' mA',
+        rows: [['The program writes', powered() ? pct.toFixed(1) + ' %' : '---'], [`${dev}'s valve`, pos === undefined ? '---' : Math.round(pos * 100) + ' % open']],
+        note: !powered() ? 'The main disconnect is off: the card is dead, and the positioner\'s spring holds the valve shut.'
+          : closed ? `The card drives 4 mA at 0 % and 20 mA at 100 %, so ${pct.toFixed(1)} % is ${ma.toFixed(2)} mA. The positioner opens the valve to match, at the speed its air lets it.`
+            : `No current: nothing closes the loop on this channel (a wire off, or on the wrong terminal). The OF4 flags an open wire, and with no signal the positioner's spring shuts the valve. ${dev}'s + wire goes on AO${och} and its − wire on AR${och}.` };
+    }
     if (probe === 'vfd' && m.sim.vfd) { const d = m.sim.vfd; return { title: 'VFD1 output to the motor', main: powered() ? d.hz.toFixed(1) + ' Hz' : '0.0 Hz', rows: [['Motor current', d.amps.toFixed(1) + ' A'], ['Status', d.fault ? m.sim.faultText() : d.run ? 'Running' : 'Ready']], note: d.fault === 12 ? 'F12 HW OverCurrent: the motor drew far more current than it should. Something is holding the load, or the accel time is too short.' : d.fault === 5 ? 'F5 OverVoltage: the motor pushed energy back into the drive while stopping. The decel time is too short.' : '' }; }
     if (probe === 'k1') { const on = powered() && m.sim.contactor; return { title: 'K1 contactor, motor side', main: on ? '480 V AC' : '0 V AC', rows: [['Coil (A1 to A2)', volts(outOn(0))]], note: !on && outOn(0) ? 'The coil has 24 V but the contacts are open. Check the overload.' : '' }; }
     return null;
@@ -385,9 +397,22 @@
     } else if (m.kind === 'utility') {
       // UCP-1: its IF8, one row per transmitter (tap a row to measure that loop), and the relays slot 2 drives
       const ach = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)), raw = pw ? P.lx.ai(s) : [], ma = pw && F && F.elecAI ? F.elecAI(m, raw) : raw;
+      // (Part 5b) slot 4, the 5069-OF4, when TV-1xx's positioner is on it: its rows go under the IF8's
+      const och = ach.length ? Object.keys(m.io).filter(a => /^O:1\.\d+$/.test(a)) : [], nr = ach.length + (och.length ? och.length + 1 : 0);
       if (ach.length) {
-        const rh = Math.min(16, 64 / ach.length);
-        o += R(40, 200, 200, 30 + rh * ach.length, '#3a414a') + T(140, 216, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 });
+        const rh = Math.min(16, 64 / nr);
+        o += R(40, 200, 200, 30 + rh * nr, '#3a414a') + T(140, 216, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 });
+        if (och.length) {
+          const PN = P.PANEL, ds = PN ? PN.devicesOf(m).filter(d => d.aout) : [], fs = Math.min(10, rh - 4);
+          let y = 224 + ach.length * rh;
+          o += T(140, y + rh - 4, 'Slot 4  5069-OF4', { c: '#fff', a: 'middle', w: 1, s: Math.min(12, rh - 3) }); y += rh;
+          for (const a of och) {
+            const ch = +a.split('.')[1], closed = ds.some(d => PN.aoOn(m, d) === ch) && !(s.flt && s.flt.tvWire), pct = pw && m.plc.AO ? +m.plc.AO[ch] || 0 : 0;
+            o += R(46, y, 188, rh - 2, '#2a2f35', { d: 'aout:' + ch, rx: 2 }) + T(52, y + rh - 5, `Ch${String(ch).padStart(2, '0')} ${m.io[a].tag} out`, { c: '#e8eef3', s: fs });
+            o += T(228, y + rh - 5, pw ? (closed ? PN.maOf(pct) : 0).toFixed(2) + ' mA' : '---', { c: closed || !pw ? '#7cff9a' : '#ff8a80', a: 'end', s: fs, w: 1 });
+            y += rh;
+          }
+        }
         ach.forEach((a, i) => {
           const ch = +a.split('.')[1], y = 224 + i * rh, fs = Math.min(10, rh - 4);
           o += R(46, y, 188, rh - 2, '#2a2f35', { d: 'ana:' + ch, rx: 2 }) + T(52, y + rh - 5, `Ch${String(ch).padStart(2, '0')} ${m.io[a].tag}_RAW`, { c: '#e8eef3', s: fs });
@@ -561,7 +586,7 @@
     }
     if (b.dataset.a === 'prints' && P.prints) {
       const mm = m, red = MT() ? MT().S(mm).red : null, lp = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(mm, red) : null;
-      const at = red && /^(pw|sf):/.test(String(red)) ? red : lp ? lp.d.addr : pview ? 'pw:' : sview ? 'sf:' : nview && hasNet(mm) ? 'net:' : probe && /^ana$/.test(probe) ? probe : null;
+      const at = red && /^(pw|sf):/.test(String(red)) ? red : lp ? lp.d.addr : pview ? 'pw:' : sview ? 'sf:' : nview && hasNet(mm) ? 'net:' : probe && /^(ana|aout:\d)$/.test(probe) ? probe : null;
       close(); return P.prints.open(mm, at);
     }
     render();

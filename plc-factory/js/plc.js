@@ -530,10 +530,12 @@
           break;
         }
         case 'PID': {
-          // Output (0-100 %) = Kp x error + integral; error = setpoint - PV. Rung false: loop off, output 0.
+          // Output (0-100 %) = Kp x error + integral. The control action (Studio 5000's .CA bit) sets the error:
+          // E = SP - PV (the default: more output when the PV is low, like a heater) or, with o.ca, E = PV - SP (more output
+          // when the PV is high, like a cooling valve). Rung false: loop off, output 0.
           const mm = /^O:1\.(\d+)$/.exec(o.addr); if (!mm) break;
           if (!on) { this.pidI[o.addr] = 0; this.AO[+mm[1]] = 0; break; }
-          const e = (+o.pre || 0) - this.word(o.src), kp = +o.kp || 0, ki = +o.ki || 0;
+          const sp = +o.pre || 0, pv = this.word(o.src), e = o.ca ? pv - sp : sp - pv, kp = +o.kp || 0, ki = +o.ki || 0;
           let I = (this.pidI[o.addr] || 0) + ki * e * dt / 1000; I = Math.max(-100, Math.min(100, I));
           const u = kp * e + I; if (u > 100 && e > 0 || u < 0 && e < 0) I = this.pidI[o.addr] || 0; // anti-windup
           this.pidI[o.addr] = I; this.AO[+mm[1]] = Math.round(Math.max(0, Math.min(100, kp * e + I)) * 10) / 10;

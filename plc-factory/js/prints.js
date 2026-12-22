@@ -262,8 +262,10 @@
 
   // ---------- Sheet 3: outputs ----------
   function outputSheet(m, D, hl, marks) {
-    let s = sheetFrame(m, 3, NS(m), 'PLC OUTPUTS  LOCAL SLOT 2');
-    const rows = D.O, rowH = Math.min(52, 520 / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
+    // (Part 5b) UCP-1's analog outputs (TV-1xx's positioner on the 5069-OF4 in slot 4) go under the OB16's rows
+    const aos = Object.keys(m.io).filter(a => /^O:1\.\d+$/.test(a));
+    let s = sheetFrame(m, 3, NS(m), aos.length ? 'PLC OUTPUTS  LOCAL SLOTS 2 AND 4' : 'PLC OUTPUTS  LOCAL SLOT 2');
+    const rows = D.O, rowH = Math.min(52, (aos.length ? 520 - 80 * aos.length : 520) / Math.max(1, rows.length)), y0 = 130, mx = 110, rr = 960;
     s += T(mx, 60, '+24V DC FROM PS1 (SH 1)', { s: 11, w: 1 }) + L(mx + 55, 66, mx + 55, 78) + Rc(mx + 49, 78, 12, 22, { f: '#fff' }) + T(mx + 68, 92, 'F3  ' + rat(m).f3, { s: 10 }) + L(mx + 55, 100, mx + 55, y0 - 40);
     s += TP(m, mx + 55, 72, 'F3:L', { mx: -8, ma: 'end' }) + TP(m, mx + 55, 106, '300', { mx: -8, ma: 'end' }) + TP(m, mx + 75, y0 - 40, 'VDC', { my: -6 });
     s += lineNo(y0 - 50, 300) + T(mx + 40, y0 - 46, '300', { s: 10.5, a: 'end' });
@@ -286,6 +288,16 @@
       if (ref) s += T(790, y + 15, ref, { s: 9.5 });
       s += TP(m, mx + 110, y, d.addr, { my: -9 }) + TP(m, mx + 128, y, d.addr + ':w', { my: 18 }) + TP(m, 470, y, 'X' + d.term, { r: 5, my: -12 }) + TP(m, 486, y, 'X' + d.term + ':f', { my: 18 });
       s += TP(m, 700, y, d.line + ':a', { mx: -4, my: 20, ma: 'end' }) + TP(m, 760, y, d.line + ':b', { my: 20 });
+      s += '</g>';
+    });
+    aos.forEach((a, i) => {
+      const ch = +a.split('.')[1], key = 'aout:' + ch, x = m.io[a], ay = y0 + rowH * (rows.length - 0.5) + 60 + i * 76, c2 = String(ch).padStart(2, '0');
+      s += `<g data-p="${key}" class="hot${hl === key ? ' hl' : ''}"><rect x="40" y="${ay - 34}" width="${rr - 30}" height="64" fill="${hl === key ? '#ffd54a55' : 'transparent'}"/>`;
+      if (!i) s += T(mx + 55, ay - 28, '5069-OF4  SLOT 4', { a: 'middle', w: 1, s: 11 });
+      s += lineNo(ay, 300 + rows.length + 2 + i) + T(mx - 6, ay + 4, 'Ch' + c2, { s: 12, w: 1, a: 'end' }) + Rc(mx, ay - 22, 110, 44, { f: '#eef1f4', w: 2 }) + T(mx + 8, ay - 2, `AO${ch} (+)`, { s: 10.5 }) + T(mx + 8, ay + 14, `AR${ch} (−)`, { s: 10.5 });
+      s += L(mx + 110, ay - 6, 712, ay - 6) + L(mx + 110, ay + 6, 712, ay + 6) + T(420, ay - 10, '+  4-20 mA', { s: 10, a: 'middle' });
+      s += C(730, ay, 18, { f: '#fff' }) + T(730, ay + 4, 'I/P', { a: 'middle', w: 1, s: 10 }) + T(730, ay - 24, x.dev || x.tag, { a: 'middle', w: 1, s: 12 });
+      s += T(760, ay - 2, `${x.tag}  ·  POSITIONER, AIR TO OPEN`, { s: 10.5 }) + T(760, ay + 13, '4 mA = SHUT  ·  20 mA = OPEN  ·  NO SIGNAL: SPRING SHUTS', { s: 9.5 });
       s += '</g>';
     });
     return s;
@@ -536,6 +548,11 @@
       return showSide(`<h4>${dev} ${ANA_NAME[dev.slice(0, 2)] || 'transmitter'}</h4><p>Loop powered, 4-20 mA into the analog input card, ${pt('IR:' + ch)} (tag ${esc(tag)}_RAW). Range ${rg[0]} to ${rg[1]} ${esc(rg[2])}: 4 mA is ${rg[0]} ${esc(rg[2])}, 20 mA is ${rg[1]} ${esc(rg[2])}. A broken wire reads 0 mA.</p>
         <p class="small">The PLC gets only the mA. The program scales it into ${esc(tag)} with a CPT: (${esc(tag)}_RAW - 4.0) * (${rg[1]}.0 - ${rg[0]}.0) / (20.0 - 4.0) + ${rg[0]}.0</p>${m.kind === 'utility' ? `<button data-panel="ana:${ch}">Measure it in the panel</button>` : !ch && (m.id === 'c4' || m.kind === 'wrapper') ? '<button data-panel="ana">Measure it in the panel</button>' : ''}`);
     }
+    if (/^aout:\d$/.test(addr)) {
+      const ch = +addr.split(':')[1], x = m.io['O:1.' + ch] || {}, tag = x.tag || '';
+      return showSide(`<h4>${esc(x.dev || tag)} valve positioner</h4><p>4-20 mA from the analog output card, ${pt('O:1.' + ch)} (tag ${esc(tag)}). The program writes 0 to 100 % to ${esc(tag)}, and the card drives 4 mA at 0 % (shut) up to 20 mA at 100 % (wide open). The positioner sets the valve to match, with its air.</p>
+        <p class="small">The loop goes out of AO${ch} (+), through the positioner from + to −, and back on AR${ch}. With no current (a wire off, the card dead) the positioner's spring shuts the valve.</p><button data-panel="aout:${ch}">Measure it in the panel</button>`);
+    }
     if (addr === 'psu') return showSide(`<h4>PS1 24 V DC power supply</h4><p>Feeds every input (through F2) and every output (through F3). If it is low or dead, everything goes strange at once.</p><button data-panel="psu">Measure it in the panel</button>`);
     if (!d) return showSide('');
     const np = d.net ? netPt(m, d) : null;
@@ -558,7 +575,7 @@
     const pwr = !!(at && at.startsWith('pw')), sfa = !!(at && at.startsWith('sf') && hasSF(m));
     if (sfa) { sheet = 4; sel = at === 'sf:' ? null : sfKeyAt(at); }
     else if (at && at.startsWith('net') && hasNet(m)) sheet = 5;
-    else if (at && !at.startsWith('net')) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
+    else if (at && !at.startsWith('net')) { sel = pwr ? null : at; sheet = at.startsWith('O') || at.startsWith('aout:') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (sheet === 5) showSide(''); else if (at) info(at);
   }

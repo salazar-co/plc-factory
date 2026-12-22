@@ -108,7 +108,7 @@
     ['ADD SUB MUL DIV', 'Math: Dest = Source A + - × ÷ Source B, every scan the rung is true. A DINT holds whole numbers (a REAL put into a DINT is rounded). A DIV with only whole numbers drops the fraction. Dividing by zero is a minor fault, and the destination keeps its old value.', 'Behind an ONS, ADD COUNT 1 → COUNT adds one per press.'],
     ['CPT', '“Formula” (Compute). Works out an expression with tags, numbers, + - * / and brackets, and puts the answer in the destination tag.', '(TEMP_RAW - 4.0) * (150.0 - 0.0) / (20.0 - 4.0) + 0.0 → TEMP'],
     ['Scaling', 'An analog input card (5069-IF8) reads a transmitter as a current from 4.0 to 20.0 mA. The program scales it into real units with a CPT: Scaled = (Raw - 4.0) × (High - Low) / (20.0 - 4.0) + Low. Low and High are the transmitter range from the drawings.', 'A 0 to 150 °C transmitter at 12.0 mA: (12.0 - 4.0) × 150.0 / 16.0 = 75.0 °C.'],
-    ['PID', '“Control loop” (PID). Every scan it compares the measurement (process value, PV) with the setpoint (SP) and sets an analog output from 0 to 100 %. Kp (proportional gain) reacts to how far off it is now. Ki (integral gain, per second) keeps pushing while there is any error left, until the error is zero. Too much Kp or Ki makes the loop overshoot and swing. When the rung is false the loop is off and the output is 0.'],
+    ['PID', '“Control loop” (PID). Every scan it compares the measurement (process value, PV) with the setpoint (SP) and sets an analog output from 0 to 100 %. Kp (proportional gain) reacts to how far off it is now. Ki (integral gain, per second) keeps pushing while there is any error left, until the error is zero. Too much Kp or Ki makes the loop overshoot and swing. The action picks which way it works: E = SP − PV gives more output when the PV is under the setpoint (a heater, a dosing pump); E = PV − SP gives more output when the PV is over it (a cooling valve). In Studio 5000 that is the PID\'s .CA bit. When the rung is false the loop is off and the output is 0.'],
     ['BSL', '“Shift the bits” (Bit Shift Left). A shift register is a row of bits, one per product position. Each time its rung goes from false to true, every bit moves up one place and the source bit goes into bit 0. Clock it once per product step, and a bit follows its product down the line.', 'Clock BSL TRACK with the timing screw pulse, source BAD: TRACK.4 is the bottle four pockets later, at the reject pusher.'],
     ['BRANCH', 'A branch is a second path around a piece. Power gets through if either path is true. That is an OR.', 'START OR MOTOR is the seal-in that keeps a motor running.'],
     ['Seal-in', 'A branch around START with the output’s own contact. Once on, the output holds itself on until something in series (like STOP) breaks the rung.', 'START (or MOTOR) and STOP → MOTOR.'],
@@ -412,7 +412,7 @@
         if (!d.math) delete o.srcB;
         if (!d.expr) delete o.expr;
         if (!d.math && !d.mov && !d.src && !d.pid) delete o.src;
-        if (!d.pid) { delete o.kp; delete o.ki; }
+        if (!d.pid) { delete o.kp; delete o.ki; delete o.ca; }
         this.sel = { r, coil: true }; this.newTag = null; this.changed(); return;
       }
       const row = +k.dataset.row, c = +k.dataset.c, cell = rung.rows[row][c];
@@ -552,7 +552,8 @@
           <div class="ir"><span class="il"></span><small class="help">Tags, numbers, + - * / and ( ). To scale a 4-20 mA input: (RAW - 4.0) * (HIGH - LOW) / (20.0 - 4.0) + LOW, with the transmitter range from the drawings.${ce.err ? ` <b class="nt-err">${esc(ce.err)}</b>` : ''}</small></div>`;
         }
         const pidRows = def.pid ? `<div class="ir"><span class="il">PV</span>${chips(P.WORD_ADDRS.filter(a => /^I:1/.test(a)), o.src, 'data-osrc')}</div>
-            <div class="ir"><span class="il">Loop</span><label>SP <input id="in-sp" type="number" step="0.1" value="${o.pre}"></label> <label>Kp <input id="in-kp" type="number" step="0.5" min="0" value="${o.kp || 0}"></label> <label>Ki <input id="in-ki" type="number" step="0.5" min="0" value="${o.ki || 0}"></label></div>` : '';
+            <div class="ir"><span class="il">Loop</span><label>SP <input id="in-sp" type="number" step="0.1" value="${o.pre}"></label> <label>Kp <input id="in-kp" type="number" step="0.5" min="0" value="${o.kp || 0}"></label> <label>Ki <input id="in-ki" type="number" step="0.5" min="0" value="${o.ki || 0}"></label></div>
+            <div class="ir"><span class="il">Action</span><div class="chips"><button data-ca="0" class="chip${o.ca ? '' : ' on'}" title="More output when the PV is under the setpoint: a heater, a dosing pump"><b>E = SP − PV</b><small>.CA 0: a heater</small></button><button data-ca="1" class="chip${o.ca ? ' on' : ''}" title="More output when the PV is over the setpoint: a cooling valve"><b>E = PV − SP</b><small>.CA 1: a cooling valve</small></button></div></div>` : '';
         const preRow = def.pre && !def.pid && !def.mov ? `<div class="ir"><span class="il">${def.unit === 'bits' ? 'Length' : 'Preset'}</span><label><input id="in-pre" type="number" min="1" step="${def.unit === 'ms' ? 100 : 1}" value="${o.pre}"> ${def.unit === 'ms' ? `ms <small>(${(o.pre / 1000).toFixed(1)} s)</small>` : esc(def.unit || '')}</label></div>` : '';
         el.innerHTML = `<div class="ih"><b>Rung ${s.r} output:</b> ${this.pieceName(o.op)} <small>${esc(def.name || '')}</small> ${what(pieceOf(o.op).g)}</div>
           <div class="ir"><span class="il">Does</span><div class="chips">${outs}</div></div>
@@ -569,6 +570,7 @@
         const osel = el.querySelector('[data-other="data-osrc"]'); if (osel) osel.onchange = e => { if (e.target.value) { this.push(); o.src = e.target.value; this.changed(); } };
         const num = (id, f) => { const n = el.querySelector(id); if (n) n.onchange = e => { this.push(); f(+e.target.value || 0); this.changed(); }; };
         num('#in-sp', v => o.pre = v); num('#in-kp', v => o.kp = Math.max(0, v)); num('#in-ki', v => o.ki = Math.max(0, v));
+        el.querySelectorAll('button[data-ca]').forEach(b => b.onclick = () => { this.push(); if (b.dataset.ca === '1') o.ca = 1; else delete o.ca; this.changed(); });
         const pre = el.querySelector('#in-pre');
         if (pre) pre.onchange = e => { this.push(); o.pre = Math.max(1, +e.target.value | 0); this.changed(); };
         const opIn = (id, f, back) => { const n = el.querySelector(id); if (n) n.onchange = e => { const r = this.operand(e.target.value); if (r.err) { this.opts.toast(r.err, 'warn'); e.target.value = back(); return; } this.push(); f(r.v); this.changed(); }; };
@@ -789,7 +791,7 @@
         else if (['CTU', 'CTD'].includes(o.op)) { L('Counter', tag); L('Preset', o.pre); L('Accum', '0', acc); }
         else if (o.op === 'RES') L(/^T4/.test(o.addr) ? 'Timer' : 'Counter', tag);
         else if (o.op === 'BSL') { L('Array', tag); L('Source', P.tagOf(o.src) || '?'); L('Length', o.pre); L('Bits', '-', `${acc} data-len="${o.pre}"`); }
-        else if (o.op === 'PID') { L('PV', P.tagOf(o.src) || '?'); L('SP', `${o.pre}   Kp ${o.kp || 0}  Ki ${o.ki || 0}`); L('CV', tag, `${acc} data-name="${esc(tag)}"`); }
+        else if (o.op === 'PID') { L('PV', P.tagOf(o.src) || '?'); L('SP', `${o.pre}   Kp ${o.kp || 0}  Ki ${o.ki || 0}`); L('E', o.ca ? 'PV − SP' : 'SP − PV'); L('CV', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (o.op === 'MOV') { L('Source', o.src !== undefined && o.src !== '' ? opText(o.src) : o.pre); L('Dest', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (def.math) { L('Source A', opText(o.src)); L('Source B', opText(o.srcB)); L('Dest', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (o.op === 'CPT') { L('Dest', tag, `${acc} data-name="${esc(tag)}"`); const w = wrap(P.exprText(o.expr), 24); if (w.length > 3) { w.length = 3; w[2] += ' …'; } w.forEach(x => L('', x, '', true)); }

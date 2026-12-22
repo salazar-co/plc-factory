@@ -71,16 +71,18 @@
   function layout() {
     const terms = PN.terminals(D), cnt = v => D.reduce((s, d) => s + d.wl.filter(w => w.ok === v).length, 0);
     const n24 = Math.max(4, cnt('24') + 1), n0 = Math.max(4, cnt('0') + 1);
-    const xs = terms.filter(t => /^X/.test(t.id)), ais = terms.filter(t => /^AI/.test(t.id)), pos = { 24: [], 0: [] }, grp = {};
+    const xs = terms.filter(t => /^X/.test(t.id)), ais = terms.filter(t => /^AI/.test(t.id)), aos = terms.filter(t => /^A[OR]/.test(t.id)), pos = { 24: [], 0: [] }, grp = {};
     let x = 24;
     grp['24'] = x; for (let i = 0; i < n24; i++) { pos['24'].push(x + TP / 2); x += TP; } grp['24e'] = x; x += 12;
     grp['0'] = x; for (let i = 0; i < n0; i++) { pos['0'].push(x + TP / 2); x += TP; } grp['0e'] = x; x += 12;
     grp.X = x; for (const t of xs) { pos[t.id] = [x + TP / 2]; x += TP; } grp.Xe = x;
     if (ais.length) { x += 12; grp.AI = x; for (const t of ais) { pos[t.id] = [x + TP / 2]; x += TP; } grp.AIe = x; }
+    // (Part 5b) the OF4's channels: + and return side by side
+    if (aos.length) { x += 12; grp.AO = x; for (const t of aos) { pos[t.id] = [x + TP / 2]; x += TP; } grp.AOe = x; }
     const dpos = {}; let dx = 24;
     for (const d of D) { dpos[d.tag] = dx; dx += DW + DG; }
     const W = Math.max(x + 24, dx + 16, 470), H = DY + DH + 28;
-    return { terms, xs, ais, pos, grp, dpos, W, H, analog: ais.length > 0 };
+    return { terms, xs, ais, aos, pos, grp, dpos, W, H, analog: ais.length > 0, aout: aos.length > 0 };
   }
   // where each wire ends: its terminal (24 and 0 take the next free terminal in their row)
   function ends() {
@@ -103,7 +105,7 @@
       <text x="69" y="70" class="cp-small" text-anchor="middle">${PS ? '24 V DC ' + esc(PN.fmtA(PS.A)) : 'not fitted'}</text><text x="69" y="86" class="cp-tiny" text-anchor="middle">${PS ? Math.round(PS.A * 24) + ' W' : 'pick one'}</text></g>`);
     for (const [F2, x, r] of [['F2', 130, S.f2], ['F3', 162, S.f3]]) o.push(`<g data-part="${F2.toLowerCase()}" class="cp-hot"><rect x="${x}" y="30" width="24" height="66" rx="3" class="cp-fuse${r ? '' : ' cp-missing'}"/>${r ? `<rect x="${x + 7}" y="42" width="10" height="42" rx="2" class="cp-cart"/>` : ''}<text x="${x + 12}" y="110" class="cp-small" text-anchor="middle">${F2}</text><text x="${x + 12}" y="22" class="cp-tiny" text-anchor="middle">${esc(rate(r))}</text></g>`);
     o.push(`<rect x="204" y="24" width="66" height="80" rx="4" class="cp-cpu"/><text x="237" y="52" class="cp-small" text-anchor="middle">L320ER</text><text x="237" y="68" class="cp-tiny" text-anchor="middle">CompactLogix</text>`);
-    const cards = [['IB16', 'in'], ['OB16', 'out']].concat(L.analog ? [['IF8', 'ana']] : []);
+    const cards = [['IB16', 'in'], ['OB16', 'out']].concat(L.analog || L.aout ? [['IF8', 'ana']] : [], L.aout ? [['OF4', 'aout']] : []);
     cards.forEach(([c], i) => { const x = 278 + i * 44; o.push(`<rect x="${x}" y="24" width="40" height="80" rx="3" class="cp-card"/><text x="${x + 20}" y="40" class="cp-tiny" text-anchor="middle">Slot ${i + 1}</text><text x="${x + 20}" y="60" class="cp-small" text-anchor="middle">${c}</text>`); });
     // the panel shop's wiring: PS1 + to the fuses, wire 200 to the +24 V row, wire 300 to the output card, 0 V
     const c24 = (g['24'] + g['24e']) / 2, c0 = (g['0'] + g['0e']) / 2;
@@ -112,7 +114,7 @@
     o.push(`<path d="M174 96 V128 H342 V104" class="cp-int"/><text x="346" y="116" class="cp-tiny">300</text>`);
     o.push(`<path d="M94 104 V132 H${c0} V${SY}" class="cp-int cp-0v"/><path d="M298 104 V130" class="cp-int cp-0v"/>`);
     for (const t of L.xs) if (!t.spare) o.push(`<line x1="${L.pos[t.id][0]}" y1="${SY}" x2="${L.pos[t.id][0]}" y2="136" class="cp-pre"/>`);
-    for (const t of L.ais) o.push(`<line x1="${L.pos[t.id][0]}" y1="${SY}" x2="${L.pos[t.id][0]}" y2="136" class="cp-pre"/>`);
+    for (const t of L.ais.concat(L.aos)) o.push(`<line x1="${L.pos[t.id][0]}" y1="${SY}" x2="${L.pos[t.id][0]}" y2="136" class="cp-pre"/>`);
     // the terminal strip
     const busy = {}; for (const k in E) busy[E[k][1]] = (busy[E[k][1]] || 0) + 1;
     const term = (x, id, cls, label, title) => `<g data-t="${id}" class="cp-term ${cls}${tsel === id ? ' sel' : ''}"><rect x="${x - TP / 2 + 1}" y="${SY}" width="${TP - 2}" height="${TH}" rx="2"/><circle cx="${x}" cy="${SY + 14}" r="4" class="cp-screw"/><circle cx="${x}" cy="${SY + TH - 12}" r="4" class="cp-screw"/>${label ? `<text x="${x}" y="${SY + TH / 2 + 3}" class="cp-tnum" text-anchor="middle">${esc(label)}</text>` : ''}<title>${esc(title)}</title></g>`;
@@ -120,15 +122,17 @@
     L.pos['0'].forEach(x => o.push(term(x, '0', 'cp-p0', '', '0 V (DC common)')));
     for (const t of L.xs) o.push(term(L.pos[t.id][0], t.id, t.spare ? 'cp-spare' : t.isIn ? 'cp-in' : 'cp-out', String(t.n), `${t.name}: ${t.spare ? 'spare' : t.note + (t.isIn ? ' (input card)' : ' (output card)')}${t.none ? ', nothing on your build' : ''}${busy[t.id] > 1 ? ', ' + busy[t.id] + ' wires on it' : ''}`));
     for (const t of L.ais) o.push(term(L.pos[t.id][0], t.id, 'cp-ai', String(t.ai), `${t.name}: ${t.note}, set up for ${PN.aiCfg(S, t.ai) === 'V' ? '0-10 V' : '4-20 mA'}`));
+    for (const t of L.aos) o.push(term(L.pos[t.id][0], t.id, 'cp-ai', t.ao !== undefined ? t.ao + '+' : t.ar + '−', `${t.name}: ${t.note}, 4-20 mA`));
     o.push(`<path d="M${g['24']} ${SY} H${g['24e']}" class="cp-jump cp-j24"/><path d="M${g['0']} ${SY} H${g['0e']}" class="cp-jump cp-j0"/>`);
     const glbl = (a, b, t) => `<text x="${(a + b) / 2}" y="${SY - 6}" class="cp-glbl" text-anchor="middle">${t}</text>`;
     o.push(glbl(g['24'], g['24e'], '+24 V'), glbl(g['0'], g['0e'], '0 V'), glbl(g.X, g.Xe, 'X1'));
     if (L.analog) o.push(glbl(g.AI, g.AIe, 'AI (IF8)'));
+    if (L.aout) o.push(glbl(g.AO, g.AOe, 'AO (OF4)'));
     for (const id in busy) if (busy[id] > 1 && id !== '24' && id !== '0') { const x = L.pos[id][0]; o.push(`<circle cx="${x}" cy="${SY - 18}" r="7" class="cp-warn"/><text x="${x}" y="${SY - 14}" class="cp-warnt" text-anchor="middle">${busy[id]}</text>`); }
     o.push(`<line x1="8" y1="252" x2="${W - 8}" y2="252" class="cp-gland"/>`);
     // the field devices and their wires
     for (const d of D) {
-      const x0 = L.dpos[d.tag], xs = stubs(d), kind = d.analog ? 'ana' : d.hmi || d.none ? 'nowire' : d.isIn ? 'in' : 'out';
+      const x0 = L.dpos[d.tag], xs = stubs(d), kind = d.analog || d.aout ? 'ana' : d.hmi || d.none ? 'nowire' : d.isIn ? 'in' : 'out';
       o.push(`<g class="cp-dev cp-${kind}"><rect x="${x0}" y="${DY}" width="${DW}" height="${DH}" rx="5"/><text x="${x0 + DW / 2}" y="${DY + 22}" class="cp-name" text-anchor="middle">${esc(d.hmi ? 'HMI' : d.dev)}</text><text x="${x0 + DW / 2}" y="${DY + 37}" class="cp-tiny" text-anchor="middle">${esc(d.tag.length > 9 ? d.tag.slice(0, 8) + '…' : d.tag)}</text>${d.pb || d.three ? `<text x="${x0 + DW / 2}" y="${DY + 48}" class="cp-tiny cp-opt" text-anchor="middle">${esc(PN.choiceOf(S, d).toUpperCase())}</text>` : ''}<title>${esc(d.dev + ' ' + d.tag + ': ' + d.what)}</title></g>`);
       d.wl.forEach((w, i) => {
         const key = d.tag + ':' + w.k, sx = xs[i], e = E[key], on = sel === key;
@@ -195,10 +199,14 @@
       }
       s += `<p class="mb-small">The 5069-IB16 is a sinking input card: current has to flow into it, so its 3-wire sensors switch +24 V onto their black wire (PNP). A stop button opens its contact when pressed (NC), so a broken wire stops the machine too; a start button closes it (NO).</p></div>`;
     }
+    // (Part 5b) the analog output card: what it drives, and how its loop is wired
+    const aos = D.filter(d => d.aout);
+    if (aos.length) s += `<div class="fp-sel"><p><b>Slot 4: the 5069-OF4 output card</b></p>${aos.map(d => `<p class="mb-lab">${esc(d.dev)} ${esc(d.tag)} <small>${esc(d.what)}</small></p>`).join('')}
+      <p class="mb-small">Each OF4 channel is set up for 4-20 mA and drives its loop: the current goes out of its + terminal (AO), through the positioner from + to −, and back on that channel's return (AR). 4 mA is shut and 20 mA wide open; with no current the positioner's spring shuts the valve (air to open).</p></div>`;
     const C = PN.checks(f, type, S);
     s += `<h3>Checks</h3><ul class="fp-checks">${C.map(c => `<li class="${c.warn ? 'na' : c.pass ? 'y' : 'n'}">${esc(c.text)}</li>`).join('')}</ul>`;
     s += testHTML();
-    s += `<details class="cp-io"><summary>${isU(type) ? 'The integrator\'s' : 'The machine maker\'s'} I/O list</summary><table class="mb-price">${D.map(d => `<tr><td>${esc(d.analog ? 'Ch' + String(d.ch).padStart(2, '0') : PN.ptOf(d.addr))}</td><td><b>${esc(d.tag)}</b><br><small>${esc(d.dev ? d.dev + ': ' : '')}${esc(d.desc || '')}</small></td><td>${d.analog ? 'IF8' : d.isIn ? 'IB16' : 'OB16'}</td></tr>`).join('')}</table></details>`;
+    s += `<details class="cp-io"><summary>${isU(type) ? 'The integrator\'s' : 'The machine maker\'s'} I/O list</summary><table class="mb-price">${D.map(d => `<tr><td>${esc(d.analog ? 'Ch' + String(d.ch).padStart(2, '0') : d.aout ? 'OF4 Ch' + String(d.ch).padStart(2, '0') : PN.ptOf(d.addr))}</td><td><b>${esc(d.tag)}</b><br><small>${esc(d.dev ? d.dev + ': ' : '')}${esc(d.desc || '')}</small></td><td>${d.analog ? 'IF8' : d.isIn ? 'IB16' : 'OB16'}</td></tr>`).join('')}</table></details>`;
     const b = PN.bom(f, type, S);
     s += `<h3>Parts list</h3><table class="mb-price">${b.lines.map(l => `<tr><td>${esc(l[0])}</td><td>${PN.money(l[1])}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${PN.money(b.total)}</td></tr></table>`;
     const inst = PN.installed(f, type), any = !!(S.psu || S.f2 || S.f3 || Object.keys(S.w).length);
