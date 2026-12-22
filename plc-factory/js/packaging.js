@@ -165,7 +165,8 @@
     sound() { if (this.def && this.def.sound) return this.def.sound(this); const r = this.v > 0; return { motor: r ? 0.2 : 0, freq: 92, rattle: r ? 0.07 : 0 }; }
     step(dt) {
       const O = this.out, T = this.type, air = this.hasAir(), L = this.line;
-      this.v = O[0] && !this.jam ? (this.line.opts.v || K.V) : 0; this.beltPos += this.v * dt;
+      // (step 6 Part 5d) spdK: a belt on a drive run over EtherNet/IP goes at the drive's frequency over 60 Hz
+      this.v = O[0] && !this.jam ? (this.line.opts.v || K.V) * (this.spdK == null ? 1 : this.spdK) : 0; this.beltPos += this.v * dt;
       if (this.idx === 0 && L.stats.start === null && this.v > 0) L.stats.start = L.t;
       if (this.def && this.def.step) this.def.step(this, dt, O, air, L);
       if (T === 'erector') {

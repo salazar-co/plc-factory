@@ -20,7 +20,7 @@
 (function (root) {
   'use strict';
   const P = root.PLCF || (root.PLCF = {});
-  const FAC = () => P.FACTORY, BT = () => P.BOTTLE, MK = () => P.MK, PWR = () => P.PWR, POW = () => P.power;
+  const FAC = () => P.FACTORY, BT = () => P.BOTTLE, MK = () => P.MK, PWR = () => P.PWR, POW = () => P.power, VFD = () => P.VFD;
   const money = v => '$' + Math.round(v).toLocaleString('en-US');
   const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
   const clone = o => JSON.parse(JSON.stringify(o));
@@ -410,7 +410,10 @@
     const vb = t === 'filler' ? vbPoints(fillerN(f)) : null, size = f.size === '500' ? 500 : 1000, mid = vb ? 'VB1' : 'RIO1';
     const PR = P.PROGS, prog = PR && PR.inService && PR.inService(f, t) ? f.progs[t].prog : null;
     const io = M.ioFor(b), redK = Object.keys(io).filter(a => io[a].tag === 'LT_RED').map(a => +a.split('/')[1])[0];
-    const tap = { t0: null, lost: false, held: null, frozen: null, base: null, pk: false, prog: !!prog,
+    // (Part 5d) your program in service runs the drives your 480 V side puts on EtherNet/IP: they run on the bench too
+    // (their own connections stay up). The maker's program never ran them, so with it the bench stays as in 4e.
+    const bd = prog && PR.netDrives && PR.benchDrives ? PR.benchDrives(PR.netDrives(f, t), null) : null;
+    const tap = { t0: null, lost: false, held: null, frozen: null, base: null, pk: false, prog: !!prog, last: null,
       net(plc) { if (!plc.modules) plc.modules = id => (id !== mid ? null : tap.lost ? { entry: 0x1000, code: 0x0203 } : { entry: 0x4000, code: 0 }); },
       mark(s, tt) { this.t0 = tt; this.base = { out: s.outItems.filter(x => x.kind === 'bottle').length, spilled: s.spilled || 0, dropped: s.line.stats.dropped || 0, placed: s.line.stats.onPallet || 0, pallets: s.line.stats.pallets || 0, picks: 0 }; },
       // the palletizer: RIO1's cable comes out while a case waits at the pick point; its eyes freeze as they were
@@ -421,8 +424,9 @@
         if (!this.lost && tt >= this.t0 + TIMEOUT) { this.lost = true; if (d.mf) plc.mode = 'FAULT'; }
         const r = raw.slice(); RIO_POINTS.forEach((p, i) => { r[p.k] = this.frozen[i]; }); return r;
       },
-      // the filler: VB1's cable comes out while a fill valve is open
-      outputs(O, tt, plc, s) {
+      // the filler: VB1's cable comes out while a fill valve is open (and then the drives, between the PLC and the station)
+      outputs(O, tt, plc, s) { const o = this.out(O, tt, plc, s); this.last = bd ? bd.out(o, plc, s) : o; return this.last; },
+      out(O, tt, plc, s) {
         if (!vb) {
           if (this.t0 === null) return O;
           if (O[1] && !this.pk) this.base.picks++; this.pk = !!O[1];
@@ -440,7 +444,7 @@
         const B = this.base; if (!B) return { none: true };
         const bt = s.outItems.filter(x => x.kind === 'bottle').slice(B.out), BTm = BT();
         const over = s.line.items.filter(x => x.kind === 'bottle' && x.size && x.fill > x.size * 1.03).reduce((a, x) => a + (x.fill - x.size), 0) + bt.filter(x => x.size && x.fill > x.size * 1.03).reduce((a, x) => a + (x.fill - x.size), 0);
-        return { faulted: plc.mode === 'FAULT', conv: plc.mode === 'RUN' && !!plc.O[0], out: bt.length, bad: bt.filter(x => !BTm.fillOK(x)).length, short: bt.filter(x => x.size && x.fill < x.size * 0.97).length,
+        return { faulted: plc.mode === 'FAULT', conv: plc.mode === 'RUN' && !!(this.last || plc.O)[0], out: bt.length, bad: bt.filter(x => !BTm.fillOK(x)).length, short: bt.filter(x => x.size && x.fill < x.size * 0.97).length,
           overfilled: bt.filter(x => x.size && x.fill > x.size * 1.03).length, empty: !!B.empty,
           spilled: (s.spilled || 0) - B.spilled, over, dropped: (s.line.stats.dropped || 0) - B.dropped, placed: (s.line.stats.onPallet || 0) - B.placed, pallets: (s.line.stats.pallets || 0) - B.pallets, picks: B.picks, events: (s.events || []).slice(0, 6),
           fill: vb ? vb.some(p => /^FILL/.test(p.tag) && plc.O[p.k]) : false, after: s.line.t - this.t0,
@@ -644,9 +648,9 @@
     const live = inService(f), line = M[0] && M[0].line;
     if (line) line.net = live ? { sw: live.sys.line.sw, hmi: live.sys.line.hmi, cut: {} } : null;
     for (const m of M) {
-      m.net = null;
-      if (!live || !BT() || !BT().TYPES.includes(m.st)) continue;
-      const cm = machOf(live.ctx, m.st), x = live.sys.m[m.st]; if (!cm || !x) continue;
+      m.net = null; m.drv = null;
+      if (!live || !BT() || !BT().TYPES.includes(m.st)) { attachLone(m); continue; }
+      const cm = machOf(live.ctx, m.st), x = live.sys.m[m.st]; if (!cm || !x) { attachLone(m); continue; }
       const n = m.net = { t: m.st, name: cm.name, mode: x.mode, a1: x.a1, a2: x.mode === 'linear' ? null : x.a2, sw: x.sw, direct: !x.sw || x.sw === 'none', hmi: x.hmi,
         devs: devsOf(cm), dev: {}, cut: {}, conn: {}, held: null, frozen: null, line, len: cm.len };
       for (const id of n.devs) if (id !== 'hmi') n.dev[id] = Object.assign({}, x.dev[id], { ip: plannedIp(x.dev[id]), pts: id === 'VB1' ? cm.vb : id === 'RIO1' ? cm.rio : null, drive: cm.drives.find(v => v.id === id) || null });
@@ -660,8 +664,41 @@
           m.io[p.a] = Object.assign({}, io, { net: dev, alias: p.alias, desc: io.desc + (dev === 'VB1' ? `, on VB1 station ${p.st}` : `, plugged into RIO1 socket ${p.sock}`) });
         }
       }
+      attachDrives(m, cm);
     }
     return M;
+  }
+  // (Part 5d) The drives your 480 V side runs over EtherNet/IP (P046 5 or P047 15): their module-defined tags in the
+  // machine's I/O list, the load's output off it when the drive starts over the network (terminal 02 does nothing now),
+  // and m.drv, each drive's model for the hall. [{ id, load, out, p }] for a machine on the network in service.
+  function netDrives(m, cm) {
+    const V = VFD(); if (!V || !cm || !cm.drives || !m.mcc) return [];
+    const out = [];
+    for (const dv of cm.drives) {
+      const mc = m.mcc[dv.load], ld = (m.loads || []).find(l => l.k === dv.id || l.load === dv.load);
+      if (mc && mc.p && V.netRun(mc.p) && ld && ld.out) out.push({ id: dv.id, load: dv.load, out: ld.out, p: mc.p });
+    }
+    return out;
+  }
+  // (Part 5d) A drive set to EtherNet/IP on a machine your network in service does not reach: no connection was ever
+  // made, so it has no start (P046 5) or no speed (P047 15), whatever terminal 02 does. Not in the I/O tree either.
+  function attachLone(m) {
+    const V = VFD(); if (!V || !m.mcc || !m.loads) return;
+    for (const ld of m.loads) {
+      const mc = m.mcc[ld.load]; if (!/^VFD\d$/.test(ld.k || '') || !mc || !mc.p || !V.netRun(mc.p) || !ld.out) continue;
+      (m.drv = m.drv || {})[ld.k] = Object.assign(V.create({ id: ld.k, load: ld.load, p: mc.p, none: true }), { k: +String(ld.out).split('/')[1] });
+    }
+  }
+  function attachDrives(m, cm) {
+    m.drv = null;
+    const V = VFD(), nd = netDrives(m, cm); if (!nd.length) return;
+    m.io = Object.assign({}, m.io); m.drv = {};
+    for (const d of nd) {
+      const what = `${m.short || m.name || ''} ${d.load === 'M2' ? 'pallet conveyor' : 'belt'}, ${d.load}`.trim();
+      Object.assign(m.io, V.io(d, what));
+      if (d.p[46] === 5) delete m.io[d.out];
+      m.drv[d.id] = Object.assign(V.create(d), { k: +String(d.out).split('/')[1] });
+    }
   }
   // The cables you can pull on a machine, and the one on the central HMI (id 'chmi', on the line)
   const cablesOf = m => (!m || !m.net ? [] : ['a1', 'a2'].concat(m.net.direct ? [] : m.net.devs));
@@ -745,12 +782,34 @@
   // VB1's valves: what the controller sends (cmd) while the connection runs; CLEAR (off) or HOLD (as they were) once it's
   // lost. out: the outputs as the card's wiring left them (VB1's points are spare on the card now)
   function outputs(m, out, cmd, dt) {
-    const n = m && m.net; if (!n) return out;
+    const n = m && m.net; if (!n) return m && m.drv ? drives(m, out, dt) : out;
     if (dt) tick(m, dt);
-    const d = n.dev.VB1; if (!d) return out;
-    const o = out.slice(), run = n.conn.VB1.st === 'run';
-    if (run) n.held = d.pts.map(p => !!(cmd || out)[p.k]);
-    d.pts.forEach((p, i) => { o[p.k] = run ? n.held[i] : d.fs === 'hold' && n.held ? n.held[i] : false; });
+    const d = n.dev.VB1; let o = out;
+    if (d) {
+      o = out.slice(); const run = n.conn.VB1.st === 'run';
+      if (run) n.held = d.pts.map(p => !!(cmd || out)[p.k]);
+      d.pts.forEach((p, i) => { o[p.k] = run ? n.held[i] : d.fs === 'hold' && n.held ? n.held[i] : false; });
+    }
+    return m.drv ? drives(m, o, dt) : o;
+  }
+  // (Part 5d) Each drive run over EtherNet/IP, once a scan: the controller's commands while its connection runs and the
+  // controller is in RUN, its fault action otherwise (C143 lost, C144 idle); what it sends back goes to the controller
+  // while the connection runs (frozen when it is lost). The load's output: the drive turning its motor (power.js then
+  // needs the drive's input power too); the belt's speed follows the drive's frequency.
+  function drives(m, out, dt) {
+    const V = VFD(); if (!V) return out;
+    const n = m.net, p = m.plc, o = out.slice();
+    for (const id in m.drv) {
+      const d = m.drv[id], c = n && n.conn[id];
+      if (dt) {
+        const link = d.none ? 'none' : !c || c.st !== 'run' ? 'lost' : !p || p.mode !== 'RUN' ? 'idle' : 'run';
+        const ev = V.step(d, p && p.DO ? p.DO[id] : null, !!out[d.k], link);
+        if (ev) say(m, ev);
+        if (p && p.fieldD && link !== 'lost' && link !== 'none') p.fieldD[id] = V.status(d);
+      }
+      o[d.k] = V.moving(d);
+      if (d.load === 'M1' && m.sim) m.sim.spdK = d.hz / 60;
+    }
     return o;
   }
   // (Part 5c) GSV Module in a program: the module object's EntryStatus and FaultCode, or null when this controller's I/O
@@ -767,7 +826,11 @@
     if (c.st !== 'run') return { id, ok: false, text: `${id}: no connection (${hex(c.code)}), status stale` };
     const PW = POW(), b = PW && PW.branches ? PW.branches(m).find(x => x.load === d.drive.load) : null, s = b ? PW.brs(m, b.n) : null;
     const kf = m.mcc && m.mcc[d.drive.load] && m.mcc[d.drive.load].p ? m.mcc[d.drive.load].p.kf || 60 : 60;
-    const run = !!(s && s.run), hz = run ? Math.round((s.spd || 1) * kf * 10) / 10 : 0, a = s ? Math.round((s.I[0] + s.I[1] + s.I[2]) / 3 * 100) / 100 : 0;
+    const a = s ? Math.round((s.I[0] + s.I[1] + s.I[2]) / 3 * 100) / 100 : 0;
+    // (Part 5d) a drive run over EtherNet/IP: what its model says (it may be faulted, or running at 0 Hz)
+    const md = m.drv && m.drv[id], V = VFD();
+    if (md && V) { const run = V.running(md), hz = Math.round(md.hz * 10) / 10; return { id, ok: true, run, hz, a, fault: md.fault ? V.fcode(md.fault) : '', text: `${id}: ${V.text(md)}${run && a ? `, ${a.toFixed(2)} A` : ''}` }; }
+    const run = !!(s && s.run), hz = run ? Math.round((s.spd || 1) * kf * 10) / 10 : 0;
     return { id, ok: true, run, hz, a, text: `${id}: ${run ? `Running ${hz.toFixed(1)} Hz, ${a.toFixed(2)} A` : 'Stopped'}` };
   }
   // Everything the panel's Network tab shows: the controller's display and ports, the switch, the I/O tree
@@ -788,16 +851,21 @@
   function nsLed(m, id) { const n = m && m.net; if (!n || !n.conn[id]) return null; const st = n.conn[id].st; return st === 'run' ? 'green' : st === 'wait' ? 'flashing green' : 'flashing red'; }
   // The machine readout row
   function readout(m) {
-    const n = m && m.net; if (!n) return null;
+    const n = m && m.net;
+    // (Part 5d) drives set to EtherNet/IP that no network reaches
+    if (!n) { const lone = m && m.drv ? Object.keys(m.drv) : []; return lone.length ? ['Drives', `${list(lone)} set to EtherNet/IP, but not on your network in service: ${lone.length > 1 ? 'they stand' : 'it stands'}`, 'bad'] : null; }
     const lost = Object.keys(n.dev).filter(id => n.conn[id].st !== 'run').concat(n.conn.hmi.st !== 'run' ? ['HMI'] : []);
-    return ['Network', lost.length ? `${list(lost)} not connected` : `${n.mode === 'linear' ? 'Linear' : 'Dual-IP'}, all connected`, lost.length ? 'bad' : ''];
+    const V = VFD(), flt = m.drv && V ? Object.keys(m.drv).filter(id => m.drv[id].fault).map(id => `${id} ${V.fcode(m.drv[id].fault)}`) : [];
+    const txt = (lost.length ? `${list(lost)} not connected` : `${n.mode === 'linear' ? 'Linear' : 'Dual-IP'}, all connected`) + (flt.length ? `; ${list(flt)}` : '');
+    return ['Network', txt, lost.length || flt.length ? 'bad' : ''];
   }
 
   const NET = { SWITCHES, SW_IDS, KINDS, HOWS, SHORT, PRICE, TIMEOUT, RETRY, MAKER_NET, LINE_NET, RIO_POINTS, vbPoints, kindOf, viaTool,
     normIp, ipWhy, ipOk, net24, sameNet, normSw, swOk, swIp, plannedIp, ctxOf, machOf, devsOf, label, normSys, normMach, normDev, keyOf, empty, full,
     makerMach, makers, suggest, graph, domains, powerUp, connect, checks, commission, pullBench, benchWords, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, sameAsDraft, row, attach,
-    cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, modStatus, driveInfo, status, nsLed, readout, money, hex };
+    cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, modStatus, driveInfo, status, nsLed, readout, money, hex,
+    netDrives, attachDrives, drives };
   P.NET = NET;
   if (typeof module !== 'undefined' && module.exports) module.exports = { NET };
 })(typeof window !== 'undefined' ? window : globalThis);

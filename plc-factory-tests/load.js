@@ -29,6 +29,7 @@ Object.assign(P, r('panel.js')); // step 6 part 4a: your machines' control panel
 Object.assign(P, r('pwr.js')); // step 6 part 4c: the 480 V side of your factory (branch circuits, starters, drives, feeders from MSB-1)
 Object.assign(P, r('safe.js')); // step 6 part 4d: your safety circuits (E-stop, safety relay, guard switch, safety contactors, validation)
 Object.assign(P, r('net.js')); // step 6 part 4e: your Ethernet network (switches, addresses, the I/O tree, connection faults)
+Object.assign(P, r('vfd.js')); // step 6 part 5d: a PowerFlex 525 run over EtherNet/IP (start, stop, speed, its fault actions)
 Object.assign(P, r('util.js')); // step 6 part 4f: the utilities control panel UCP-1 (its I/O list, the integrator's program, the bench)
 // factory.js looks the plant modules up at run time on PLCF, as in the browser (its stand-in machines are the bottling plant's)
 Object.assign(globalThis.PLCF, P);

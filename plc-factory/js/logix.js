@@ -141,7 +141,7 @@
   // Value shown for a REAL or DINT tag (online view, tag monitor)
   function fmt(v, id) {
     if (typeof v !== 'number' || !isFinite(v)) return String(v);
-    if (id && P.typeOf(id) === 'DINT') return String(Math.round(v));
+    if (id && (P.typeOf(id) === 'DINT' || P.typeOf(id) === 'INT')) return String(Math.round(v)); // (Part 5d) a drive's INT words
     const a = Math.abs(v);
     return a >= 1000 ? v.toFixed(1) : a >= 10 ? v.toFixed(2) : v.toFixed(3);
   }

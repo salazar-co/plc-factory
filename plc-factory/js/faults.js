@@ -186,7 +186,7 @@
   // through the 480 V side: its motor turns only with all three phases and the overload in (power.js).
   // The analog inputs through your own panel's wiring (step 6 Part 4): the IF8 reads a transmitter only where it is landed
   function elecAI(m, ma) { const PN = P.PANEL || (root.PLCF && root.PLCF.PANEL); return m.panel && PN ? PN.ai(m, ma) : ma; }
-  function elecOut(m, out, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, o0 = W().outputs(m, out, dt), o = m.net && NT() ? NT().outputs(m, o0, out, dt) : o0, o2 = PW ? PW.outputs(m, o, dt) : o; return SF ? SF.outputs(m, o2) : o2; }
+  function elecOut(m, out, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, o0 = W().outputs(m, out, dt), o = (m.net || m.drv) && NT() ? NT().outputs(m, o0, out, dt) : o0, o2 = PW ? PW.outputs(m, o, dt) : o; return SF ? SF.outputs(m, o2) : o2; }
   // Voltage at a point of the circuit, for the part descriptions
   const at = (m, node, on) => (m && W() && node ? W().volts(m, node) : V(on));
 

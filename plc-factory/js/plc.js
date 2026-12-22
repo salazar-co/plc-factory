@@ -35,6 +35,18 @@
   // 16#3000 Connecting); FaultCode: 0 while the connection runs, else the code (16#0203 Connection timed out ...)
   const GSV_ATTRS = { EntryStatus: 'the connection\'s state: 16#4000 Running, 16#1000 Faulted, 16#3000 Connecting', FaultCode: 'the connection\'s fault: 0 while it runs, 16#0203 when it timed out' };
   const MOD_OK = { entry: 0x4000, code: 0 };
+  // (step 6 Part 5d) PowerFlex 525 drives run over EtherNet/IP: each drive's module-defined tags, named as in its
+  // profile. Out: the Logic Command bits Start (1), Stop (0) and ClearFaults (3), and FreqCommand; in: the Logic Status
+  // bits Ready (0), Active (1), Faulted (7) and AtReference (8), and OutputFreq. Frequencies are INTs in hundredths of a
+  // hertz: 6000 is 60.00 Hz. The internal id is the tag itself (VFD1:O.Start).
+  const DRV_O_BITS = ['Start', 'Stop', 'ClearFaults'], DRV_I_BITS = ['Ready', 'Active', 'Faulted', 'AtReference'];
+  const DRV_RE = /^(VFD\d):([IO])\.(\w+)$/;
+  const isDrvBit = id => { const m = DRV_RE.exec(id || ''); return !!m && (m[2] === 'O' ? DRV_O_BITS : DRV_I_BITS).includes(m[3]); };
+  const isDrvWord = id => { const m = DRV_RE.exec(id || ''); return !!m && (m[2] === 'O' ? m[3] === 'FreqCommand' : m[3] === 'OutputFreq'); };
+  // the drives this controller runs over EtherNet/IP (from the I/O map's drv field)
+  const DRIVES = [];
+  // INT: what Logix keeps of a bigger number (the low 16 bits)
+  const toInt = v => { const x = Math.round(+v || 0); return ((x & 0xFFFF) ^ 0x8000) - 0x8000; };
   const CMP_OPS = { GRT: '>', LES: '<', GEQ: '≥', LEQ: '≤', EQU: '=', NEQ: '≠' };
 
   // ---------- Logix addresses and data types ----------
@@ -57,10 +69,12 @@
     if (/^C5:\d+$/.test(id)) return 'COUNTER';
     if (/^(N7:\d+|B3:1|(T4|C5):\d+\.(ACC|PRE))$/.test(id)) return 'DINT';
     if (/^(IR:\d+|I:1\.\d+|O:1\.\d+|F8:\d+)$/.test(id)) return 'REAL';
+    if (isDrvBit(id)) return 'BOOL';
+    if (isDrvWord(id)) return 'INT';
     return '';
   }
-  const isNumId = id => typeOf(id) === 'DINT' || typeOf(id) === 'REAL';
-  const isIntId = id => typeOf(id) === 'DINT';
+  const isNumId = id => { const t = typeOf(id); return t === 'DINT' || t === 'REAL' || t === 'INT'; };
+  const isIntId = id => { const t = typeOf(id); return t === 'DINT' || t === 'INT'; };
   // A number typed as a literal: '4.0' is a REAL, '4' a DINT (it matters for DIV)
   const NUM_RE = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
   const isLit = x => typeof x === 'number' || (typeof x === 'string' && NUM_RE.test(x.trim()));
@@ -106,6 +120,7 @@
     if ((m = /^N7:(\d+)$/.exec(a))) return 'N' + m[1];
     if ((m = /^F8:(\d+)$/.exec(a))) return 'F' + m[1];
     if ((m = /^IR:(\d+)$/.exec(a))) return T['I:1.' + m[1]] ? T['I:1.' + m[1]].tag + '_RAW' : logixAddr(a);
+    if (DRV_RE.test(a)) return a;
     return logixAddr(a);
   }
   // Internal id for a name the player typed: a tag, a member (TMR0.DN, CTR1.ACC), TRACK.n, or a Logix address.
@@ -140,8 +155,9 @@
     for (const k in NAMES) delete NAMES[k];
     Object.assign(NAMES, namesOf(TAGS));
     const keys = Object.keys(io || {});
-    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS, GSV_ADDRS, MODULES].forEach(a => a.length = 0);
+    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS, GSV_ADDRS, MODULES, DRIVES].forEach(a => a.length = 0);
     [...new Set(keys.map(k => io[k] && io[k].net).filter(Boolean))].sort().forEach(x => MODULES.push(x));
+    [...new Set(keys.map(k => io[k] && io[k].drv).filter(Boolean))].sort().forEach(x => DRIVES.push(x));
     const ins = keys.filter(k => /^I:0\//.test(k)), outs = keys.filter(k => /^O:0\//.test(k));
     const ai = keys.filter(k => /^I:1\./.test(k)), ao = keys.filter(k => /^O:1\./.test(k));
     ai.forEach(a => { WORD_ADDRS.push(a); DEST_ADDRS.push(a); });
@@ -149,6 +165,9 @@
     ao.forEach(a => { AO_ADDRS.push(a); WORD_ADDRS.push(a); DEST_ADDRS.push(a); }); // analog outputs (MOV writes them; compares can read them back)
     ins.forEach(a => CONTACT_ADDRS.push(a));
     outs.forEach(a => { CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); });
+    // (Part 5d) the drives' tags: their bits are contacts (the Logic Command bits are outputs too), their words numbers
+    keys.filter(isDrvBit).forEach(a => { CONTACT_ADDRS.push(a); if (/:O\./.test(a)) BIT_OUT_ADDRS.push(a); });
+    keys.filter(isDrvWord).forEach(a => { WORD_ADDRS.push(a); if (/:O\./.test(a)) DEST_ADDRS.push(a); });
     for (let i = 0; i < NUM_B; i++) { const a = 'B3:0/' + i; CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); ONS_ADDRS.push(a); }
     for (let i = 0; i < NUM_T; i++) { TIMER_ADDRS.push('T4:' + i); ['DN', 'TT', 'EN'].forEach(b => CONTACT_ADDRS.push('T4:' + i + '/' + b)); WORD_ADDRS.push('T4:' + i + '.ACC'); }
     for (let i = 0; i < NUM_C; i++) { COUNTER_ADDRS.push('C5:' + i); ['DN', 'CU', 'CD'].forEach(b => CONTACT_ADDRS.push('C5:' + i + '/' + b)); WORD_ADDRS.push('C5:' + i + '.ACC'); }
@@ -214,9 +233,9 @@
 
   // ---------- CPT expressions ----------
   // Stored with internal ids, e.g. "(IR:0 - 4.0) * 150.0 / 16.0 + 0.0"; shown and typed with tag names.
-  const ID_TOKEN = /^(IR:\d+|I:1\.\d+|O:1\.\d+|N7:\d+|F8:\d+|(?:T4|C5):\d+\.(?:ACC|PRE)|B3:1)/;
+  const ID_TOKEN = /^(IR:\d+|I:1\.\d+|O:1\.\d+|N7:\d+|F8:\d+|(?:T4|C5):\d+\.(?:ACC|PRE)|B3:1|VFD\d:[IO]\.(?:FreqCommand|OutputFreq))/;
   const NUM_TOKEN = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/;
-  const NAME_TOKEN = /^(?:Local:\d:[IO]\.(?:Pt|Ch)\d+(?:\.Data)?|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)?)/;
+  const NAME_TOKEN = /^(?:Local:\d:[IO]\.(?:Pt|Ch)\d+(?:\.Data)?|VFD\d:[IO]\.\w+|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)?)/;
   function tokens(s, byName, db) {
     const out = []; let i = 0;
     while (i < s.length) {
@@ -230,7 +249,7 @@
       if (byName && (m = NAME_TOKEN.exec(rest))) {
         const id = idOf(m[0], db);
         if (!id) return { err: `"${m[0]}" is not a tag on this machine.` };
-        if (!isNumId(id)) return { err: `${m[0]} is a ${typeOf(id) || 'BOOL'}. A CPT works with numbers (DINT or REAL tags).` };
+        if (!isNumId(id)) return { err: `${m[0]} is a ${typeOf(id) || 'BOOL'}. A CPT works with numbers (DINT, INT or REAL tags).` };
         out.push({ t: 'id', v: id, name: m[0] }); i += m[0].length; continue;
       }
       return { err: `I can't read "${rest.slice(0, 12)}".` };
@@ -327,6 +346,7 @@
       this.mode = 'RUN';
       this.field = new Array(16).fill(false); // physical input terminals, set by the machine
       this.fieldAI = new Array(8).fill(0);     // analog input module channels, mA (from the transmitters, see logix.ai)
+      this.fieldD = {};                        // (Part 5d) what each drive on EtherNet/IP last sent: { VFD1: { Ready, Active, Faulted, AtReference, OutputFreq } }
       this.clearMemory();
     }
 
@@ -338,6 +358,7 @@
       this.B = new Array(NUM_B).fill(false);
       this.R = new Array(16).fill(false); this.bslPrev = {}; this.AO = new Array(8).fill(0); this.pidI = {};
       this.N = new Array(NUM_N).fill(0); this.F = new Array(NUM_F).fill(0);
+      this.DO = {}; this.DI = {}; // (Part 5d) the drives' output and input tags: { VFD1: { Start, Stop, ClearFaults, FreqCommand } }, { VFD1: { Ready, ... } }
       this.T = []; for (let i = 0; i < NUM_T; i++) this.T.push({ pre: 0, acc: 0, en: false, tt: false, dn: false });
       this.C = []; for (let i = 0; i < NUM_C; i++) this.C.push({ pre: 0, acc: 0, cu: false, cd: false, dn: false });
       this.scans = 0;
@@ -379,6 +400,7 @@
       if ((m = /^T4:(\d+)\.(ACC|PRE)$/.exec(addr))) { const t = this.T[+m[1]]; return t ? (m[2] === 'ACC' ? Math.round(t.acc) : t.pre) : 0; }
       if ((m = /^C5:(\d+)\.(ACC|PRE)$/.exec(addr))) { const c = this.C[+m[1]]; return c ? (m[2] === 'ACC' ? c.acc : c.pre) : 0; }
       if (addr === 'B3:1') { let v = 0; for (let i = 0; i < 16; i++) if (this.R[i]) v |= 1 << i; return v; }
+      if ((m = DRV_RE.exec(addr))) { const d = (m[2] === 'O' ? this.DO : this.DI)[m[1]]; return d ? (+d[m[3]] || 0) : 0; }
       return 0;
     }
     // Store a number in a DINT or REAL tag (a DINT rounds the way Logix does)
@@ -390,6 +412,12 @@
       else if ((m = /^F8:(\d+)$/.exec(addr))) this.F[+m[1]] = real(v);
       else if ((m = /^C5:(\d+)\.ACC$/.exec(addr))) { const c = this.C[+m[1]]; if (c) { c.acc = toDint(v); c.dn = c.acc >= c.pre; } }
       else if ((m = /^T4:(\d+)\.ACC$/.exec(addr))) { const t = this.T[+m[1]]; if (t) t.acc = Math.max(0, toDint(v)); }
+      else if ((m = DRV_RE.exec(addr)) && m[2] === 'O' && m[3] === 'FreqCommand') {
+        // an INT: a number too big for it overflows (Logix keeps the low 16 bits and logs a minor fault)
+        const x = toDint(v), y = toInt(x);
+        if (x !== y) this.fault(`Overflow: ${x} does not fit ${addr}, an INT (-32768 to 32767). It holds ${y}.`);
+        (this.DO[m[1]] = this.DO[m[1]] || {}).FreqCommand = y;
+      }
     }
     // A source operand: a number typed in the instruction, or a tag
     val(x) {
@@ -407,6 +435,7 @@
       if ((m = /^B3:1\/(\d+)$/.exec(addr))) return this.R[+m[1]];
       if ((m = /^T4:(\d+)\/(EN|TT|DN)$/.exec(addr))) { const t = this.T[+m[1]]; return t ? t[m[2].toLowerCase()] : false; }
       if ((m = /^C5:(\d+)\/(CU|CD|DN)$/.exec(addr))) { const c = this.C[+m[1]]; return c ? c[m[2].toLowerCase()] : false; }
+      if ((m = DRV_RE.exec(addr))) { const d = (m[2] === 'O' ? this.DO : this.DI)[m[1]]; return !!(d && d[m[3]]); }
       return false;
     }
 
@@ -415,11 +444,13 @@
       if ((m = /^O:0\/(\d+)$/.exec(addr))) this.O[+m[1]] = v;
       else if ((m = /^B3:0\/(\d+)$/.exec(addr))) this.B[+m[1]] = v;
       else if ((m = /^B3:1\/(\d+)$/.exec(addr))) this.R[+m[1]] = v;
+      else if ((m = DRV_RE.exec(addr)) && m[2] === 'O' && DRV_O_BITS.includes(m[3])) (this.DO[m[1]] = this.DO[m[1]] || {})[m[3]] = !!v;
     }
 
     readInputs() {
       for (let i = 0; i < 16; i++) this.I[i] = this.field[i];
       for (let i = 0; i < 8; i++) this.IR[i] = this.fieldAI[i];
+      for (const id in this.fieldD) this.DI[id] = Object.assign({}, this.fieldD[id]); // (Part 5d) the drives' input assemblies
       this.applyForces(false);
     }
 
@@ -651,6 +682,13 @@
       }));
     });
     for (const a in ons) if (writes[a]) warn.push(`${nm(a)} is the storage bit of the ONS on rung ${ons[a]}, but rung ${writes[a][0]} also writes it. Nothing else may use a storage bit.`);
+    // (Part 5d) a drive run over EtherNet/IP: Start is a momentary start (it keeps running when Start goes back to 0), and
+    // the tags its settings need (P046 5: Start; P047 15: FreqCommand) must be written
+    for (const d of DRIVES) {
+      const st = d + ':O.Start', sp = d + ':O.Stop';
+      if (writes[st] && !writes[sp]) warn.push(`${st} starts ${d}, but nothing writes ${sp}: a PowerFlex keeps running when Start goes back to 0. Set ${sp} to stop it (XIO of the bit that starts it).`);
+    }
+    for (const a in TAGS) if (TAGS[a].need && !writes[a]) warn.push(`Nothing writes ${a}: ${TAGS[a].need}`);
     // A scaled analog tag that is read but never worked out (no CPT): it stays at 0
     for (const a in reads) if (/^I:1\./.test(a) && !writes[a]) warn.push(`${nm(a)} is used on rung ${reads[a][0]} but nothing writes it, so it stays 0. Scale ${nm('IR:' + a.slice(4))} into it with a CPT.`);
     return warn;
@@ -658,7 +696,8 @@
 
   const api = { PLC, COLS, MAX_ROWS, NUM_T, NUM_C, NUM_B, NUM_N, NUM_F, TAGS, NAMES, configure, buildTags, CELL1_IO, CMP_OPS, WORD_ADDRS, CONTACT_ADDRS, SHIFT_ADDRS, AO_ADDRS,
     BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, DEST_ADDRS, ONS_ADDRS, OUT_OPS, newRung, newRow, normalizeRung, clone, tagOf, idOf, typeOf, logixAddr, fromLogix,
-    nameProblem, freeId, usedIds, compileExpr, exprFromText, exprText, isLit, toDint, verify, GSV_ADDRS, MODULES, GSV_ATTRS, MOD_OK };
+    nameProblem, freeId, usedIds, compileExpr, exprFromText, exprText, isLit, toDint, verify, GSV_ADDRS, MODULES, GSV_ATTRS, MOD_OK,
+    DRIVES, DRV_O_BITS, DRV_I_BITS, DRV_RE, isDrvBit, isDrvWord, toInt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

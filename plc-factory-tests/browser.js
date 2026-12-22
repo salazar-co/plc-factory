@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -559,6 +559,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
       for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
       await p.waitForTimeout(800);
+      // (Part 5d) the machines' saves went with the job: the next job's stand-in filler must not load the 2-valve filler's
+      // program its maker put in f3's PLC
+      const left = await p.evaluate(() => Object.keys(PLCF.game.save.m || {}).filter(id => /^(f\d+|u1)$/.test(id)));
+      if (left.length) notes.push('the cleared job left the machines\' saves: ' + left.join(' '));
     });
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
@@ -2092,6 +2096,158 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  net5c      lost connections: the filler's own program names VB1, the maker's fails at the pulled cable (timeline ${f1 && f1.tlText ? (f1.tlText.match(/Failed at [\d.]+ s/) || [''])[0] : '?'}), the answer's GSV in the editor and it passes; Network it passes with Major fault unchecked on your program; UCP-1's WO-9101 first, the starter CPTs pass the loop check  ${notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (Part 5d) the drives run over EtherNet/IP: Power it, your own program for the unscrambler running VFD1, the hall
+  if (part('vfd5d')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    let boot = null;
+    await step('vfd5d: VFD1 on EtherNet/IP, your network in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, MK = PLCF.MK, N = PLCF.NET, W = PLCF.PWR;
+        f.installed = f.installed || {}; for (const t of PLCF.PROGS.ORDER) f.installed[t] = MK.makerBuild(t);
+        const cw = W.ctxOf(f), sw = W.suggest(f), id = 'unscrambler:M1', lead = sw.br[id].leads;
+        sw.br[id] = W.sizeBranch(W.motorOf(cw, id), { vfd: true }); sw.br[id].leads = lead; Object.assign(sw.br[id].p, { 46: 5, 47: 15 });
+        for (const m of cw.motors) { const b = sw.br[m.id]; if (b && W.bump(m, b).dir < 0) b.leads = '132'; }
+        W.setDraft(f, sw); W.saveTest(f, W.commission(f, sw)); W.install(f);
+        const ns = N.suggest(f); N.setDraft(f, ns); N.saveTest(f, N.commission(f, N.draft(f))); N.install(f);
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.facpwr', '1'); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+      // the boot toast (it shows 0.7 s after the boot, for about 4 s)
+      let bt = '';
+      for (let k = 0; k < 30 && !/480 V side/.test(bt); k++) { bt = await p.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')); if (!/480 V side/.test(bt)) await p.waitForTimeout(200); }
+      boot = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'), d = m && m.drv && m.drv.VFD1;
+        return { pwr: !!PLCF.PWR.inService(PLCF.game.save.factory), net: !!PLCF.NET.inService(PLCF.game.save.factory), drv: d ? { startNet: d.startNet, refNet: d.refNet, none: !!d.none } : null,
+          conv: Object.keys(m.io).some(a => m.io[a].tag === 'CONV'), tags: Object.keys(m.io).filter(a => /^VFD1:/.test(a)).length }; });
+      boot.toast = bt;
+    });
+    if (!boot || !boot.pwr || !boot.net || !boot.drv || !boot.drv.startNet || !boot.drv.refNet || boot.drv.none || boot.conv || boot.tags !== 9
+      || !/the unscrambler has a drive that starts over EtherNet\/IP now \(P046 5\), but the maker's program only turns on terminal 02, which the drive ignores: it stands until your own program runs the drive/.test(boot.toast)) notes.push('the set-up: ' + JSON.stringify(boot));
+    // Power it: the drive's network settings
+    let pw = null;
+    await step('vfd5d: Power it shows P046 5, P047 15, C143 and C144', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-power'); await p.waitForTimeout(500);
+      await p.click('#wp-svg [data-sel="m:unscrambler:M1"]'); await p.waitForTimeout(300);
+      pw = await p.evaluate(() => { const v = k => { const e = document.querySelector(`#wp-side select[data-pp="${k}"]`); return e ? e.options[e.selectedIndex].text : null; };
+        return { p46: v(46), p47: v(47), c143: v(143), c144: v(144), opts: [...(document.querySelector('#wp-side select[data-pp="143"]') || { options: [] }).options].map(o => o.text).join(','),
+          help: (document.querySelector('#wp-side') || { textContent: '' }).textContent.replace(/\s+/g, ' ') }; });
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-power.png') });
+      await p.evaluate(() => PLCF.pwrPlan.close()); await p.waitForTimeout(300);
+    });
+    if (!pw || pw.p46 !== '5 EtherNet/IP' || pw.p47 !== '15 EtherNet/IP' || pw.c143 !== '0 Fault' || pw.c144 !== '0 Fault' || pw.opts !== '0 Fault,1 Stop,2 Zero Data,3 Hold Last'
+      || !/P046 5 and P047 15: your own program starts it and sends its speed over EtherNet\/IP/.test(pw.help)) notes.push('Power it: ' + JSON.stringify(pw).slice(0, 500));
+    const W = () => p.evaluate(() => { const q = sel => document.querySelector(sel), tx = sel => ((q(sel) || {}).textContent || '').replace(/\s+/g, ' ').trim();
+      return { body: tx('#wo-body'), res: tx('#wo-result'), pass: !!q('#wo-result .result.pass'), fail: !!q('#wo-result .result.fail'), tl: !!q('#wo-timeline'), note: tx('.own-st'), rungs: PLCF.game.editor.prog.rungs.length }; });
+    const testIt = async () => {
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(200);
+      await p.evaluate(() => document.querySelector('#wo-test').click());
+      for (let k = 0; k < 160; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !!document.querySelector('#wo-result .result'))) break; }
+      await p.waitForTimeout(300);
+      return W();
+    };
+    let o0 = null, o1 = null, o2 = null, o3 = null;
+    await step('vfd5d: the unscrambler\'s own program runs VFD1', async () => {
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'unscrambler'))); await p.waitForTimeout(800);
+      await p.click('.tab[data-tab=wo]'); await p.click('[data-wo="own-unscrambler"]'); await p.waitForTimeout(300);
+      o0 = await W();
+      // the maker's program, as the PLC has it: VFD1 never starts
+      o1 = await testIt();
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-maker.png') });
+      if (o1.tl) {
+        await p.click('#wo-timeline'); await p.waitForTimeout(900);
+        o1.tlText = await p.evaluate(() => [...document.querySelectorAll('#term .tr-title, #term .tr-fail')].map(e => e.textContent).join(' ').replace(/\s+/g, ' '));
+        o1.rows = await p.evaluate(() => (document.querySelector('#term') || { textContent: '' }).textContent.includes('Drives on EtherNet/IP'));
+        await p.screenshot({ path: path.join(OUT, 'vfd5d-timeline.png') });
+      }
+      // the starter rungs, on a blank project, leave the belt's rungs to you
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.click('#wo-blank'); await p.waitForTimeout(300);
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.click('#wo-basics'); await p.waitForTimeout(300);
+      o2 = { toast: await p.evaluate(() => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ')), outs: await p.evaluate(() => PLCF.game.editor.prog.rungs.map(r => r.out && r.out.addr).join(',')) };
+      // the answer: its drive rungs, the tag list and the I/O tab
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.click('#wo-ans'); await p.waitForTimeout(200); await p.click('#wo-ans'); await p.waitForTimeout(300);
+      o2.ans = await p.evaluate(() => PLCF.game.editor.prog.rungs.map(r => r.out && r.out.addr).filter(a => /^VFD1:/.test(a)).join(','));
+      await p.evaluate(() => { document.querySelector('[data-tab="ladder"]').click(); }); await p.waitForTimeout(400);
+      o2.rung = await p.evaluate(() => { const r = [...document.querySelectorAll('.rung')].find(x => /VFD1:O\.Start/.test(x.textContent)); if (!r) return ''; r.scrollIntoView({ block: 'center' }); return r.textContent.replace(/\s+/g, ' '); });
+      await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-rungs.png') });
+      await p.click('#lad-tags'); await p.waitForTimeout(300);
+      o2.tags = await p.evaluate(() => { const b = document.querySelector('#lad-tagbox'); return b ? b.textContent.replace(/\s+/g, ' ') : ''; });
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-tags.png') });
+      await p.click('#lad-tags'); await p.waitForTimeout(200);
+      await p.evaluate(() => document.querySelector('[data-tab="io"]').click()); await p.waitForTimeout(400);
+      o2.io = await p.evaluate(() => (document.querySelector('#io-table') || { textContent: '' }).textContent.replace(/\s+/g, ' '));
+      o3 = await testIt();
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-pass.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!o0 || !/VFD1, the belt's drive, takes its start and its speed over EtherNet\/IP \(P046 5, P047 15 in Power it\)/.test(o0.body) || !/VFD1 runs the belt at 60\.00 Hz, and STOP stops it/.test(o0.body)) notes.push('the work order: ' + (o0 && o0.body.slice(0, 500)));
+    if (!o1 || !o1.fail || !/VFD1 did not start: nothing sets VFD1:O\.Start/.test(o1.res) || !/Failed at 1\.\d+ s/.test(o1.tlText || '') || !o1.rows) notes.push('the maker\'s program: ' + JSON.stringify(o1 && { res: o1.res.slice(0, 300), tl: o1.tlText, rows: o1.rows }));
+    if (!o2 || !/VFD1 starts the belt over EtherNet\/IP, so the belt's rungs \(and READY with them\) are yours/.test(o2.toast) || /O:0\/0/.test(o2.outs)) notes.push('the starter rungs: ' + JSON.stringify(o2 && { toast: o2.toast, outs: o2.outs }));
+    if (!o2 || o2.ans !== 'VFD1:O.Start,VFD1:O.Stop,VFD1:O.FreqCommand,VFD1:O.ClearFaults' || !/VFD1:O\.Start/.test(o2.rung)) notes.push('the answer\'s drive rungs: ' + JSON.stringify(o2 && { ans: o2.ans, rung: o2.rung }));
+    if (!o2 || !/Drives on EtherNet\/IP \(module-defined tags\)/.test(o2.tags) || !/VFD1:I\.Faulted/.test(o2.tags)) notes.push('the tag list: ' + (o2 && o2.tags.slice(0, 300)));
+    if (!o2 || !/VFD1:O\.FreqCommand ?INT, VFD1 on EtherNet\/IP/.test(o2.io)) notes.push('the I/O tab: ' + (o2 && o2.io.slice(-400)));
+    if (!o3 || !o3.pass || !/STOP, VFD1 tripping, an E-stop and VFD1's cable pulled all behave/.test(o3.res) || !/^In service: the unscrambler runs your program/.test(o3.note)) notes.push('the answer: ' + JSON.stringify(o3 && { res: o3.res.slice(0, 300), note: o3.note }));
+    // in the hall: VFD1 runs the belt from your program; its cable out
+    let h = null;
+    await step('vfd5d: VFD1 in the hall', async () => {
+      // a download puts the controller in PROG: with C144 0 Fault the drive faults (F073); STOP clears it in your program
+      await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'); PLCF.game.download(m, m.good); });
+      for (let k = 0; k < 30; k++) { await p.waitForTimeout(200); if (await p.evaluate(() => PLCF.game.MACHINES.find(x => x.st === 'unscrambler').plc.mode === 'RUN')) break; }
+      await p.waitForTimeout(300);
+      h = { dl: await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'); return { fault: m.drv.VFD1.fault, mode: m.plc.mode }; }) };
+      await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'); PLCF.game.press(m.id, 'stop', true); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'); PLCF.game.press(m.id, 'stop', false); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { for (const m of PLCF.game.MACHINES) if (m.kind !== 'utility') PLCF.game.press(m.id, 'start', true); }); await p.waitForTimeout(400);
+      await p.evaluate(() => { for (const m of PLCF.game.MACHINES) if (m.kind !== 'utility') PLCF.game.press(m.id, 'start', false); }); await p.waitForTimeout(4000);
+      const st = () => p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'unscrambler'), d = m.drv.VFD1;
+        return { hz: d.hz, fault: d.fault, v: +m.sim.v.toFixed(2), ro: PLCF.game.readout(m).filter(r => r[0] === 'Network').map(r => r[1]).join(), toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') }; });
+      h.run = await st();
+      // VFD1's cable out at the panel's Network tab
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'unscrambler'), 'net:')); await p.waitForTimeout(500);
+      await p.click('#cabview .cv-acts [data-a="net:VFD1"]');
+      for (let k = 0; k < 30; k++) { await p.waitForTimeout(200); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.st === 'unscrambler').drv.VFD1.fault === 73)) break; }
+      await p.waitForTimeout(400);
+      h.out = await st();
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-cab-vfd1-out.png') });
+      // back in: once it is Running again, STOP clears F073 and START runs it
+      await p.click('#cabview .cv-acts [data-a="net:VFD1"]');
+      for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.st === 'unscrambler').net.conn.VFD1.st === 'run')) break; }
+      await p.evaluate(() => PLCF.cabinet.close()); await p.waitForTimeout(300);
+      const m = await p.evaluate(() => PLCF.game.MACHINES.find(x => x.st === 'unscrambler').id);
+      h.plugged = await st();
+      await p.evaluate(id => PLCF.game.press(id, 'stop', true), m); await p.waitForTimeout(300); await p.evaluate(id => PLCF.game.press(id, 'stop', false), m); await p.waitForTimeout(300);
+      await p.evaluate(id => PLCF.game.press(id, 'start', true), m); await p.waitForTimeout(300); await p.evaluate(id => PLCF.game.press(id, 'start', false), m);
+      for (let k = 0; k < 30; k++) { await p.waitForTimeout(200); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.st === 'unscrambler').drv.VFD1.hz === 60)) break; }
+      h.back = await st();
+      await p.screenshot({ path: path.join(OUT, 'vfd5d-hall.png') });
+    });
+    if (!h || !h.dl || h.dl.fault !== 73 || h.dl.mode !== 'RUN' || h.run.hz !== 60 || !(h.run.v > 0) || h.out.fault !== 73 || h.out.hz || h.out.v || !/VFD1 F073 EN Net Loss/.test(h.out.ro) || !/VFD1: F073 EN Net Loss, its connection timed out \(C143 0 Fault\): it stopped\./.test(h.out.toast)
+      || h.plugged.fault !== 73 || h.back.hz !== 60 || h.back.fault) notes.push('the hall: ' + JSON.stringify(h).slice(0, 700));
+    await step('vfd5d: clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  vfd5d      drives on EtherNet/IP: Power it shows P046 5 / P047 15 / C143 / C144, the maker's program fails (VFD1 never starts), the starter rungs leave the belt to you, the answer's drive rungs, tags and I/O, it passes, and VFD1 runs the belt in the hall, F073 with its cable out, STOP and START run it again${notes.length ? ' | ' + notes.join(' | ') : ''}${errs.length > e0 ? ' | page errors: ' + errs.slice(e0).join(' / ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

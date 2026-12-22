@@ -43,6 +43,10 @@ The job is saved per player in `save.factory`:
 - `product`: one of `FACTORY.PRODUCTS` (the five plants' products). Only `bottles` is open; a saved job with a locked or
   unknown product, size or rate is cleaned up by `FACTORY.norm()` to the defaults (bottles, 500 mL, 480 a shift).
 - `size`: `500`, `1000` or `both` (a recipe on the HMI picks the size). `rate`: bottles per 15-minute shift, 300 / 480 / 720 / 960.
+- Clear the job (the job panel, two taps) deletes `save.factory` and the saves of the line's machines (`save.m.f1` ...
+  `f7`, UCP-1's `u1`: their PLC programs, terminal drafts and work orders), so a new job's machines start from their
+  makers' programs. At start-up with no job, such saves left by an older version go too (fixed in Part 5d: a stand-in
+  filler used to load the 2-valve filler's program its maker had put in f3's PLC).
 - Takt time = 900 s / rate (1.25 s at 720). Every machine on the line has to finish a bottle within it.
 - `FACTORY.HALL` is the floor plan in metres (x along the hall, z towards the entrance): walls, the line area
   (x -4..32, z 2..20, 1 m grid), the job board, MSB-1 on the back wall with 1.2 m kept clear in front, the compressor
@@ -580,7 +584,8 @@ takes the network out of service until it is tested again. The bottling plant le
   HMI's shortcut to its controller (the central HMI's one per machine, to each A1).
 - `mf` (VB1, RIO1): "Major fault on controller if connection fails while in Run mode". `fs` (VB1): `clear` (every valve
   shuts when the connection is lost) or `hold` (they stay as they were). Drives are status only in 4e: their start stays
-  on terminal 02, and a lost drive connection just makes its status stale (network control is Part 5).
+  on terminal 02, and a lost drive connection just makes its status stale. Part 5d runs them over the network (P046 5,
+  P047 15): see "The drives run over EtherNet/IP (Part 5d)".
 - `NET.normSys(s)` cleans one up, `keyOf` is its key, `empty()` nothing chosen, `full(sys, ctx)` an entry for every
   device there is now, `makers(f, sys)` the machine makers' networks ("Start from the machine makers' setup": Dual-IP,
   192.168.1.1 on A2 through a US8T, the HMI at .10, drives at .21/.22 on their parameters, VB1 and RIO1 on switches 031 and
@@ -882,6 +887,95 @@ Tests: run-all group `programs5c` (`plc-factory-tests/prog5c-checks.js`) and the
 
 Not in 5c: the drives started and sped over EtherNet/IP (5d), UCP-1 on your network, a module set to fault the controller
 in your program's test, ConnectionFaulted and the other module-defined status tags.
+
+### The drives run over EtherNet/IP (Part 5d)
+
+A PowerFlex 525 from your 480 V side (4c) can take its start and its speed from your program over EtherNet/IP instead of
+terminal 02 and the keypad. Only your 7 machines' drives (VFD1 on M1, VFD2 on the palletizer's M2), not UCP-1's pumps.
+
+**Power it** (`pwr.js`): `START_SRC` adds 5 *EtherNet/IP* (P046 [Start Source 1]), `SPEED_REF` adds 15 *EtherNet/IP*
+(P047 [Speed Reference1]); `PARAMS` add C143 [EN Comm Flt Actn] and C144 [EN Idle Flt Actn], `EN_ACT` 0 Fault (the
+default), 1 Stop, 2 Zero Data, 3 Hold Last (the drive's 4 Send Flt Cfg is not in the game). `normBr` leaves C143 / C144
+out of the save while they are 0, so a 4c save keeps its key and its test. The bump accepts P046 2 or 5 and P047 2 or
+15 (pumps: 2 only). `netNotes(m, p)` adds the test's notes: who runs the drive now, and a warning for C143 / C144 2 or 3
+(what the drive does then), which the 480 V test does not fail: your program's test shows it in action.
+`netRun(p)`: P046 5 or P047 15. The planner (`pwrplan.js`) has a select for each (`data-pp="143"`), labels C143/C144 and
+explains them.
+
+**The drive's tags** (`plc.js`): a drive run over the network on your network in service puts its module-defined tags
+in the machine's I/O list (`NET.attach` → `attachDrives`, from `VFD.io(d, what)`): `VFDn:O.Start`, `:O.Stop`,
+`:O.ClearFaults` (BOOL, Logic Command bits 1, 0 and 3), `:O.FreqCommand` (INT), `:I.Ready`, `:I.Active`, `:I.Faulted`,
+`:I.AtReference` (BOOL, Logic Status bits 0, 1, 7 and 8), `:I.OutputFreq` (INT). Each has `drv` and `net` = the drive's
+id, so `MODULES` has it and a GSV can read it; `need` on O.Start (P046 5) and O.FreqCommand (P047 15) is verify's
+"Nothing writes ...". With P046 5 the load's output point (CONV O:0/0, PAL_CONV O:0/2) leaves the I/O list. The internal
+id is the tag itself (`DRV_RE`, `isDrvBit`, `isDrvWord`); `typeOf` says BOOL or INT; bits go in `CONTACT_ADDRS` (O bits
+also in `BIT_OUT_ADDRS`), words in `WORD_ADDRS` (FreqCommand also in `DEST_ADDRS`); `DRIVES` lists the drives. The PLC
+keeps `DO[id]` (what the program writes) and `DI[id]` (what it reads), and `fieldD[id]`, what the drive last sent,
+copied into `DI` at each scan's input read. An INT keeps its low 16 bits (`toInt`): writing 40000 holds -25536 and logs
+a minor fault ("Overflow: ..."). CPT reads and writes the words by name. Verify warns about Start written with no Stop
+(a PowerFlex keeps running when Start goes back to 0). The ladder editor groups them as "Drive outputs / inputs
+(EtherNet/IP)", the tag list as "Drives on EtherNet/IP (module-defined tags)", the I/O tab lists them after the analog
+channels, and the timeline (`trace.js`, group `drv`) records each drive's input assembly before every scan
+(`run.drv[id] = { b, f }`: Ready 1, Active 2, Faulted 4, AtReference 8; OutputFreq) and replays it.
+
+**The drive** (`vfd.js`, `PLCF.VFD`, DOM-free): `create({ id, load, p, none })` → `{ run, fault, ref, hz, zero, link,
+startNet, refNet, c143, c144, kf }`; `step(d, cmd, term, link)` once a scan, link `'run'` (the connection runs and the
+controller is in RUN), `'lost'` (timed out: C143) or `'idle'` (PROG or faulted: C144). On a change to lost or idle: 0
+Fault (F073 EN Net Loss, it stops), 1 Stop, 2 Zero Data (the reference goes to 0, the drive stays running and moves off
+again once the controller sends a speed: no fresh Start), 3 Hold Last (it carries on). While the link runs: ClearFaults 0
+to 1 clears a fault; with P046 5 Stop at 1 stops it, and Start 0 to 1 with Stop at 0 and no fault starts it (a
+momentary start: Start back at 0 does not stop it); with P047 15 the reference is FreqCommand clamped to 0-6000 (0.01 Hz,
+P044 60.00 Hz), else the keypad's `kf`. With P046 2 it runs while terminal 02 is on (2-wire, a fresh 0 to 1 after a stop or
+a fault). `hz` follows at once (no ramp on the belts; the 480 V bench checks the accel and decel times). `trip(d, code)`
+(F007 Motor Overload), `status(d)` the input assembly, `running` (a run command, even at 0 Hz), `moving` (hz > 0.05),
+`text`. `none: true` (link `'none'`): a drive set to EtherNet/IP that no network in service reaches: it never takes a
+command, so it has no start (P046 5) or no speed (P047 15), whatever terminal 02 does, and no fault.
+
+**In the hall** (`net.js`): `NET.outputs` runs VB1, then `drives(m, out, dt)`: each drive steps with its link (the
+connection clock, `idle` when the PLC is not in RUN), sends its status to `plc.fieldD` unless the link is down (the
+controller keeps the last one), sets the load's output to the motor turning and `m.sim.spdK = hz / 60` for M1 (the
+packaging stations' belt speed). What a drive does on its own is a toast ("VFD1: F073 EN Net Loss, its connection timed
+out (C143 0 Fault): it stopped."). A download puts the controller in PROG, so with C144 0 the drive faults: STOP clears it
+in a program that pulses ClearFaults on STOP. `attachLone(m)` gives a machine your network doesn't reach its drives with
+`none` (faults.js calls `NET.outputs` for `m.net || m.drv`); the readout row "Drives" says it stands. The readout's
+Network row lists a faulted drive. main.js's boot toasts (`drvNote`, with the 480 V side's or the network's toast) say
+when a network-started drive's machine still runs its maker's program (it only turns on terminal 02, so the belt stands)
+or when a drive no network reaches stands; the starter-rung toast says the belt's rungs are yours when VFD1 starts the
+belt over the network (the starter rungs skip the belt and READY without CONV). The 480 V planner says "Its drive starts
+over EtherNet/IP".
+
+**Your program's test** (`progs.js`): `netDrives(f, type)` gives the drives your 480 V side in service runs over the
+network on that machine (`[{ id, load, out, p }]`, numbered VFD1/VFD2 in M1, M2 order like `pwr.js`); `netOf` adds each as
+a module `{ id, drv }` once it is on your network. `commission` fails first when a drive is run over the network and your
+network is not in service, or the drive is not on it. Run 1 (`basics`, `basicsRun`) runs the drives between the PLC and the
+station (`benchIo` adds their tags, `benchDrives(drives, conn)` steps each with the bench's connection clocks and the PLC's
+mode): a check on `'@VFD1'` reads the drive (running at its speed: 60.00 Hz with P047 15, the keypad's otherwise; or not
+running), `'!VFD1'` its fault; when VFD1 starts the belt over the network, the belt checks are on it. After the E-stop
+step each drive trips (F007 Motor Overload) with the machine running: the green light, READY and the process outputs off,
+the red light on; then STOP and START: the fault cleared (ClearFaults on STOP or START both pass) and the machine runs.
+The cable pull loop (5c) pulls each drive's cable too: the drive must stop by itself (C143 0 or 1; 2 "stayed running at
+0 Hz", 3 "carried on" fail with the C143 text), and the program must stop the machine with the red light (its status tags
+freeze while the cable is out, so only a GSV sees it); back in, still stopped (the red light off unless C143 0 left F073),
+then STOP and START run it. A failed drive check says why (`drvWhy`: nothing sets Start, Stop on too, Start already on,
+still faulted, FreqCommand in hundredths, kept running: set Stop) and points at the drive's tag (`addr`: `VFD1:O.Start`
+to run it, `:O.Stop` to stop it, `:O.ClearFaults`). The job runs (`MK.benchRun` with a `tap.outputs`) run the drives too;
+when one fails, `drvAfter` adds what the drives did (faulted, never turned the belt, kept running with Start back at 0,
+the wrong speed). The answer is `driveAware(netAware(maker's, io, mods), io, drives)`: a drive started over the network has
+the load's output turned into a BOOL (`BELT_RUN`, `PAL_RUN`; its contacts too) with `OTE VFDn:O.Start` on XIC of it and
+`OTE VFDn:O.Stop` on XIO of it; `MOV 6000` into FreqCommand with P047 15; `OTE VFDn:O.ClearFaults` on XIO STOP_PB;
+`DRIVES_OK` (XIO each Faulted) in the seal-in and XIO DRIVES_OK on a branch of the red light. The work order's brief,
+Done when, tech notes (P046/P047, the momentary Start, Stop, ClearFaults, 0.01 Hz, C143/C144) and hints say how; its hints
+call the load's output BELT_RUN / PAL_RUN. `progKey` adds `|vfd:VFD1=M1:5/15/0` (each drive's P046, P047 and C143), so a
+change in Power it takes the program out of service; `prune` says `'vfd'`. The network test's cable pulls (`pullBench`)
+run the drives too when your program in service runs them.
+
+Tests: run-all group `drives5d` (`plc-factory-tests/prog5d-checks.js`) and the browser part `vfd5d`.
+
+Not in 5d (said plainly in the game or left out): Jog, direction, datalinks, the drive's fault code and other parameters
+over the network, P043/P044, Send Flt Cfg, UCP-1's pump drives, the HMI's speed setpoint, the controller to PROG in your
+program's test (the engine has no prescan: play only). Checked with Rockwell's manuals: C143/C144 and their actions, the
+Logic Command and Status bits, the frequency in 0.01 Hz, F073; not checked: that F073 is also the idle fault's code, and
+the profile's exact tag names and "Start is a momentary start" (taken from the PowerFlex 4-class manuals).
 
 ## Game loop
 

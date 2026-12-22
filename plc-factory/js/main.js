@@ -34,19 +34,34 @@
   let save = {};
   try { save = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { save = {}; }
   save.m = save.m || {};
+  // (step 6 Part 5d) no job, no line: the saves of your factory's machines (f1 ... f7, UCP-1's u1) left by a job cleared
+  // before Clear the job took them along go now, so a new job's machines start from their makers' programs
+  if (!save.factory) for (const id of Object.keys(save.m)) if (/^(f\d+|u1)$/.test(id)) delete save.m[id];
   if (save.draft && !save.m.c1) save.m.c1 = { draft: save.draft, plcProg: save.plcProg, done: save.done, wo: save.wo, hints: save.hints };
   ['draft', 'plcProg', 'done', 'wo', 'hints'].forEach(k => delete save[k]);
   if (FAC && save.factory) { save.factory = FAC.norm(save.factory); if (!save.factory) delete save.factory; }
   // Part 5a: your own programs tested on a build that has changed since go out of service (kept to load again)
   const progsOut = FAC && save.factory && P.PROGS ? P.PROGS.prune(save.factory) : [];
-  // (Part 5c) why: 'build' (the machine changed), 'net' (your network moved its points), 'plan' (UCP-1's I/O list)
+  // (Part 5c) why: 'build' (the machine changed), 'net' (your network moved its points), 'plan' (UCP-1's I/O list),
+  // (Part 5d) 'vfd' (a drive's start, speed or C143 changed in Power it)
   const outBy = why => progsOut.filter(t => ((progsOut.why && progsOut.why[t]) || 'build') === why);
   function progsOutText() {
-    const nm = t => (t === 'utilities' ? 'UCP-1' : 'the ' + P.PROGS.NAME[t]), A = outBy('build'), B = outBy('net'), C = outBy('plan'), out = [];
+    const nm = t => (t === 'utilities' ? 'UCP-1' : 'the ' + P.PROGS.NAME[t]), A = outBy('build'), B = outBy('net'), C = outBy('plan'), D = outBy('vfd'), out = [];
     if (A.length) out.push(`Your own program for ${A.map(nm).join(' and ')} was tested on a machine that has changed since, so ${A.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     if (B.length) out.push(`Your own program for ${B.map(nm).join(' and ')} was tested before your network changed what is on ${B.length > 1 ? 'them' : 'it'}, so ${B.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     if (C.length) out.push('Your own program for UCP-1 was tested on another I/O list (what you piped changed), so UCP-1 runs the integrator\'s program again.');
+    if (D.length) out.push(`Your own program for ${D.map(nm).join(' and ')} was tested before a drive's start, speed or C143 changed in Power it, so ${D.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     return out.join(' ') + ' The terminal loads yours again (Your own program) to fix it and test it again.';
+  }
+  // (Part 5d) machines whose belt drive starts over EtherNet/IP while the maker's program runs (it only turns on terminal
+  // 02, which the drive ignores now), and drives set to EtherNet/IP that no network in service reaches
+  function drvNote() {
+    const has = (m, fn) => !!m.drv && Object.values(m.drv).some(fn), nm = m => 'the ' + ((P.PROGS && P.PROGS.NAME[m.st]) || m.short || m.name);
+    const and = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+    const mk = MACHINES.filter(m => !m.ownProg && has(m, d => d.startNet && !d.none)), lone = MACHINES.filter(m => has(m, d => d.none)), out = [];
+    if (mk.length) out.push(`${and(mk.map(nm))} ${mk.length > 1 ? 'have drives' : 'has a drive'} that ${mk.length > 1 ? 'start' : 'starts'} over EtherNet/IP now (P046 5), but the maker's program only turns on terminal 02, which the drive ignores: ${mk.length > 1 ? 'they stand' : 'it stands'} until your own program runs the drive (Your own program, in the machine's terminal).`);
+    if (lone.length) out.push(`On ${and(lone.map(nm))} a drive is set to EtherNet/IP, but your network in service doesn't reach it, so it stands. Put your network in service with it (Network it), or set it back to terminal 02 and the keypad in Power it (P046 2, P047 2).`);
+    return out.join(' ');
   }
   // Part 5b: UCP-1's I/O list got TV-1xx's positioner on a new OF4, so a UCP-1 panel you wired before is out of service
   const ofNew = !!(FAC && save.factory && P.UTIL && P.UTIL.ofNew && !save.of5b && P.UTIL.ofNew(save.factory));
@@ -508,7 +523,8 @@
     const st = $('#wo-starter'); if (st) st.onclick = () => { editor.setProgram(w.starter); toast('Starting program loaded in the editor. Download it to run it.'); };
     // Part 5a: your own program: a blank project, the starter rungs, and back to the maker's program
     const bl = $('#wo-blank'); if (bl) bl.onclick = () => { editor.setProgram({ version: 1, rungs: [] }); showTab('ladder'); toast('A blank project: no rungs yet. The PLC keeps running what is on it until you download. Your tags are in the I/O and data tab.'); };
-    const bs = $('#wo-basics'); if (bs) bs.onclick = () => { editor.setProgram(P.PROGS.withStarter(s.draft, m)); showTab('ladder'); toast(m.kind === 'utility' ? 'Starter rungs added at the top: a CPT for each transmitter, its raw milliamps scaled into its tag. The valves, the pumps and the trips are yours to write.' : 'Starter rungs added at the top: the seal-in, the belt, READY and the lights' + (Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : '') + '. The machine\'s own job is yours to write.'); };
+    const bs = $('#wo-basics'); if (bs) bs.onclick = () => { editor.setProgram(P.PROGS.withStarter(s.draft, m)); showTab('ladder'); toast(m.kind === 'utility' ? 'Starter rungs added at the top: a CPT for each transmitter, its raw milliamps scaled into its tag. The valves, the pumps and the trips are yours to write.' : (m.drv && Object.values(m.drv).some(d => d.load === 'M1' && d.startNet && !d.none) ? `Starter rungs added at the top: the seal-in and the lights${Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : ''}. ${Object.values(m.drv).find(d => d.load === 'M1').id} starts the belt over EtherNet/IP, so the belt's rungs (and READY with them) are yours, with the machine's own job.`
+        : 'Starter rungs added at the top: the seal-in, the belt, READY and the lights' + (Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : '') + '. The machine\'s own job is yours to write.')); };
     const ol = $('#wo-old'); if (ol) ol.onclick = () => { editor.setProgram(P.PROGS.oldProg(save.factory, m.st)); showTab('ladder'); toast('Your last program is in the editor: the one that was in service before. Fix what changed and test it again.'); };
     const mk = $('#wo-maker'); if (mk) mk.onclick = () => {
       P.PROGS.uninstall(save.factory, m.st); m.good = P.clone(m.maker); m.ownProg = false; s.done[w.id] = false;
@@ -621,7 +637,9 @@
     Object.keys(io).forEach(a => { const m = /^I:1\.(\d+)$/.exec(a); if (m) ana.push('IR:' + m[1], a); else if (/^O:1\./.test(a)) ana.push(a); });
     $('#io-table tbody').innerHTML = dig.map(a => `<tr data-frow="${a}"><td><b>${esc(T[a] ? T[a].tag : a)}</b> <span class="fbadge" hidden>F</span></td><td class="alias">${esc(P.logixAddr(a))}</td><td>${esc(X(io[a].desc))}</td><td><i class="led" data-io="${a}"></i></td>
       <td class="fcell"><button class="fbtn-on" data-force="${a}" data-v="1">Force on</button><button data-force="${a}" data-v="0">Force off</button><button data-force="${a}" data-v="">Clear</button></td></tr>`).join('') +
-      ana.map(a => `<tr><td><b>${esc(P.tagOf(a))}</b></td><td class="alias">${esc(P.logixAddr(a) || 'REAL, from the CPT')}</td><td>${esc(X(T[a] ? T[a].desc : ''))}</td><td class="num" data-w="${a}"></td><td></td></tr>`).join('');
+      ana.map(a => `<tr><td><b>${esc(P.tagOf(a))}</b></td><td class="alias">${esc(P.logixAddr(a) || 'REAL, from the CPT')}</td><td>${esc(X(T[a] ? T[a].desc : ''))}</td><td class="num" data-w="${a}"></td><td></td></tr>`).join('') +
+      // (Part 5d) a drive's module-defined tags, as the I/O tree has them under the drive
+      Object.keys(io).filter(a => /^VFD\d:/.test(a)).map(a => `<tr><td><b>${esc(a)}</b></td><td class="alias">${esc(P.typeOf(a))}, ${esc(io[a].drv)} on EtherNet/IP</td><td>${esc(X(io[a].desc))}</td>${P.typeOf(a) === 'INT' ? `<td class="num" data-w="${a}"></td>` : `<td><i class="led" data-bool="${a}"></i></td>`}<td></td></tr>`).join('');
     renderForces();
     const bools = Object.keys(T).filter(id => /^B3:0\//.test(id) && shown(id));
     $('#bits').innerHTML = bools.length ? bools.map(id => `<span title="${esc(T[id].desc || '')}"><i class="led" data-bool="${id}"></i>${esc(T[id].tag)}</span>`).join('') : '<span class="help">No BOOL tags in this program.</span>';
@@ -723,7 +741,7 @@
       if (FAC && P.PANEL && m.st) rows.push(['Control panel', m.panel ? 'Wired by you' : 'The machine maker\'s']);
       if (m.sfGuard) rows.push(['Guard door', s.guard === false ? 'OPEN' : 'Closed', s.guard === false ? 'bad' : '']);
       if (FAC && P.SAFE && m.st) rows.push(['Safety circuit', m.sfMine ? 'Yours, validated' : 'The machine maker\'s']);
-      if (m.net && P.NET) rows.push(P.NET.readout(m));
+      if ((m.net || m.drv) && P.NET) rows.push(P.NET.readout(m));
       if (m.plc && m.plc.mode === 'FAULT' && m.plc.fault) rows.push(['PLC', `Major fault T03:C${m.plc.fault.code} (${m.plc.fault.mod})`, 'bad']);
       rows.push(['Line OEE', Math.round(o.oee * 100) + '%']);
       return rows;
@@ -863,9 +881,9 @@
       else if (aired) setTimeout(() => toast('Your air system is saved, but it no longer fits the line as it stands, so the rented compressor feeds the line. Open Pipe it, then Air, to fix it.', 'warn'), 700);
       else if (sumped && srt) setTimeout(() => toast(`Your floor sump is in service: the trench under the filler runs to ${srt.sys.pit ? 'SP-301' : 'the pit'}, and ${P.SUMP.TAGS.pumps.join(' and ')} take turns on the floats. Their Hand-Off-Auto switches are on the panel CP-301 by the pit, and the washdown hose by the filler turns on and off.`, 'ok'), 700);
       else if (sumped) setTimeout(() => toast('Your sump is saved, but it no longer fits the line as it stands, so a contractor\'s pump keeps the pit down. Open Pipe it, then Sump, to fix it.', 'warn'), 700);
-      else if (powered && P.PWR && P.PWR.inService(save.factory)) setTimeout(() => toast(`Your 480 V side is in service: ${P.PWR.feedersOf(save.factory).filter(Boolean).length} feeders from MSB-1, and every motor on your branch circuits. MSB-1's power meter shows what the factory draws.`, 'ok'), 700);
+      else if (powered && P.PWR && P.PWR.inService(save.factory)) setTimeout(() => { const dn = drvNote(), po = outBy('vfd').length ? ' ' + progsOutText() : ''; toast(`Your 480 V side is in service: ${P.PWR.feedersOf(save.factory).filter(Boolean).length} feeders from MSB-1, and every motor on your branch circuits. MSB-1's power meter shows what the factory draws.${dn ? ' ' + dn : ''}${po}`, dn || po ? 'warn' : 'ok'); }, 700);
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
-      else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.' + (outBy('net').length ? ' ' + progsOutText() : ''), outBy('net').length ? 'warn' : 'ok'), 700);
+      else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.' + (drvNote() ? ' ' + drvNote() : '') + (outBy('net').length || outBy('vfd').length ? ' ' + progsOutText() : ''), outBy('net').length || outBy('vfd').length || drvNote() ? 'warn' : 'ok'), 700);
       else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.' + (outBy('net').length ? ' ' + progsOutText() : ''), 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);

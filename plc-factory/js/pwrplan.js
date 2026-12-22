@@ -119,7 +119,7 @@
     const b = S.br[m.id] || {}, C = W.branchCheck(m, b), D = W.PROT[b.prot];
     let s = `<div class="fp-sel wp-card"><p><b>${esc(m.label)}</b> <small>${esc(m.what)}</small></p>
       <p class="mb-small wp-plate">Nameplate: ${m.kw} kW (${esc(m.hp)} hp), 460 V, 3 PH, 60 Hz, <b>FLA ${fA(m.fla)}</b>, ${m.rpm} rpm, SF ${m.sf}. NEC table current (FLC): ${m.flc === m.fla && m.conv && m.tag === 'M1' ? 'no row under ½ hp, so the nameplate\'s' : ''} <b>${fA(m.flc)}</b>.</p>
-      <p class="mb-small">Size the fuses or breaker from the table's FLC; set the overload from the nameplate's FLA. ${m.coil === 'dc24' ? 'Its starter is switched by the PLC\'s 24 V DC output.' : 'Its starter is switched by the Hand-Off-Auto switch on its own 120 V control transformer.'}</p></div>`;
+      <p class="mb-small">Size the fuses or breaker from the table's FLC; set the overload from the nameplate's FLA. ${b.st === 'vfd' && b.p && b.p[46] === 5 ? 'Its drive starts over EtherNet/IP (P046 5): your own program sends it Start and Stop.' : m.coil === 'dc24' ? 'Its starter is switched by the PLC\'s 24 V DC output.' : 'Its starter is switched by the Hand-Off-Auto switch on its own 120 V control transformer.'}</p></div>`;
     s += `<div class="fp-sel"><p><b>Short-circuit protection</b></p>${chips('prot', W.PROT_IDS.map(k => [k, W.PROT[k].short.replace(/^./, c => c.toUpperCase())]), b.prot)}`;
     if (D) {
       s += `<p class="mb-small">${esc(D.teaches)}</p>`;
@@ -145,13 +145,16 @@
         const p = b.p, num = (k, step) => `<input type="number" data-pp="${k}" step="${step}" value="${p[k]}" aria-label="P0${k}">`;
         s += `<p class="mb-small">A new drive comes set for its own size and for its keypad. Its own overload protects the motor (P033), so no overload relay or contactor. Fuses on its input, sized from its manual.</p><table class="mb-price wp-par">`;
         for (const [k, name, unit] of W.PARAMS) {
-          const id = k === 'kf' ? 'Keypad Freq' : 'P0' + k;
-          const inp = k === 46 ? `<select data-pp="46">${Object.entries(W.START_SRC).map(([v, t]) => `<option value="${v}"${+v === p[46] ? ' selected' : ''}>${v} ${t}</option>`).join('')}</select>`
-            : k === 47 ? `<select data-pp="47">${Object.entries(W.SPEED_REF).map(([v, t]) => `<option value="${v}"${+v === p[47] ? ' selected' : ''}>${v} ${t}</option>`).join('')}</select>`
+          const id = k === 'kf' ? 'Keypad Freq' : k > 100 ? 'C' + k : 'P0' + k;
+          const sel = (opts, v) => `<select data-pp="${k}" aria-label="${esc(id)}">${Object.entries(opts).map(([x, t]) => `<option value="${x}"${+x === v ? ' selected' : ''}>${x} ${t}</option>`).join('')}</select>`;
+          const inp = k === 46 ? sel(W.START_SRC, p[46]) : k === 47 ? sel(W.SPEED_REF, p[47])
+            : k === 143 || k === 144 ? sel(W.EN_ACT, p[k] || 0) // (Part 5d) its fault actions on EtherNet/IP
               : num(k, k === 33 || k === 34 ? 0.01 : k === 41 || k === 42 ? 0.1 : 1);
           s += `<tr><td>${esc(id)}<br><small>${esc(name)}</small></td><td>${inp}</td><td>${esc(unit)}</td></tr>`;
         }
         s += '</table>';
+        // (Part 5d) running it over EtherNet/IP
+        s += `<p class="mb-small">P046 5 and P047 15: your own program starts it and sends its speed over EtherNet/IP (FreqCommand, in hundredths of a hertz), once your network is in service. C143 says what it does when that connection times out, C144 when the controller stops running (Program mode or a fault): 0 Fault (F073, it stops), 1 Stop, 2 Zero Data (0 Hz, but still running), 3 Hold Last (carries on).</p>`;
       }
     }
     s += `</div><div class="fp-sel"><p><b>The motor leads</b> <small>on the ${b.st === 'vfd' ? 'drive\'s U, V, W' : 'overload\'s 2/T1, 4/T2, 6/T3'}</small></p>${chips('ld', W.LEADS.map(l => [l, l.split('').map(n => 'T' + n).join(' ')]), b.leads || '123')}

@@ -131,6 +131,7 @@
     return P.typeOf(a);
   }
   const GROUPS = [[/^I:0\//, 'Inputs (Local:1)'], [/^O:0\//, 'Outputs (Local:2)'], [/^IR:/, 'Analog in, raw mA (Local:3)'], [/^I:1\./, 'Analog in, scaled'], [/^O:1\./, 'Analog out (Local:4)'],
+    [/^VFD\d:O\./, 'Drive outputs (EtherNet/IP)'], [/^VFD\d:I\./, 'Drive inputs (EtherNet/IP)'],
     [/^B3:0\//, 'BOOL tags'], [/^B3:1/, 'TRACK'], [/^T4:/, 'TIMER tags'], [/^C5:/, 'COUNTER tags'], [/^N7:/, 'DINT tags'], [/^F8:/, 'REAL tags']];
   const groupOf = a => (GROUPS.find(g => g[0].test(a)) || [null, 'Other'])[1];
   function addrOptions(list, sel) {
@@ -161,7 +162,7 @@
   }
   // A number typed in an instruction, or a tag, as the player sees it
   const opText = x => x === undefined || x === null || x === '' ? '' : P.isLit(x) ? String(x) : P.tagOf(x);
-  const NUMERIC = a => ['DINT', 'REAL'].includes(P.typeOf(a));
+  const NUMERIC = a => ['DINT', 'INT', 'REAL'].includes(P.typeOf(a)); // INT: a drive's words (Part 5d)
   // Break a long CPT expression into lines that fit its box
   function wrap(s, n) {
     const out = []; let line = '';
@@ -530,7 +531,7 @@
       if (P.isLit(t)) return { v: t };
       const id = P.idOf(t);
       if (!id) return { err: `There is no tag called ${t.toUpperCase()} in this PLC. Make it in Tags first.` };
-      if (!NUMERIC(id)) return { err: `${P.tagOf(id)} is a ${P.typeOf(id)}. This needs a number, or a DINT or REAL tag.` };
+      if (!NUMERIC(id)) return { err: `${P.tagOf(id)} is a ${P.typeOf(id)}. This needs a number, or a DINT, INT or REAL tag.` };
       return { v: id };
     }
 
@@ -641,12 +642,12 @@
     renderTags() {
       const el = this.tagEl, used = P.usedIds(this.prog), plc = this.livePlc, user = this.prog.tags || {};
       const ids = Object.keys(P.TAGS);
-      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:1\//.test(id)],
+      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Drives on EtherNet/IP (module-defined tags)', id => /^VFD\d:/.test(id)], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:1\//.test(id)],
         ['TIMER', id => /^T4/.test(id)], ['COUNTER', id => /^C5/.test(id)], ['DINT', id => /^(N7|B3:1$)/.test(id)], ['REAL', id => /^F8/.test(id)]];
       const row = id => {
         const e = P.TAGS[id], mine = !!user[id];
         return `<tr class="${mine ? 'mine' : ''}"><td><b>${esc(e.tag)}</b>${mine ? ` <button class="ghost tx" data-ren="${id}" title="Rename" aria-label="Rename ${esc(e.tag)}">✎</button><button class="ghost tx" data-del="${id}" title="Delete" aria-label="Delete ${esc(e.tag)}">✕</button>` : ''}</td>
-          <td class="ty">${esc(e.alias ? e.alias : e.type)}</td><td class="v" data-tv="${id}">${plc ? esc(valueOf(plc, id)) : ''}</td></tr>${e.desc ? `<tr class="d"><td colspan="3">${esc(e.desc)}</td></tr>` : ''}`;
+          <td class="ty">${esc(e.alias ? e.alias : e.type || P.typeOf(id))}</td><td class="v" data-tv="${id}">${plc ? esc(valueOf(plc, id)) : ''}</td></tr>${e.desc ? `<tr class="d"><td colspan="3">${esc(e.desc)}</td></tr>` : ''}`;
       };
       const nt = this.tagForm || { name: '', type: 'BOOL', desc: '' };
       el.innerHTML = `<div class="gh"><b>Controller Tags</b><button id="lad-tagx" aria-label="Close tags">✕</button></div>

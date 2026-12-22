@@ -90,7 +90,11 @@
     if (c) c.onclick = () => {
       const g = G(), onFloor = g.MACHINES.length > 0;
       if (!c.dataset.armed) { c.dataset.armed = 1; c.textContent = onFloor ? 'Tap again: your line comes off the floor too' : 'Tap again to clear the job'; setTimeout(() => { if (c.isConnected) { delete c.dataset.armed; c.textContent = 'Clear the job'; } }, 3000); return; }
-      delete g.save.factory; g.persist(); changed(); close();
+      // the line's machines go with the job: their PLC programs, terminal drafts and work orders (save.m.f1 ... f7, and
+      // UCP-1's u1). A machine you installed put its maker's program there, and a new job's stand-in must not run it.
+      delete g.save.factory;
+      for (const id of Object.keys(g.save.m || {})) if (/^(f\d+|u1)$/.test(id)) delete g.save.m[id];
+      g.persist(); changed(); close();
       if (P.factoryPlan) P.factoryPlan.ghosts();
       if (onFloor) { try { sessionStorage.setItem('plcfactory.boot', 'play'); } catch (e) { /* ignore */ } g.toast('Job cleared. Taking your line off the floor…'); setTimeout(() => location.reload(), 300); return; }
       g.toast('Job cleared. The job board is blank again.');

@@ -65,12 +65,20 @@
   const VFDS = { D1P4: { out: 1.4, inp: 1.9, kw: 0.4, fmax: 6, price: 560 }, D2P3: { out: 2.3, inp: 3.2, kw: 0.75, fmax: 6, price: 640 },
     D4P0: { out: 4.0, inp: 5.7, kw: 1.5, fmax: 10, price: 760 }, D6P0: { out: 6.0, inp: 7.5, kw: 2.2, fmax: 15, price: 890 }, D010: { out: 10.5, inp: 13.8, kw: 4, fmax: 25, price: 1150 } };
   const VFD_IDS = Object.keys(VFDS);
-  const START_SRC = { 1: 'Keypad', 2: 'DigIn TrmBlk', 3: 'Serial/DSI', 4: 'Network Opt' };
-  const SPEED_REF = { 1: 'Drive Pot', 2: 'Keypad Freq', 3: 'Serial/DSI', 4: 'Network Opt', 5: '0-10V Input', 6: '4-20mA Input' };
+  // (Part 5d) 5 and 15: the drive's embedded EtherNet/IP port, so your program starts it and sends its speed
+  const START_SRC = { 1: 'Keypad', 2: 'DigIn TrmBlk', 3: 'Serial/DSI', 4: 'Network Opt', 5: 'EtherNet/IP' };
+  const SPEED_REF = { 1: 'Drive Pot', 2: 'Keypad Freq', 3: 'Serial/DSI', 4: 'Network Opt', 5: '0-10V Input', 6: '4-20mA Input', 15: 'EtherNet/IP' };
+  // (Part 5d) what the drive does when its EtherNet/IP connection times out (C143) or the controller stops running
+  // (C144). 4 Send Flt Cfg (C145-C150) is not in the game.
+  const EN_ACT = { 0: 'Fault', 1: 'Stop', 2: 'Zero Data', 3: 'Hold Last' };
   // A new drive out of the box (its own rating where the motor's goes)
-  const vfdDefault = id => ({ 31: 460, 32: 60, 33: VFDS[id].out, 34: VFDS[id].out, 36: 1750, 41: 10, 42: 10, 46: 1, 47: 1, kf: 60 });
+  const vfdDefault = id => ({ 31: 460, 32: 60, 33: VFDS[id].out, 34: VFDS[id].out, 36: 1750, 41: 10, 42: 10, 46: 1, 47: 1, kf: 60, 143: 0, 144: 0 });
   const PARAMS = [[31, 'Motor NP Volts', 'V'], [32, 'Motor NP Hertz', 'Hz'], [33, 'Motor OL Current', 'A'], [34, 'Motor NP FLA', 'A'], [36, 'Motor NP RPM', 'rpm'],
-    [41, 'Accel Time 1', 's'], [42, 'Decel Time 1', 's'], [46, 'Start Source 1', ''], [47, 'Speed Reference1', ''], ['kf', 'Keypad Freq', 'Hz']];
+    [41, 'Accel Time 1', 's'], [42, 'Decel Time 1', 's'], [46, 'Start Source 1', ''], [47, 'Speed Reference1', ''], ['kf', 'Keypad Freq', 'Hz'],
+    [143, 'EN Comm Flt Actn', ''], [144, 'EN Idle Flt Actn', '']];
+  const INT_P = [46, 47, 143, 144];
+  // Is this drive run over EtherNet/IP (its start, its speed or both)?
+  const netRun = p => !!p && (p[46] === 5 || p[47] === 15);
   const LEADS = ['123', '132', '213', '231', '312', '321'];
   const odd = l => ['132', '213', '321'].includes(l);
   // Feeders: molded-case breakers in MSB-1 (NEC 240.6 standard sizes; 15 A is the smallest), THHN copper in conduit
@@ -172,7 +180,9 @@
       const d = o.vfd ? vfdDefault(o.vfd) : null, src = b.p && typeof b.p === 'object' ? b.p : {};
       if (d) {
         o.p = {};
-        for (const [k] of PARAMS) { const v = okNum(src[k], 0, 10000); o.p[k] = v == null ? d[k] : k === 46 || k === 47 ? Math.round(v) : r2(v); }
+        for (const [k] of PARAMS) { const v = okNum(src[k], 0, 10000); o.p[k] = v == null ? d[k] : INT_P.includes(k) ? Math.round(v) : r2(v); }
+        // (Part 5d) C143 and C144: 0 to 3, and left out at 0 (their default), so a save from before 5d keeps its test
+        for (const k of [143, 144]) { if (!(o.p[k] >= 1 && o.p[k] <= 3)) delete o.p[k]; }
       }
     }
     return o;
@@ -350,9 +360,9 @@
     } else {
       const p = b.p || {};
       if (!vfdOf(b)) return { ok: false, text: `${m.label}: no drive chosen yet.` };
-      if (m.pump ? false : p[46] !== 2) return { ok: false, text: `${m.label}: the PLC's RUN comes in on the drive's terminal block, but P046 Start Source 1 is ${p[46]} (${START_SRC[p[46]] || '?'}): the drive ignores it. Set P046 to 2 (DigIn TrmBlk).` };
+      if (m.pump ? false : p[46] !== 2 && p[46] !== 5) return { ok: false, text: `${m.label}: the PLC's RUN comes in on the drive's terminal block, but P046 Start Source 1 is ${p[46]} (${START_SRC[p[46]] || '?'}): the drive ignores it. Set P046 to 2 (DigIn TrmBlk), or 5 (EtherNet/IP) for your own program to start it over the network.` };
       if (p[47] === 1) return { ok: false, text: `${m.label}: the drive says RUN, 0.0 Hz. P047 Speed Reference1 is 1 (Drive Pot) and the pot on the front is at zero. Set P047 to 2 (Keypad Freq) and the Keypad Freq to 60 Hz.` };
-      if (p[47] !== 2) return { ok: false, text: `${m.label}: the drive runs at 0.0 Hz: P047 Speed Reference1 is ${p[47]} (${SPEED_REF[p[47]] || '?'}), and nothing sends it a speed that way yet. Use 2 (Keypad Freq).` };
+      if (p[47] !== 2 && !(p[47] === 15 && !m.pump)) return { ok: false, text: `${m.label}: the drive runs at 0.0 Hz: P047 Speed Reference1 is ${p[47]} (${SPEED_REF[p[47]] || '?'}), and nothing sends it a speed that way yet. Use 2 (Keypad Freq)${m.pump ? '' : ', or 15 (EtherNet/IP) for your own program to send it'}.` };
     }
     const dir = m.sense * (odd(b.leads) ? -1 : 1);
     const what = m.conv ? (dir > 0 ? 'the belt crept toward the outfeed: forward' : 'the belt crept back toward the infeed: backwards')
@@ -388,7 +398,7 @@
       else add(tIn > 10, `${m.label}: started on the drive in ${p[41]} s, ${fA(Is)} at most.`);
       if (p[42] < 0.5) add(false, `${m.label}: F005 OverVoltage on the stop: the load pushed energy back into the drive faster than it could take it. Decel Time 1 (P042) at least 0.5 s.`);
       else if (p[42] > 5) add(false, `${m.label}: ${p[42]} s to stop (P042): bottles coast into the next machine after it says stop. 0.5 to 5 s.`);
-      if (Math.abs(p.kf - 60) > 0.5) add(false, `${m.label}: running at ${p.kf} Hz, the belt runs at ${Math.round(0.8 * p.kf / 60 * 100) / 100} m/s, and every timer in the maker's program is set for 0.8 m/s at 60 Hz. Keypad Freq 60 Hz.`);
+      if (p[47] !== 15 && Math.abs(p.kf - 60) > 0.5) add(false, `${m.label}: running at ${p.kf} Hz, the belt runs at ${Math.round(0.8 * p.kf / 60 * 100) / 100} m/s, and every timer in the maker's program is set for 0.8 m/s at 60 Hz. Keypad Freq 60 Hz.`);
     } else {
       const Is = LRA * m.fla, t = tripTime(b, Is);
       const D = PROT[b.prot];
@@ -439,11 +449,27 @@
     res.lines.push({ pass: !back.length, text: back.length ? `Bumped every motor: ${list(back)} ${back.length > 1 ? 'run' : 'runs'} backwards` : `Bumped every motor: all ${ctx.motors.length} turn the right way` });
     res.lines.push({ pass: !mBad.length, text: mBad.length ? `Start and run: ${mBad.length} problem${mBad.length > 1 ? 's' : ''} (${list(mBad.map(l => nameOf(l.m)).filter((x, i, a) => a.indexOf(x) === i).slice(0, 3))}${mBad.length > 3 ? '...' : ''})` : `Start and run: every motor started, ran 10 minutes and would trip in time in a jam` });
     res.lines.push({ pass: !fBad.length, text: fBad.length ? `Feeders: ${fBad.length} tripped` : `Feeders: all ${ctx.users.length} closed and held` });
+    // (Part 5d) the drives run over EtherNet/IP: who runs them now, and what they do when the connection goes
+    for (const m of ctx.motors) { const b = sys.br[m.id]; if (b && b.st === 'vfd' && b.p && !m.pump) res.notes.push(...netNotes(m, b.p)); }
     const tot = ctx.users.reduce((s, u) => s + feederNeeds(ctx, sys, u).load, 0);
     res.notes.push(`Everything at full load draws about ${fA(tot)} from MSB-1 (its main is 1200 A).`);
     res.notes.push(`${ctx.users.length} of ${SPACES} feeder spaces used.`);
     res.pass = res.lines.every(l => l.pass);
     return res;
+  }
+
+  // (Part 5d) A drive run over EtherNet/IP: what runs it now, and what C143 and C144 make it do
+  function netNotes(m, p) {
+    if (!netRun(p)) return [];
+    const st = p[46] === 5, sp = p[47] === 15, out = [];
+    out.push(`${m.label}: its drive ${st && sp ? 'starts and takes its speed' : st ? 'starts' : 'takes its speed'} over EtherNet/IP (${[st ? 'P046 5' : '', sp ? 'P047 15' : ''].filter(Boolean).join(', ')}): your own program runs it, once your network is in service (Your own program, in the ${m.where.toLowerCase()}'s terminal). The maker's program ${st ? 'starts it on terminal 02, which it ignores now' : 'never sends it a speed'}.`);
+    const warn = (k, when) => {
+      const a = p[k] || 0;
+      if (a === 2) out.push(`${m.label}: C${k} ${a} Zero Data: ${when} the drive goes to 0 Hz but stays running, and moves off again on its own when the controller is back. 0 Fault or 1 Stop stops it.`);
+      if (a === 3) out.push(`${m.label}: C${k} ${a} Hold Last: ${when} the drive carries on at its last speed, and nothing from the controller can stop it. 0 Fault or 1 Stop stops it.`);
+    };
+    warn(143, 'with its network cable out'); warn(144, 'with the controller in Program mode or faulted');
+    return out;
   }
 
   // ---------- Bill of materials ----------
@@ -567,7 +593,7 @@
     return { amps: [I * 1.012, I * 0.991, I * 0.997], kw: Math.sqrt(3) * VLL * I * 0.82 / 1000, pf: I > 0.05 ? 0.82 : null };
   }
 
-  const PWR = { VLL, VLN, ISC_MSB, LRA, PEAK, STALL, NEC, PROT, PROT_IDS, FUSE_SIZES, MCB_SIZES, MPCB, KS, COILS, OLS, OL_PRICE, VFDS, VFD_IDS, START_SRC, SPEED_REF, PARAMS,
+  const PWR = { VLL, VLN, ISC_MSB, LRA, PEAK, STALL, NEC, PROT, PROT_IDS, FUSE_SIZES, MCB_SIZES, MPCB, KS, COILS, OLS, OL_PRICE, VFDS, VFD_IDS, START_SRC, SPEED_REF, PARAMS, EN_ACT, netRun, netNotes,
     LEADS, BRK, AWG, AWG_IDS, SPACES, LINE, egcOf, brkPrice, necRow, senseOf, ctxOf, motorOf, userOf, normSys, keyOf, empty, protMax, olMax, olRange, vfdOf, vfdDefault, devA,
     sizeBranch, feederNeeds, suggest, makers, vdrop, iscAt, branchCheck, checks, bump, tripTime, runMotor, commission, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, row, feedersOf, attach, liveLoad, money, fA, odd };
