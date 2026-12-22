@@ -23,7 +23,7 @@ header h1{font:700 28px/1.05 "Barlow Condensed",sans-serif;margin:0;letter-spaci
 header h1 span{color:var(--y)}
 header .cellname{color:var(--mute)}
 header .plc{margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.mode{font-weight:700;min-width:84px}.mode.run{background:#11391f;border-color:var(--g);color:#7dffa8}.mode.prog{background:#3d2a07;border-color:var(--a);color:#ffd08a}
+.mode{font-weight:700;min-width:84px}.mode.run{background:#11391f;border-color:var(--g);color:#7dffa8}.mode.prog{background:#3d2a07;border-color:var(--a);color:#ffd08a}.mode.fault{background:#4a0d0d;border-color:#ff5c5c;color:#ffb3b3;animation:hmflash 1s steps(2) infinite}
 #progstate{font-size:14px}#progstate.ok{color:#7dffa8}#progstate.warn{color:var(--a)}
 main{position:relative;height:calc(100vh - 58px);min-height:420px}
 .stage{position:absolute;inset:0;background:#1b232b;overflow:hidden}
@@ -417,6 +417,8 @@ body.building #hud,body.building .misc{visibility:hidden}
 .hm-st,.hm-stbig{font-size:12px;font-weight:800;border-radius:6px;padding:2px 8px;margin-bottom:4px;color:#fff;background:#5b6b78}
 .run .hm-st,.hm-stbig.run{background:#1f9d4c}.idle .hm-st,.hm-stbig.idle{background:#8a7400}.fault .hm-st,.hm-stbig.fault{background:#d42020;animation:hmflash 1s steps(2) infinite}.prog .hm-st,.hm-stbig.prog,.off .hm-st,.hm-stbig.off{background:#5b6b78}
 .hm-tile.fault{border-color:#d42020}.hm-tile.run{border-color:#1f9d4c}
+.comms .hm-st{background:#3a3f45;color:#ff9c9c}.hm-tile.comms{border-color:#6b2a2a;border-style:dashed;opacity:.85}
+.hm-comm{margin:24px auto;max-width:560px;padding:18px 22px;border:2px solid #d42020;border-radius:10px;background:#2a1212;text-align:left}.hm-comm b{display:block;font-size:22px;color:#ff8a8a;margin-bottom:6px}.hm-comm p{margin:4px 0}
 .wait .hm-st,.hm-stbig.wait{background:#c77700}.hm-tile.wait{border-color:#c77700}
 .hm-trend{width:100%;height:130px;background:#0f151b;border:1px solid #33414d;border-radius:6px}
 .hm-recipe{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}.hm-recipe small{color:#9fb0bf;flex-basis:100%}
@@ -744,6 +746,23 @@ body.spopen .views,body.spopen .readout,body.spopen .misc,body.spopen .touchpad,
 .sp-wire select{width:100%;min-height:38px;padding:4px 6px;font-size:14px}.sp-haz li b{color:var(--y)}.sp-steps{counter-reset:none}
 @media (max-height:520px){#spln .fp-bar{padding:4px 10px;gap:6px}#spln .fp-bar b{font-size:18px}#spln .fp-title{display:none}#spln .fp-bar button{min-height:34px;padding:3px 8px}#spln .fp-side{width:min(330px,44vw);padding:4px 10px 14px}}
 @media (max-width:700px) and (min-height:521px){#spln .fp-bar{flex-wrap:wrap}#spln .fp-main{flex-direction:column}#spln .fp-map{flex:none;height:46vh}#spln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#spln .fp-title{display:none}}
+/* Your Ethernet network (step 6 Part 4e) */
+#nwln{position:fixed;inset:0;z-index:46;background:#0d1317f6;display:flex;flex-direction:column}
+#nwln[hidden]{display:none}
+body.nwopen .views,body.nwopen .readout,body.nwopen .misc,body.nwopen .touchpad,body.nwopen #cross,body.nwopen #prompt,body.nwopen #lookhint{display:none!important}
+#nw-mach{min-height:36px;padding:4px 8px;font-size:15px;max-width:44vw}
+.nw-wrap{position:relative;padding:8px}.nw-map{flex:1;min-width:0;overflow:auto;background:#10171c;border-radius:6px;padding:8px;height:100%}.nw-map svg{display:block;width:100%;min-width:720px;height:auto}
+.nw-map text{font:600 13px Inter,system-ui,sans-serif;fill:#cfd9e0}.nw-map .nw-h{font-weight:800;fill:#fff;font-size:13.5px}.nw-map .nw-bad{fill:#ff8a8a}.nw-map .nw-ok{fill:#7dffa8}.nw-map .nw-lbl{fill:#9fb0bd;font-size:12px}
+.nw-box rect,.nw-m>rect{fill:#18222a;stroke:#4a5a66;stroke-width:1.5}.nw-box.bad rect:first-child,.nw-m.bad>rect{stroke:#d45050}.nw-m{cursor:pointer}.nw-m.sel>rect{stroke:#ffd23f;stroke-width:3;fill:#22291c}.nw-m:hover>rect{fill:#1e2b35}
+.nw-box{cursor:pointer}.nw-box .nw-pu{fill:#3dbb5e;stroke:none}.nw-box .nw-pf{fill:#2a3238;stroke:#6f7c86;stroke-width:1}
+.nw-bus{stroke:#2a6edb;stroke-width:6;stroke-linecap:round}.nw-cab{stroke:#2a6edb;stroke-width:2.5}
+.nw-ip{width:100%;min-height:36px;padding:4px 8px;font:600 15px ui-monospace,monospace}.nw-sw{width:5em;min-height:36px;padding:4px 8px;font:600 15px ui-monospace,monospace}
+.nw-row{display:flex;flex-direction:column;gap:3px;margin:6px 0;font-size:13.5px;color:var(--mute)}.nw-chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:13.5px}.nw-chk input{width:20px;height:20px;flex:none}
+.nw-tab{width:100%;border-collapse:collapse;font-size:13px}.nw-tab th{text-align:left;color:var(--mute);font-weight:600;padding:2px 4px}.nw-tab td{padding:2px 4px;vertical-align:middle}.nw-tab td:first-child{width:34%}
+.nw-dev{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}.nw-step summary{cursor:pointer;font-weight:700;margin:8px 0 2px}.nw-step summary.y{color:#7dffa8}.nw-step summary.n{color:#ff8a8a}
+@media (max-height:520px){#nwln .fp-bar{padding:4px 10px;gap:6px}#nwln .fp-bar b{font-size:18px}#nwln .fp-title{display:none}#nwln .fp-bar button{min-height:34px;padding:3px 8px}#nwln .fp-side{width:min(360px,48vw);padding:4px 10px 14px}}
+@media (max-width:700px) and (min-height:521px){#nwln .fp-bar{flex-wrap:wrap}#nwln .fp-main{flex-direction:column}#nwln .fp-map{flex:none;height:42vh}#nwln .fp-side{width:auto;border-left:0;border-top:1px solid var(--line)}#nwln .fp-title{display:none}}
+#cabview .cv-tabs{flex-wrap:wrap}#cabview .cv-tabs button{flex:1 1 40%}
 /* Electrical prints */
 #prints{position:fixed;inset:0;z-index:50;background:#0d1317f6;display:flex;flex-direction:column}
 #prints[hidden]{display:none}
@@ -837,12 +856,14 @@ body.spopen .views,body.spopen .readout,body.spopen .misc,body.spopen .touchpad,
   <script src="js/panel.js"></script>
   <script src="js/pwr.js"></script>
   <script src="js/safe.js"></script>
+  <script src="js/net.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>
 <script src="js/pipehall.js"></script>
 <script src="js/airhall.js"></script>
 <script src="js/sumphall.js"></script>
+<script src="js/nethall.js"></script>
 <script src="js/ladder.js"></script>
 <script src="js/trend.js"></script>
 <script src="js/main.js"></script>
@@ -862,6 +883,7 @@ body.spopen .views,body.spopen .readout,body.spopen .misc,body.spopen .touchpad,
 <script src="js/panelplan.js"></script>
 <script src="js/pwrplan.js"></script>
 <script src="js/safeplan.js"></script>
+<script src="js/netplan.js"></script>
 <script src="js/menu.js"></script>
 </body>
 </html>

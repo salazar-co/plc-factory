@@ -15,15 +15,19 @@
   box.innerHTML = '<div class="cv-art"></div><div class="cv-side"><div class="cv-info"></div><div class="cv-acts"></div></div>';
   document.body.appendChild(box);
   const art = box.querySelector('.cv-art'), info = box.querySelector('.cv-info'), acts = box.querySelector('.cv-acts');
-  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false, sview = false;
+  let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false, sview = false, nview = false;
   const SFm = () => P.safety;
   const hasSafety = mm => !!(SFm() && mm && mm.kind !== 'custom' && SFm().has(mm));
+  // (step 6 Part 4e) your Ethernet network: the controller's ports, the machine switch, the I/O tree
+  const NT = () => P.NET;
+  const hasNet = mm => !!(NT() && mm && mm.net);
 
   function open(machine, at) {
     if (P.shiftUI && P.shiftUI.isOpen()) P.shiftUI.close();
     pview = !!(at && String(at).startsWith('pw')) && hasPower(machine);
     sview = !!(at && String(at).startsWith('sf')) && hasSafety(machine);
-    m = machine; probe = pview || sview ? null : at || null; lastArt = lastInfo = lastActs = '';
+    nview = !!(at && String(at).startsWith('net')) && hasNet(machine);
+    m = machine; probe = pview || sview || nview ? null : at || null; lastArt = lastInfo = lastActs = '';
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
@@ -261,7 +265,67 @@
     if (!powered()) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });
     return o + '</svg>';
   }
+  // The network side (step 6 Part 4e): the controller with its display and its two ports, the machine switch and what
+  // is plugged into it, and the I/O tree as Studio 5000 shows it online. Tap a cable's plug to pull it out or push it back.
+  function drawNet() {
+    const N = NT(), st = N.status(m), n = m.net, pw = powered(), t = Date.now() / 1000, blink = Math.floor(t * 2) % 2 === 0;
+    let o = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The machine's Ethernet network">`;
+    o += R(0, 0, W, H, '#9aa2a8', { rx: 8 }) + R(10, 10, W - 20, H - 20, '#ece6d4', { rx: 4 });
+    // the controller: RUN, FORCE, SD, OK and the scrolling status display
+    const run = pw && st.mode === 'RUN', flt = pw && !!st.fault, nm = n.name.replace(/^\d+:\s*/, '');
+    o += R(24, 22, 196, 156, '#2a2f35') + T(122, 38, 'CompactLogix 5069-L320ER', { c: '#fff', a: 'middle', w: 1, s: 10.5 }) + T(122, 51, `${nm}, ${st.modeName}`, { c: '#9fb3c4', a: 'middle', s: 9 });
+    const msg = pw ? st.display.join('   ·   ') : '', win = 30, pad = ' '.repeat(6), scr = msg.length > win ? (pad + msg + pad).substr(Math.floor(t * 5) % (msg.length + 6), win) : msg;
+    o += R(34, 58, 176, 20, pw ? '#0b1a24' : '#1a1f24') + `<text x="122" y="72" font-size="9.5" fill="${flt ? '#ff6b5a' : '#7dd3ff'}" text-anchor="middle" font-family="monospace" font-weight="700" xml:space="preserve">${esc(scr)}</text>`;
+    [['RUN', run, '#3dff6e'], ['FORCE', false, '#ffb000'], ['SD', false, '#3dff6e'], ['OK', pw && (!flt || blink), flt ? '#ff3a3a' : '#3dff6e']].forEach(([l, on, c], i) => { o += LED(42 + i * 46, 92, on, c) + T(50 + i * 46, 96, l, { c: '#ddd', s: 9 }); });
+    // a jack with its link light; the plug in it, or the plug hanging loose below it once you pull it (tap to toggle)
+    const flick = () => blink || t % 1 < 0.7;
+    const jack = (x, y, up) => R(x - 14, y - 14, 28, 26, '#15191d', { st: '#555', sw: 1 }) + LED(x - 8, y - 18, pw && up && flick(), '#3dff6e');
+    const plug = (id, x, y) => {
+      const out = N.pulled(m, id);
+      return `<g data-p="net:${id}" class="hot"><rect x="${x - 16}" y="${y - 16}" width="32" height="${out ? 70 : 34}" fill="transparent"/>` + (out
+        ? `<path d="M${x + 2} ${y + 26} q 8 16 -2 34" fill="none" stroke="#c0392b" stroke-width="3"/>` + R(x - 5, y + 14, 14, 12, '#d9dde0', { st: '#c0392b', sw: 1.5 })
+        : R(x - 7, y - 6, 14, 12, '#d9dde0', { st: '#555', sw: 1 })) + '</g>';
+    };
+    const cable = (d, id) => (N.pulled(m, id) ? '' : `<path d="${d}" fill="none" stroke="#2a6edb" stroke-width="3" stroke-linejoin="round"/>`);
+    // the controller's two ports, A1 up to the line network (NC-1) and A2 to the machine's own network
+    const P1 = [70, 136], P2 = [170, 136];
+    st.ports.forEach((q, i) => { const [x, y] = i ? P2 : P1; o += T(x, y - 22, q.name, { c: '#fff', a: 'middle', w: 1, s: 10 }) + jack(x, y, q.link) + T(x, y + 30, q.ip || '', { c: '#cfe3f3', a: 'middle', s: 9 }); });
+    o += cable(`M${P1[0]} ${P1[1] + 6} L${P1[0]} 196 Q${P1[0]} 206 ${P1[0] - 10} 206 L14 206`, 'a1') + T(30, 222, 'A1 to NC-1, the line switch by the desk', { s: 9, w: 1 });
+    // the machine switch and what is plugged into it, or the HMI straight on A2
+    const sx = 262, sy = 30;
+    if (st.sw) {
+      const ports = st.sw.ports, np = Math.max(ports.length, (N.SWITCHES[n.sw] || { ports: 8 }).ports), pw2 = Math.min(40, 330 / np), x0 = sx + 24;
+      o += R(sx, sy, 34 + (np - 1) * pw2 + 14, 74, '#1f4f7a', { st: '#0f2b44' }) + T(sx + 10, sy + 14, `${st.sw.name}${st.sw.managed ? ' (managed)' : ''}`, { c: '#fff', s: 9.5, w: 1 });
+      for (let k = 0; k < np; k++) {
+        const q = ports[k], x = x0 + k * pw2, y = sy + 44;
+        o += jack(x, y, !!(q && q.link)) + T(x + 5, sy + 70, String(k + 1), { s: 8, c: '#cfe3f3' });
+        if (!q) continue;
+        if (q.id === 'a2') { o += cable(`M${P2[0]} ${P2[1] + 6} L${P2[0]} 196 Q${P2[0]} 206 ${P2[0] + 10} 206 L${x - 10} 206 Q${x} 206 ${x} 196 L${x} ${y + 6}`, 'a2') + (N.pulled(m, 'a2') ? '' : R(x - 7, y - 6, 14, 12, '#d9dde0', { st: '#555', sw: 1 })); continue; }
+        o += cable(`M${x} ${y + 6} L${x} ${sy + 150 + (k % 2 ? 14 : 0)}`, q.id) + plug(q.id, x, y) + T(x, sy + 164 + (k % 2 ? 14 : 0), devName(q.id), { a: 'middle', s: 8.5, w: 1 });
+      }
+    } else {
+      o += R(sx + 30, sy + 10, 120, 54, '#2a2f35') + T(sx + 90, sy + 32, 'HMI (no switch)', { c: '#fff', a: 'middle', w: 1, s: 11 }) + T(sx + 90, sy + 50, n.hmi && n.hmi.ip ? n.hmi.ip : '', { c: '#9fb3c4', a: 'middle', s: 9 });
+      o += cable(`M${P2[0]} ${P2[1] + 6} L${P2[0]} 196 Q${P2[0]} 206 ${P2[0] + 10} 206 L${sx + 80} 206 Q${sx + 90} 206 ${sx + 90} 196 L${sx + 90} ${sy + 64}`, 'a2');
+    }
+    o += plug('a1', P1[0], P1[1]) + plug('a2', P2[0], P2[1]);
+    // the I/O tree, online
+    const ty = 236, ioOk = st.io === 'green' || st.io === 'off';
+    o += R(24, ty, W - 48, H - ty - 24, '#fbfaf5', { st: '#6b737a', sw: 1 }) + T(34, ty + 16, 'I/O Configuration (Studio 5000, online)', { w: 1, s: 11 });
+    o += R(W - 180, ty + 5, 146, 16, ioOk ? '#1f9d4c' : blink ? '#c77700' : '#8a5a00', { rx: 3 }) + T(W - 107, ty + 17, ioOk ? 'I/O OK' : 'I/O Not Responding', { c: '#fff', a: 'middle', s: 10, w: 1 });
+    let y = ty + 36;
+    const line = (ind, txt, sub, bad, note) => { o += (bad ? `<path d="M${34 + ind} ${y} l6 -11 l6 11 z" fill="#f2c200" stroke="#6b5d12"/>` + T(40 + ind, y - 1, '!', { a: 'middle', s: 8, w: 1 }) : '') + T(50 + ind, y, txt, { s: 10.5, w: 1, c: bad ? '#a11' : '#1d2328' }) + (sub ? T(250, y, sub, { s: 9.5, c: bad ? '#a11' : '#55606a' }) : '') + (note ? T(250, y + 11, note, { s: 8.5, c: '#6b737a' }) : ''); y += note ? 26 : 17; };
+    line(0, `5069-L320ER ${nm}`, st.fault ? `Major fault T03:C${st.fault.code}` : st.mode === 'RUN' ? 'Running' : st.mode, !!st.fault);
+    line(12, n.mode === 'linear' ? `A1/A2 Ethernet (Linear), ${n.a1}` : `A1 Ethernet, ${n.a1}`, 'the line network');
+    if (n.mode !== 'linear') line(12, `A2 Ethernet, ${n.a2}`, 'the machine network');
+    for (const r of st.tree) line(28, `${r.id}  ${r.ip || ''}`, r.text, r.st !== 'run', [r.mf ? 'major fault on the controller if it is lost' : '', r.fs ? `outputs ${r.fs.toUpperCase()} if it is lost` : ''].filter(Boolean).join(' · '));
+    if (!st.tree.length) line(28, 'No I/O modules on this machine\'s network', '', false);
+    line(0, `HMI ${n.hmi && n.hmi.ip ? n.hmi.ip : ''} (not in the I/O tree)`, st.hmi ? 'talking to the controller' : 'Communication error', !st.hmi);
+    if (!pw) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });
+    return o + '</svg>';
+  }
+  const devName = id => (id === 'hmi' ? 'HMI' : m.net.dev[id] && m.net.dev[id].drive ? `${id} (${m.net.dev[id].drive.load})` : id);
   function draw() {
+    if (nview && hasNet(m)) return drawNet();
     if (sview && hasSafety(m)) return drawSafety();
     if (pview && hasPower(m)) return drawPower();
     const pw = powered(), s = m.sim, plc = m.plc, ins = addrs('I:0'), outs = addrs('O:0');
@@ -351,13 +415,13 @@
     const part = F && F.PARTS[m.id] && F.PARTS[m.id].panel;
     const r = probe && !/^[IO]:0\/|^(psu|f2|f3)$/.test(probe) ? probeReading() : null;
     return `<div class="ih2"><b>${esc(m.short)} control panel</b><button class="x" data-x aria-label="Close">✕</button></div>
-      ${hasPower(m) || hasSafety(m) ? `<div class="cv-tabs" role="group" aria-label="Which side of the panel"><button data-a="view:ctl" aria-pressed="${!pview && !sview}">24 V control</button>${hasSafety(m) ? `<button data-a="view:sf" aria-pressed="${sview}">Safety</button>` : ''}${hasPower(m) ? `<button data-a="view:pw" aria-pressed="${pview}">480 V power</button>` : ''}</div>` : ''}
+      ${hasPower(m) || hasSafety(m) || hasNet(m) ? `<div class="cv-tabs" role="group" aria-label="Which side of the panel"><button data-a="view:ctl" aria-pressed="${!pview && !sview && !nview}">24 V control</button>${hasSafety(m) ? `<button data-a="view:sf" aria-pressed="${sview}">Safety</button>` : ''}${hasPower(m) ? `<button data-a="view:pw" aria-pressed="${pview}">480 V power</button>` : ''}${hasNet(m) ? `<button data-a="view:net" aria-pressed="${nview}">Network</button>` : ''}</div>` : ''}
       <p class="small">${sh && P.shiftUI ? P.shiftUI.lotoLine(m) : (L && L.power === false ? 'Power is off.' : 'Door open, power on. Measuring is fine; hands off the wiring.')}</p>
       ${MT() ? MT().html(m) : ''}
       ${r ? `<div class="dmm"><div class="dmm-lcd">${esc(r.main)}</div><div class="dmm-t">${esc(r.title)}</div></div>
       ${r.rows.length ? `<table class="meter">${r.rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join('')}</table>` : ''}
       ${r.note ? `<p class="small cv-note">${esc(XH(r.note))}</p>` : ''}` : ''}
-      <h4>You look closely</h4><p>${esc(XH(sview && hasSafety(m) ? safetyLook() : pview && hasPower(m) ? powerLook() : lookText(part)))}</p>`;
+      <h4>You look closely</h4><p>${esc(XH(nview && hasNet(m) ? netLook() : sview && hasSafety(m) ? safetyLook() : pview && hasPower(m) ? powerLook() : lookText(part)))}</p>`;
   }
   // The safety side at a glance: the controller's own status, the contactors, anything odd you can see
   function safetyLook() {
@@ -367,6 +431,19 @@
     if (S.cx['es:2']) t.push('Behind ES1, the 21-22 contact block hangs loose off its latch.');
     if (SF.welded(m, 0) && !S.coil[0]) t.push('KS1 stays pulled in with no voltage on its coil.');
     if (S.cx['lc:2']) t.push('The curtain cable is squashed flat where it runs under the guard fence.');
+    return t.join(' ');
+  }
+  // The network at a glance: what the display scrolls, which links are dark, which modules are faulted
+  function netLook() {
+    const N = NT(), st = N.status(m), t = [];
+    if (!powered()) return 'The panel is dead: no display, no link lights.';
+    t.push(`The controller's display scrolls: ${st.display.join(' / ')}.`);
+    const dark = st.ports.filter(q => !q.link).map(q => q.name).concat(st.sw ? st.sw.ports.filter(q => !q.link && q.id !== 'a2').map(q => devName(q.id) + '\'s port on the switch') : []);
+    t.push(dark.length ? `No link light on ${dark.join(', ')}: nothing is plugged in there.` : 'Every link light flickers green.');
+    const bad = st.tree.filter(r => r.st !== 'run');
+    if (bad.length) t.push(`In the I/O tree, ${bad.map(r => `${r.id}: ${r.text}`).join('; ')}.`);
+    if (!st.hmi) t.push('The HMI on the door says Communication error.');
+    if (st.fault) t.push('The controller is in major fault: its outputs are off until you turn the key to PROG and back to RUN.');
     return t.join(' ');
   }
   // The 480 V side at a glance: nameplates against the overload dials, blown fuse flags, what is turning
@@ -393,7 +470,9 @@
   function sideActs() {
     const sh = P.shift && P.shift.active, b = [];
     const red = MT() ? MT().S(m).red : null, lpr = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(m, red) : null;
-    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(pt(lpr.d.addr)) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : ''}</button>`);
+    if (P.prints) b.push(`<button data-a="prints">Open the prints${lpr ? ' at ' + esc(pt(lpr.d.addr)) : pview ? ' (power sheet)' : sview ? ' (safety sheet)' : nview && hasNet(m) ? ' (network sheet)' : ''}</button>`);
+    if (nview && hasNet(m)) NT().cablesOf(m).forEach(id => { const out = NT().pulled(m, id); if (out || !sh) b.push(`<button data-a="net:${id}">${out ? 'Plug back in: ' : 'Pull out: '}${esc(NT().cableName(m, id))}</button>`); });
+    if (nview && hasNet(m) && m.plc.mode === 'FAULT') b.push('<button data-a="netclear">Key switch to PROG (clears the major fault)</button>');
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {
@@ -403,7 +482,7 @@
     }
     if (!sh && MT() && m.kind !== 'custom') b.push(`<button data-a="practice">${m.practice && !m.practice.done ? 'Give up: show me the fault' : 'Practice fault: break something'}</button>`);
     return `<div class="acts2">${b.join('')}</div>
-      <p class="help">${sview && hasSafety(m) ? (SFm().layout(m).glx ? 'Black lead on 0V. The E-stop channels start at the test outputs T0 and T1 and come back on In0 and In1: 24 V going into a contact and 0 V coming out means it is open there. The OSSDs come from the curtain on their own (no test output).' : 'Black lead on 0V. Each E-stop or guard channel starts at a test pulse output (S11, S21) and comes back on an input (S12, S22, S32, S42): 24 V going into a contact and 0 V coming out means it is open there. RESET reaches S34 only through both mirror contacts.') + ' ' : pview && hasPower(m) ? 'Meter on V AC: measure phase to phase (L1-L2, L2-L3, L3-L1) down the branch, fuse by fuse, until one pair drops. Power off and locked out: Ω across fuses, contacts and windings. A clamp around one wire reads the current.' : 'Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs.'} ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
+      <p class="help">${nview && hasNet(m) ? 'Pull a cable and watch: after 100 ms with no answer the controller calls the connection lost (16#0203 Connection timed out). The display scrolls it, the I/O tree marks the module, and the HMI says Communication error if its own link went. Plug it back in and the controller asks again: the module is Running a few seconds later. A module set to fault the controller stops the whole machine until you turn the key to PROG and back to RUN. ' : sview && hasSafety(m) ? (SFm().layout(m).glx ? 'Black lead on 0V. The E-stop channels start at the test outputs T0 and T1 and come back on In0 and In1: 24 V going into a contact and 0 V coming out means it is open there. The OSSDs come from the curtain on their own (no test output).' : 'Black lead on 0V. Each E-stop or guard channel starts at a test pulse output (S11, S21) and comes back on an input (S12, S22, S32, S42): 24 V going into a contact and 0 V coming out means it is open there. RESET reaches S34 only through both mirror contacts.') + ' ' : pview && hasPower(m) ? 'Meter on V AC: measure phase to phase (L1-L2, L2-L3, L3-L1) down the branch, fuse by fuse, until one pair drops. Power off and locked out: Ω across fuses, contacts and windings. A clamp around one wire reads the current.' : 'Black lead on 0V, red lead on the point: 24 V means the signal got that far, 0 V means it did not. Follow it from the supply toward the PLC (or from the card toward the load) until it stops. Blue terminals are inputs, grey are outputs.'} ${sh ? 'Lock out before you touch any wire.' : 'In Free play nothing is broken unless you ask for a practice fault.'}</p>`;
   }
 
   function render() {
@@ -414,6 +493,14 @@
     if (c !== lastActs) { acts.innerHTML = c; lastActs = c; }
   }
 
+  // Pull a network cable out, or push it back in (in a shift you can only put back what is out)
+  function netCable(id) {
+    const N = NT(); if (!N || !hasNet(m)) return;
+    const out = N.pulled(m, id);
+    if (!out && P.shift && P.shift.active) return toast('Not on a shift: pulling cables is for Free play.', 'warn');
+    N.pull(m, id, !out); P.sound && P.sound.play('click', m);
+    toast(out ? `${m.short}: ${N.cableName(m, id)} is plugged back in. The link light comes on; give the connection a few seconds.` : `${m.short}: you pulled ${N.cableName(m, id)}. Watch the display, the I/O tree and the HMI.`, out ? 'ok' : 'warn');
+  }
   function olReset(n) {
     const s = m.sim;
     if (hasPower(m)) {
@@ -433,6 +520,7 @@
     const t = e.target.closest('[data-p]'); if (!t || !m) return;
     e.preventDefault();
     const p = t.getAttribute('data-p');
+    if (p.startsWith('net:')) { netCable(p.slice(4)); render(); return; }
     if (p.startsWith('olreset')) olReset(+p.split(':')[1] || 1); else probe = p;
     render();
   });
@@ -442,7 +530,9 @@
     if (MT() && MT().handle(m, b)) return render();
     if (b.dataset.a === 'practice' && MT()) MT().practice(m);
     if (b.dataset.a && b.dataset.a.startsWith('olreset')) olReset(+b.dataset.a.split(':')[1] || 1);
-    if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw' || b.dataset.a === 'view:sf') { pview = b.dataset.a === 'view:pw'; sview = b.dataset.a === 'view:sf'; probe = null; }
+    if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw' || b.dataset.a === 'view:sf' || b.dataset.a === 'view:net') { pview = b.dataset.a === 'view:pw'; sview = b.dataset.a === 'view:sf'; nview = b.dataset.a === 'view:net'; probe = null; }
+    if (b.dataset.a && b.dataset.a.startsWith('net:')) netCable(b.dataset.a.slice(4));
+    if (b.dataset.a === 'netclear' && NT() && NT().clearFault(m)) { toast(`${m.short}: key switch to PROG, the major fault is cleared. Outputs stay off: switch to RUN when the connections are back.`, 'ok'); if (G.status) G.status(); }
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {
       const p = m.sim.vfd.p, k = b.dataset.par, dir = +b.dataset.dir;
@@ -451,7 +541,7 @@
     }
     if (b.dataset.a === 'prints' && P.prints) {
       const mm = m, red = MT() ? MT().S(mm).red : null, lp = WR && red && !/^(pw|sf):/.test(String(red)) ? WR.loopAt(mm, red) : null;
-      const at = red && /^(pw|sf):/.test(String(red)) ? red : lp ? lp.d.addr : pview ? 'pw:' : sview ? 'sf:' : probe && /^ana$/.test(probe) ? probe : null;
+      const at = red && /^(pw|sf):/.test(String(red)) ? red : lp ? lp.d.addr : pview ? 'pw:' : sview ? 'sf:' : nview && hasNet(mm) ? 'net:' : probe && /^ana$/.test(probe) ? probe : null;
       close(); return P.prints.open(mm, at);
     }
     render();

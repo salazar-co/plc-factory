@@ -11,7 +11,8 @@
   'use strict';
   const P = root.PLCF, SA = P.SAFE, BT = P.BOTTLE, G = () => P.game;
   if (!SA || !BT || !P.safety || !P.prints) return;
-  const $ = s => document.querySelector(s);
+  // look only inside this planner: the sump planner's overlay uses the same element ids (step 6 Part 4e fix)
+  const $ = s => el.querySelector(s);
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const list = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
   const el = document.createElement('div'); el.id = 'spln'; el.hidden = true;

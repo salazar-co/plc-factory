@@ -179,12 +179,14 @@
   function psuV(m) { return W().psuV(m); }
   // Inputs as the PLC card sees them (dt: seconds since the last scan)
   // (an overload trip on the 480 V side opens its auxiliary contact first, where that is wired to an input)
-  function elecIn(m, raw, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, r0 = SF ? SF.inputs(m, raw, dt) : raw; return W().inputs(m, PW ? PW.inputs(m, r0) : r0, dt); }
+  // (step 6 Part 4e) your network last: RIO1's eyes freeze when its connection is lost, VB1's valves go to CLEAR or HOLD
+  const NT = () => P.NET || (root.PLCF && root.PLCF.NET);
+  function elecIn(m, raw, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, r0 = SF ? SF.inputs(m, raw, dt) : raw, r1 = W().inputs(m, PW ? PW.inputs(m, r0) : r0, dt); return m.net && NT() ? NT().inputs(m, r1) : r1; }
   // Outputs as they reach the field devices (dt 0 = just looking, nothing heats up). A contactor output then goes
   // through the 480 V side: its motor turns only with all three phases and the overload in (power.js).
   // The analog inputs through your own panel's wiring (step 6 Part 4): the IF8 reads a transmitter only where it is landed
   function elecAI(m, ma) { const PN = P.PANEL || (root.PLCF && root.PLCF.PANEL); return m.panel && PN ? PN.ai(m, ma) : ma; }
-  function elecOut(m, out, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, o = W().outputs(m, out, dt), o2 = PW ? PW.outputs(m, o, dt) : o; return SF ? SF.outputs(m, o2) : o2; }
+  function elecOut(m, out, dt) { const PW = P.power || root.PLCF.power, SF = P.safety || root.PLCF.safety, o0 = W().outputs(m, out, dt), o = m.net && NT() ? NT().outputs(m, o0, out, dt) : o0, o2 = PW ? PW.outputs(m, o, dt) : o; return SF ? SF.outputs(m, o2) : o2; }
   // Voltage at a point of the circuit, for the part descriptions
   const at = (m, node, on) => (m && W() && node ? W().volts(m, node) : V(on));
 

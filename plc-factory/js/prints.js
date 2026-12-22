@@ -14,7 +14,15 @@
   const WR = P.wiring, devices = m => WR.devices(m);
   // The 24 V parts: your own panel's (step 6 Part 4), else the machine maker's
   const rat = m => { const PN = P.PANEL, s = m && m.panel; return { psu: '24 V DC ' + (s && PN && PN.PSU[s.psu] ? PN.fmtA(PN.PSU[s.psu].A) : '5 A'), f2: s && s.f2 && PN ? PN.fmtA(s.f2) : '2 A', f3: s && s.f3 && PN ? PN.fmtA(s.f3) : '4 A' }; };
-  const SF = () => P.safety, hasSF = m => !!(SF() && m && SF().has(m)), NS = m => hasSF(m) ? 4 : 3;
+  const SF = () => P.safety, hasSF = m => !!(SF() && m && SF().has(m));
+  // (step 6 Part 4e) your network adds a sheet after the others: sheet 5 inside, numbered last on the print
+  const hasNet = m => !!(P.NET && m && m.net), NS = m => 3 + (hasSF(m) ? 1 : 0) + (hasNet(m) ? 1 : 0);
+  const SHEETS = m => [[1, 'Power'], [2, 'Inputs'], [3, 'Outputs']].concat(hasSF(m) ? [[4, 'Safety']] : [], hasNet(m) ? [[5, 'Network']] : []);
+  // where a point went on your network: RIO1's socket, VB1's station
+  function netPt(m, d) {
+    const n = m.net, dv = n && d.net && n.dev[d.net]; if (!dv || !dv.pts) return null;
+    const k = +d.addr.split('/')[1], p = dv.pts.find(q => q.k === k); return p ? Object.assign({ dev: d.net }, p) : null;
+  }
 
   // ---------- Drawing helpers ----------
   const T = (x, y, s, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 13}" fill="${o.c || INK}" text-anchor="${o.a || 'start'}" font-family="${o.f || 'Arial, Helvetica, sans-serif'}"${o.w ? ' font-weight="700"' : ''}>${esc(s)}</text>`;
@@ -174,6 +182,12 @@
       if (on) s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="#ffd54a55" stroke="none"/>`;
       void i;
       s += `<rect x="60" y="${y - rowH / 2 + 2}" width="${mx + 330 - 60}" height="${rowH - 4}" fill="transparent"/>`;
+      const np = d.net ? netPt(m, d) : null;
+      if (np) {
+        s += lineNo(y, d.line) + T(220, y + 4, `PHOTO-EYE ON ${np.dev} SOCKET ${np.sock} (M12 CORDSET)  ·  ETHERNET/IP, SH ${NS(m)}  ·  NOT ON THIS CARD`, { s: 10.5 }) + L(700, y, mx, y, { d: '4 4', w: 1 });
+        s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11, c: '#7a8590' }) + T(mx + 118, y + 4, np.alias, { s: 11, w: 1 }) + T(mx + 228, y + 4, d.tag, { s: 11 }) + '</g>';
+        return;
+      }
       if (d.kind === 'hmi') {
         s += lineNo(y, d.line) + T(220, y + 4, 'SET FROM THE HMI OVER THE NETWORK  ·  NO FIELD WIRING', { s: 10.5 }) + L(545, y, mx, y, { d: '4 4', w: 1 });
         s += T(mx + 8, y + 4, 'IN' + d.addr.split('/')[1], { s: 11 }) + T(mx + 118, y + 4, pt(d.addr), { s: 11, w: 1 }) + T(mx + 228, y + 4, d.tag, { s: 11 }) + '</g>';
@@ -222,6 +236,12 @@
       const y = y0 + i * rowH, on = hl === d.addr;
       s += `<g data-p="${d.addr}" class="hot${on ? ' hl' : ''}">`;
       s += `<rect x="40" y="${y - rowH / 2 + 2}" width="${rr - 30}" height="${rowH - 4}" fill="${on ? '#ffd54a55' : 'transparent'}"/>`;
+      const np = d.net ? netPt(m, d) : null;
+      if (np) {
+        s += lineNo(y, d.line) + T(mx - 6, y + 4, pt(d.addr).replace(/^Local:2:O\./, ''), { s: 12, w: 1, a: 'end', c: '#7a8590' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1] + '  SPARE', { s: 11, c: '#7a8590' });
+        s += L(mx + 110, y, 470, y, { d: '4 4', w: 1 }) + T(490, y + 4, `${d.tag} MOVED TO ${np.dev} STATION ${np.st}  ·  ${np.alias}  ·  ON ETHERNET/IP, SH ${NS(m)}`, { s: 10.5 }) + '</g>';
+        return;
+      }
       s += lineNo(y, d.line) + T(mx - 6, y + 4, pt(d.addr).replace(/^Local:2:O\./, ''), { s: 12, w: 1, a: 'end' }) + T(mx + 8, y + 4, 'OUT' + d.addr.split('/')[1], { s: 11 });
       s += L(mx + 110, y, 470, y) + term(470, y, d.term) + L(475, y, 700, y) + outSym(d, 700, y) + L(760, y, rr, y) + dot(rr, y);
       s += wireNo(300, y, d.wire) + wireNo(600, y, d.wire) + T(730, y - 18, d.dev, { a: 'middle', w: 1, s: 12 }) + T(790, y - 6, d.tag, { s: 10.5 });
@@ -231,6 +251,58 @@
       s += TP(m, 700, y, d.line + ':a', { mx: -4, my: 20, ma: 'end' }) + TP(m, 760, y, d.line + ':b', { my: 20 });
       s += '</g>';
     });
+    return s;
+  }
+
+  // ---------- Sheet 5: your Ethernet network (step 6 Part 4e) ----------
+  // The line network on top (NC-1's switch to A1), the controller, the machine network under it (A2 to the machine
+  // switch and each device on it), then the I/O tree's connection settings and the cable schedule.
+  function netSheet(m) {
+    const N = P.NET, n = m.net, no = NS(m), sys = n.line && n.line.net, lin = n.mode === 'linear';
+    let s = sheetFrame(m, no, no, 'ETHERNET/IP NETWORK');
+    const box2 = (x, y, w, h, lines, o = {}) => Rc(x, y, w, h, { f: o.f || '#fff', w: 1.8 }) + lines.map((t, i) => T(x + w / 2, y + 18 + i * 15, t, { a: 'middle', s: i ? 10 : 11.5, w: !i })).join('');
+    const howOf = (id, d) => (id === 'hmi' ? N.SHORT[d.how] || d.how : N.SHORT[d.how] || d.how);
+    // the line network
+    const ly = 92;
+    s += L(60, ly, 1040, ly, { w: 4 }) + T(60, ly - 12, `LINE NETWORK  ${N.LINE_NET}0 / 255.255.255.0`, { s: 12, w: 1 });
+    s += box2(70, ly + 14, 220, 50, ['NC-1 LINE SWITCH', sys && N.SWITCHES[sys.sw] ? N.SWITCHES[sys.sw].name : '']) + L(180, ly, 180, ly + 14);
+    s += box2(320, ly + 14, 220, 50, ['CENTRAL HMI', `${N.KINDS.chmi.model}, ${sys && sys.hmi ? sys.hmi.ip || '' : ''}`]) + L(430, ly, 430, ly + 14);
+    // the controller, its A1 dropping from the line network
+    const cx = 600, cy = 150;
+    s += L(cx + 60, ly, cx + 60, cy) + T(cx + 66, cy - 8, `A1  ${n.a1}`, { s: 11, w: 1 });
+    s += box2(cx, cy, 300, 92, [`${N.KINDS.ctl.model}`, `${m.name.toUpperCase()}`, ...(lin ? ['ETHERNET/IP MODE: LINEAR (A1 AND A2 ONE NETWORK)', `ONE ADDRESS: ${n.a1} / 255.255.255.0`] : ['ETHERNET/IP MODE: DUAL-IP (A1 AND A2 SEPARATE)', `A2 ${n.a2} / 255.255.255.0`, 'NO ROUTING BETWEEN THE PORTS'])], { f: '#eef1f4' });
+    s += T(cx + 300, cy + 108, `A1 cable: ${n.len || '?'} m shielded Cat 6 in the tray from NC-1`, { s: 9.5, a: 'end' });
+    // the machine network
+    const my = 330, devs = n.devs || [];
+    s += L(cx + 240, cy + 92, cx + 240, my) + T(cx + 246, my - 10, lin ? 'A2 (SAME NETWORK)' : `A2  ${n.a2}`, { s: 11, w: 1 });
+    s += L(60, my, 1040, my, { w: 4 }) + T(60, my - 12, lin ? 'MACHINE DEVICES  (ON THE LINE NETWORK: LINEAR)' : `MACHINE NETWORK  ${N.MAKER_NET}0 / 255.255.255.0`, { s: 12, w: 1 });
+    if (!n.direct) s += box2(70, my + 14, 210, 50, ['MACHINE SWITCH', N.SWITCHES[n.sw] ? N.SWITCHES[n.sw].name : '']) + L(175, my, 175, my + 14);
+    const dw = Math.min(180, (1040 - 300) / Math.max(1, devs.length) - 12);
+    devs.forEach((id, i) => {
+      const x = 300 + i * (dw + 12), d = id === 'hmi' ? n.hmi : n.dev[id], k = N.kindOf(id), model = id === 'hmi' ? N.KINDS.hmi.model : d && d.drive ? `PowerFlex 525 25B-${d.drive.vfd || ''}` : N.KINDS[k] ? N.KINDS[k].model.split(',')[0] : '';
+      s += L(x + dw / 2, my, x + dw / 2, my + 14) + box2(x, my + 14, dw, 78, [id === 'hmi' ? 'HMI' : d && d.drive ? `${id} (${d.drive.load})` : id, model.length > 30 ? model.slice(0, 30) : model, (d && (d.ip || d.tree)) || '', d ? 'ADDRESS: ' + howOf(id, d).toUpperCase() : '']);
+      if (!n.direct) s += T(x + dw / 2, my + 106, `SWITCH PORT ${i + 2}`, { s: 9, a: 'middle' });
+    });
+    // the I/O tree's connections
+    const ty = 470;
+    s += T(60, ty, 'I/O TREE: CONNECTIONS', { s: 12, w: 1 }) + L(60, ty + 6, 660, ty + 6, { w: 1 });
+    const cols = [60, 150, 270, 330, 520];
+    ['MODULE', 'ADDRESS', 'TIMEOUT', 'MAJOR FAULT ON LOSS IN RUN', 'ON LOSS'].forEach((h, i) => { s += T(cols[i], ty + 22, h, { s: 9.5, w: 1 }); });
+    const mods = Object.keys(n.dev);
+    mods.forEach((id, i) => {
+      const d = n.dev[id], y = ty + 40 + i * 17;
+      s += T(cols[0], y, id, { s: 10.5, w: 1 }) + T(cols[1], y, d.tree || '', { s: 10.5 }) + T(cols[2], y, Math.round(N.TIMEOUT * 1000) + ' ms', { s: 10.5 }) + T(cols[3], y, d.mf ? 'YES' : 'NO', { s: 10.5, w: !!d.mf });
+      s += T(cols[4], y, id === 'VB1' ? (d.fs === 'hold' ? 'VALVES HOLD' : 'VALVES CLEAR (OFF)') : id === 'RIO1' ? 'INPUTS FREEZE' : 'STATUS STALE', { s: 10.5 });
+    });
+    if (!mods.length) s += T(cols[0], ty + 40, 'NO I/O MODULES ON THIS MACHINE\'S NETWORK', { s: 10.5 });
+    let py = ty + 48 + Math.max(1, mods.length) * 17;
+    // where the points went
+    for (const id of ['VB1', 'RIO1']) {
+      const d = n.dev[id]; if (!d || !d.pts) continue;
+      s += T(60, py, `${id}: ${d.pts.map(p => `${p.tag} = ${p.alias}${id === 'VB1' ? ' (station ' + p.st + ')' : ' (socket ' + p.sock + ')'}`).join(';  ')}`, { s: 9.5 }); py += 15;
+    }
+    s += T(60, py + 6, 'A module with MAJOR FAULT ON LOSS stops the controller (Type 03 Code 16) when its connection times out in Run;', { s: 9.5 });
+    s += T(60, py + 20, 'going to Run without it gives Type 03 Code 23. The program is unchanged: the tags above are aliases.', { s: 9.5 });
     return s;
   }
 
@@ -410,10 +482,11 @@
   function draw() {
     const D = devices(m), hl = hlAddr(), mk = {};
     if (sheet === 4 && !hasSF(m)) sheet = 1;
-    const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : outputSheet(m, D, hl, mk);
+    if (sheet === 5 && !hasNet(m)) sheet = 1;
+    const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : sheet === 5 ? netSheet(m) : outputSheet(m, D, hl, mk);
     sheetEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:${zoom * 100}%">${body}</svg>`;
     box.querySelector('.pr-t').textContent = m.short + ' prints';
-    box.querySelector('.pr-tabs').innerHTML = ['Power', 'Inputs', 'Outputs'].concat(hasSF(m) ? ['Safety'] : []).map((n, i) => `<button data-sh="${i + 1}" aria-pressed="${sheet === i + 1}">${i + 1}. ${n}</button>`).join('');
+    box.querySelector('.pr-tabs').innerHTML = SHEETS(m).map(([k, n], i) => `<button data-sh="${k}" aria-pressed="${sheet === k}">${i + 1}. ${n}</button>`).join('');
   }
   const meterOn = () => !!(P.meter && m && (P.meter.S(m).red || P.meter.S(m).next));
   function showSide(html) { if (html !== undefined) { infoHtml = html || ''; infoEl.innerHTML = infoHtml; } refreshMeter(); side.hidden = !infoHtml && !meterOn(); }
@@ -428,6 +501,12 @@
     }
     if (addr === 'psu') return showSide(`<h4>PS1 24 V DC power supply</h4><p>Feeds every input (through F2) and every output (through F3). If it is low or dead, everything goes strange at once.</p><button data-panel="psu">Measure it in the panel</button>`);
     if (!d) return showSide('');
+    const np = d.net ? netPt(m, d) : null;
+    if (np) return showSide(`<h4>${esc(d.tag)}  ·  on ${esc(np.dev)}</h4>
+      <table class="meter"><tr><td>Tag</td><td><b>${esc(d.tag)}</b></td></tr><tr><td>Alias for</td><td><b>${esc(np.alias)}</b></td></tr><tr><td>${np.dev === 'VB1' ? 'Valve station' : 'M12 socket'}</td><td><b>${np.dev === 'VB1' ? np.st : np.sock}</b></td></tr><tr><td>On this card</td><td><b>${esc(pt(d.addr))}, spare</b></td></tr></table>
+      <p>${esc(d.desc)}.</p>
+      <p class="small">${np.dev === 'VB1' ? `The program still writes ${esc(d.tag)}: the tag is an alias, so the bit goes over EtherNet/IP to VB1, which opens its own solenoid. There is no wire from the card to measure.` : `The eye plugs into RIO1 on an M12 cordset, and RIO1 sends its inputs to the controller over EtherNet/IP. There is no wire to this card to measure.`} If it stops working, look at ${esc(np.dev)}'s NS light, the I/O tree on the panel's Network tab, and the cable (sheet ${NS(m)}).</p>
+      <button data-panel="net:">The panel's Network tab</button>`);
     const isIn = d.addr.startsWith('I');
     showSide(`<h4>${esc(d.dev)}  ·  ${esc(d.tag)}</h4>
       <table class="meter"><tr><td>PLC address</td><td><b>${esc(P.logixAddr(d.addr))}</b></td></tr><tr><td>Line / wire number</td><td><b>${d.line}</b></td></tr>
@@ -441,9 +520,10 @@
     m = machine; sel = null; meterHtml = ''; showSide('');
     const pwr = !!(at && at.startsWith('pw')), sfa = !!(at && at.startsWith('sf') && hasSF(m));
     if (sfa) { sheet = 4; sel = at === 'sf:' ? null : sfKeyAt(at); }
-    else if (at) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
+    else if (at && at.startsWith('net') && hasNet(m)) sheet = 5;
+    else if (at && !at.startsWith('net')) { sel = pwr ? null : at; sheet = at.startsWith('O') ? 3 : at === 'psu' || pwr ? 1 : 2; } else sheet = 2;
     if (document.pointerLockElement) document.exitPointerLock();
-    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (at) info(at);
+    G.clearKeys(); box.hidden = false; draw(); if (pwr) powerInfo(at); else if (sfa) { if (sel) sfInfo(sel); } else if (sheet === 5) showSide(''); else if (at) info(at);
   }
   // A 480 V point: what that branch is, and how to measure down it
   function powerInfo(at) {

@@ -12,7 +12,8 @@
 // system, a filter moved on its drop, the P&ID, the 3D look, phone size and a pinch, the air test and its charts, Put it in service, the
 // line runs on it, a ball valve shut in the hall starves a machine, the compressor switched off, the air panel, out of service); the safety
 // circuits (the guard doors in the hall, "Make it safe": a failed and a passed bench test, in service with a SensaGuard, its prints and
-// Safety tab, out of service). Then the player's technician
+// Safety tab, out of service); your Ethernet network ("Network it", the test, in service, a cable pulled at a panel and at NC-1,
+// the HMIs, the prints, out of service). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -25,7 +26,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -1400,6 +1401,167 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  safe       guard doors on 3 machines (the capper's stopped it, RESET and START ran it again), the capper's circuit empty, the makers' drawing, GS1 on the E-stop's input failed on the bench, a SensaGuard passed ${passed && passed.last ? passed.last.bench : '?'} steps, in service (OSSD1 ${live ? live.shut + ' shut, ' + live.ossd + ' open' : '?'}), its prints and Safety tab, out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // your Ethernet network (Part 4e): "Network it" on the job panel: an empty plan, the makers' setup (only the line network
+  // left to do), a machine picked on the map, an Apprentice's "Set it up for me", the test (all four steps), phone size, Put
+  // it in service (the boot toast); on the line: the filler's panel Network tab, VB1's cable out (the major fault on the
+  // key switch, the readout and the HMI), back in and the key switch to PROG; the palletizer's HMI cable (Communication
+  // error); the central HMI's cable at NC-1 (every tile No comms); NC-1 in the hall; the network sheet and the moved points
+  // in the prints; out of service. And the safety planner still works after the sump planner has been open (a 4d fix).
+  if (part('net')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    // your 480 V side with drives on the filler and the palletizer, the way the Node checks put it in (the game reloads)
+    await step('drives in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, W = PLCF.PWR, cw = W.ctxOf(f), sw = W.suggest(f);
+        for (const id of ['filler:M1', 'palletizer:M1', 'palletizer:M2']) { const lead = sw.br[id].leads; sw.br[id] = W.sizeBranch(W.motorOf(cw, id), { vfd: true }); sw.br[id].leads = lead; }
+        for (const m of cw.motors) { const b = sw.br[m.id]; if (b && W.bump(m, b).dir < 0) b.leads = '132'; }
+        W.setDraft(f, sw); W.saveTest(f, W.commission(f, sw)); W.install(f);
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+    });
+    // the 4d fix: the sump planner open first, then the safety planner's own buttons work
+    let sf = null;
+    await step('the safety planner after the sump planner', async () => {
+      await p.evaluate(() => { PLCF.sumpPlan.open(); PLCF.sumpPlan.close(); PLCF.safePlan.open('capper'); }); await p.waitForTimeout(400);
+      sf = await p.evaluate(() => { const el = [...document.querySelectorAll('#spln')].find(e => !e.hidden); const side = el && el.querySelector('#sp-side'); const n = side ? side.innerHTML.length : 0; el.querySelector('#sp-close').click(); return { side: n, open: PLCF.safePlan.isOpen() }; });
+    });
+    if (!sf || sf.side < 500 || sf.open) notes.push('the safety planner after the sump planner: ' + JSON.stringify(sf));
+    const S = () => p.evaluate(() => { const s = PLCF.netPlan.state(); return { open: PLCF.netPlan.isOpen(), type: s.type, status: document.querySelector('#nw-status').textContent, mach: document.querySelectorAll('#nw-map [data-mach]').length,
+      bad: document.querySelectorAll('#nw-map .nw-m.bad').length, suggest: !!document.querySelector('#nw-suggest'), last: s.last ? { pass: s.last.pass, lines: s.last.lines.map(l => (l.pass ? '' : 'x ') + l.text) } : null }; });
+    let s0 = null, mk = null, pick = null, typed = null, sug = null, passed = null;
+    await step('network it', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-net'); await p.waitForTimeout(500);
+      s0 = await S(); await p.screenshot({ path: path.join(OUT, 'net-empty.png') });
+      await p.click('#nw-makers'); await p.waitForTimeout(300); mk = await S();
+      await p.click('#nw-map [data-mach="filler"]'); await p.waitForTimeout(300); pick = await S();
+      await p.screenshot({ path: path.join(OUT, 'net-filler.png') });
+      // an address typed in: the filler's A1
+      await p.fill('#nw-side [data-ip="a1:filler"]', '10.10.20.13'); await p.press('#nw-side [data-ip="a1:filler"]', 'Enter'); await p.waitForTimeout(300);
+      typed = await p.evaluate(() => ({ a1: PLCF.netPlan.state().sys.m.filler.a1, draft: PLCF.NET.draft(PLCF.game.save.factory).m.filler.a1 }));
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'apprentice' }); PLCF.netPlan.close(); PLCF.netPlan.open(); }); await p.waitForTimeout(300);
+      await p.click('#nw-suggest'); await p.waitForTimeout(150); await p.click('#nw-suggest'); await p.waitForTimeout(300);
+      sug = await S();
+      await p.click('#nw-test');
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.netPlan.state().testing)) break; }
+      await p.waitForTimeout(400); passed = await S();
+      await p.screenshot({ path: path.join(OUT, 'net-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'net-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.mach !== 7 || s0.bad !== 7 || s0.suggest || !/49 checks to fix/.test(s0.status)) notes.push('the planner did not open empty with 7 machines (no Set it up for me at Technician): ' + JSON.stringify(s0));
+    if (!mk || !/16 checks to fix/.test(mk.status)) notes.push('the makers\' setup: ' + JSON.stringify(mk));
+    if (!pick || pick.type !== 'filler') notes.push('picking the filler on the map: ' + JSON.stringify(pick && pick.type));
+    if (!typed || typed.a1 !== '10.10.20.13' || typed.draft !== '10.10.20.13') notes.push('typing the filler\'s A1: ' + JSON.stringify(typed));
+    if (!sug || !sug.suggest || !/Ready to test/.test(sug.status) || sug.bad) notes.push('set it up for me: ' + JSON.stringify(sug));
+    if (!passed || !passed.last || !passed.last.pass || passed.last.lines.length !== 5 || !/Passed its test/.test(passed.status)) notes.push('the test: ' + JSON.stringify(passed && passed.last));
+    const seen = new Set();
+    await step('put the network in service', async () => {
+      await p.click('#nw-install');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /network is in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /Your network is in service: the filler's valves are on VB1/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('the line on your network', async () => {
+      live = await p.evaluate(() => ({ on: PLCF.game.MACHINES.filter(m => m.net).length, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Network') || [])[1], nc1: !!PLCF.game.scene.netLive }));
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await p.evaluate(() => PLCF.hmi.close());
+      // the filler on the HUD (its key switch is the mode button), then its panel's Network tab
+      await p.evaluate(() => { PLCF.game.connect(PLCF.game.MACHINES.find(m => m.st === 'filler')); }); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'net:')); await p.waitForTimeout(500);
+      live.tab = await p.evaluate(() => ({ pressed: (document.querySelector('#cabview [data-a="view:net"]') || {}).getAttribute && document.querySelector('#cabview [data-a="view:net"]').getAttribute('aria-pressed'), svg: document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' ') }));
+      await p.screenshot({ path: path.join(OUT, 'net-cab.png') });
+      await p.click('#cabview .cv-acts [data-a="net:VB1"]');
+      for (let k = 0; k < 30; k++) { await p.waitForTimeout(200); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.st === 'filler').plc.mode === 'FAULT')) break; }
+      await p.waitForTimeout(400);
+      live.pulled = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(m => m.st === 'filler'); return { mode: m.plc.mode, key: document.querySelector('#mode').textContent, keyCls: document.querySelector('#mode').className, tree: document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' '), look: document.querySelector('#cabview .cv-info').textContent, acts: document.querySelector('#cabview .cv-acts').textContent }; });
+      await p.screenshot({ path: path.join(OUT, 'net-cab-vb1-out.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.st === 'filler'))); await p.waitForTimeout(500);
+      live.hmi = await p.evaluate(() => document.querySelector('#hmi .hm-stbig').textContent);
+      await p.evaluate(() => PLCF.hmi.close());
+      // the key switch won't go to RUN while VB1 is out (Code 23)
+      await p.evaluate(() => document.querySelector('#mode').click()); await p.waitForTimeout(200);
+      await p.evaluate(() => document.querySelector('#mode').click()); await p.waitForTimeout(300);
+      live.code23 = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(m => m.st === 'filler'); return { mode: m.plc.mode, code: m.plc.fault && m.plc.fault.code }; });
+      // VB1 back in: a few seconds later it is Running, and PROG then RUN starts it again
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'net:')); await p.waitForTimeout(300);
+      await p.click('#cabview .cv-acts [data-a="net:VB1"]');
+      for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.st === 'filler').net.conn.VB1.st === 'run')) break; }
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => document.querySelector('#mode').click()); await p.waitForTimeout(200);
+      await p.evaluate(() => document.querySelector('#mode').click()); await p.waitForTimeout(300);
+      live.back = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(m => m.st === 'filler'); return { mode: m.plc.mode, conn: m.net.conn.VB1.st }; });
+      // the palletizer's HMI cable
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'palletizer'), 'net:')); await p.waitForTimeout(300);
+      await p.click('#cabview .cv-acts [data-a="net:hmi"]'); await p.waitForTimeout(1200);
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.st === 'palletizer'))); await p.waitForTimeout(500);
+      live.commerr = await p.evaluate(() => (document.querySelector('#hmi .hm-comm') || {}).textContent || '');
+      await p.screenshot({ path: path.join(OUT, 'net-hmi-commerr.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+      // the central HMI's cable at NC-1
+      await p.evaluate(() => PLCF.netHall.press('nc:chmi')); await p.waitForTimeout(1200);
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      live.tiles = await p.evaluate(() => document.querySelectorAll('#hmi .hm-tile.comms').length);
+      await p.screenshot({ path: path.join(OUT, 'net-central-nocomms.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+      await p.evaluate(() => PLCF.netHall.press('nc:chmi')); await p.waitForTimeout(300);
+      await p.evaluate(() => { const g = PLCF.game; g.setMode('walk'); Object.assign(g.scene.player, { x: -6.2, z: 17.6, yaw: Math.PI / 2, pitch: -0.15 }); }); await p.waitForTimeout(1200);
+      await p.screenshot({ path: path.join(OUT, 'net-nc1.png') });
+      // the prints: the network sheet, the moved points
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.st === 'palletizer'), 'net:')); await p.waitForTimeout(500);
+      live.sheet = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'net-prints.png') });
+      await p.evaluate(() => document.querySelector('#prints [data-sh="2"]').click()); await p.waitForTimeout(300);
+      live.ins = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!live || live.on !== 7 || !/^Yours: 7 controllers and 13 devices/.test(live.row || '') || !live.nc1) notes.push('in service: ' + JSON.stringify(live && { on: live.on, row: live.row, nc1: live.nc1 }));
+    if (live && (!live.tab || live.tab.pressed !== 'true' || !/I\/O Configuration/.test(live.tab.svg) || !/VB1 192\.168\.1\.31/.test(live.tab.svg))) notes.push('the Network tab: ' + JSON.stringify(live.tab && live.tab.svg.slice(0, 200)));
+    if (live && (!live.pulled || live.pulled.mode !== 'FAULT' || live.pulled.key !== 'FAULT' || !/fault/.test(live.pulled.keyCls) || !/I\/O Not Responding/.test(live.pulled.tree) || !/Major Fault T03:C16/.test(live.pulled.look) || !/Plug back in: VB1/.test(live.pulled.acts))) notes.push('VB1 pulled: ' + JSON.stringify(live.pulled && { mode: live.pulled.mode, key: live.pulled.key, look: live.pulled.look.slice(0, 160) }));
+    if (live && live.hmi !== 'PLC faulted') notes.push('the filler HMI: ' + live.hmi);
+    if (live && (!live.code23 || live.code23.mode !== 'FAULT' || live.code23.code !== 23)) notes.push('to RUN with VB1 out: ' + JSON.stringify(live.code23));
+    if (live && (!live.back || live.back.mode !== 'RUN' || live.back.conn !== 'run')) notes.push('VB1 back in, PROG and RUN: ' + JSON.stringify(live.back));
+    if (live && !/Communication error/.test(live.commerr || '')) notes.push('the palletizer HMI with its cable out: ' + live.commerr);
+    if (live && live.tiles !== 7) notes.push('the central HMI with its cable out: ' + live.tiles + ' tiles No comms');
+    if (live && (!/ETHERNET\/IP NETWORK/.test(live.sheet || '') || !/RIO1:I\.Data\.0/.test(live.sheet || '') || !/PHOTO-EYE ON RIO1 SOCKET 0/.test(live.ins || ''))) notes.push('the prints: ' + (live.sheet || '').slice(0, 160));
+    let after = null;
+    await step('take it out of service', async () => {
+      await p.evaluate(() => PLCF.netPlan.open()); await p.waitForTimeout(400);
+      const st = await p.evaluate(() => document.querySelector('#nw-status').textContent);
+      if (!/In service/.test(st)) notes.push('network planner status: ' + st);
+      await p.evaluate(() => { document.querySelector('#nw-uninst').click(); document.querySelector('#nw-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.some(x => x.net)))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ on: PLCF.game.MACHINES.filter(x => x.net).length, nc1: !!PLCF.game.scene.netLive, row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Network') || [])[1] }));
+    });
+    if (!after || after.on || after.nc1 || after.row !== 'The machine makers\' own networks (yours is planned)') notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => { const pr = PLCF.profiles.current(); PLCF.profiles.update(pr.id, { diff: 'technician' }); });
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  net        "Network it": empty, the makers' setup, an address typed, set up for an Apprentice, the test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service; VB1 out faulted the filler (the key switch, the HMI, Code 23 going to RUN), back in and RUN; the HMI and central HMI cables; NC-1; the prints; out of service; the safety planner after the sump planner${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

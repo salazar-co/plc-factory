@@ -275,6 +275,8 @@
     if (this.buildPipes) this.buildPipes();
     if (this.buildAir) this.buildAir();
     if (this.buildSump) this.buildSump();
+    // Part 4e: NC-1, your network cabinet by the desk, when your network is in service (nethall.js)
+    if (this.buildNet) this.buildNet();
     // the aim boxes, where FACTORY.uses() says (the tests check you can reach each one)
     for (const u of F.uses()) this.hit(S, ID, u.action, u.size, u.at[0], u.at[1], u.at[2], u.name);
   };
@@ -411,6 +413,7 @@
     if (this.pipeUpdate) this.pipeUpdate(dt || 0);
     if (this.airUpdate) this.airUpdate(dt || 0);
     if (this.sumpUpdate) this.sumpUpdate(dt || 0);
+    if (this.netUpdate) this.netUpdate(dt || 0);
     const orbit = this.mode === 'orbit', cam = this.camera.position;
     if (this.roof) this.roof.visible = !orbit;
     for (const w of this.hallWalls || []) {

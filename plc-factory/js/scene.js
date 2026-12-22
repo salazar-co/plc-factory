@@ -1538,6 +1538,28 @@
         this.hit(D.p, m.id, 'guard', 0.35, D.x1 - 0.12, ym, D.z + 0.1 * D.s, 'Open / close the guard door');
         this.hit(D.p, m.id, 'inspect:guard', 0.2, sx, ym + 0.15, sz + 0.03 * D.s, 'Inspect the guard switch GS1');
       }
+      // Step 6 Part 4e: your network. The filler's valves on VB1, a valve bank with its own EtherNet/IP node on the
+      // filler's back column; the palletizer's eyes on RIO1, an ArmorBlock on the front of its frame. Their MS and NS
+      // lights follow the connection (NET.nsLed): green, flashing green while it connects, flashing red once it timed out.
+      const NETD = m.net && root.PLCF.NET ? m.net.dev : null;
+      const netLed = (p, x, y, z) => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0x1d2a22 })); p.add(at(l, x, y, z)); return l; };
+      if (NETD && NETD.VB1 && T === 'filler') {
+        const d = NETD.VB1, x = NV ? 2.64 : 2.5, y = 1.8, z = -0.5, n = Math.max(1, d.pts.length);
+        hg.add(at(box(0.05 * n + 0.06, 0.05, 0.09, mat(0x9aa4ad, { metalness: 0.6 })), x - 0.02, y - 0.06, z));
+        for (let k = 0; k < n; k++) hg.add(at(box(0.04, 0.1, 0.07, mat(0x1f5fa8)), x - 0.02 - (n - 1) * 0.025 + k * 0.05, y + 0.02, z + 0.005));
+        const nx = x + 0.025 * n + 0.07; hg.add(at(box(0.07, 0.14, 0.09, mat(0x2a2f35)), nx, y - 0.01, z));
+        v.ns = [{ id: 'VB1', ms: netLed(hg, nx - 0.017, y + 0.04, z + 0.047), ns: netLed(hg, nx + 0.017, y + 0.04, z + 0.047) }];
+        const tubeM = mat(0x2a6edb, { roughness: 0.6 }), tb = cyl(0.006, 0.006, 0.5, tubeM); tb.rotation.x = 0.9; hg.add(at(tb, x - 0.02, 1.62, -0.28));
+        this.label(hg, 'VB1 valve bank', `EtherNet/IP ${d.ip || ''}: ${d.pts.map(p => p.tag).join(', ')}`, x, 2.3, z + 0.1);
+      }
+      if (NETD && NETD.RIO1 && T === 'palletizer') {
+        const d = NETD.RIO1, x = 3.9, y = 0.55, z = 0.66;
+        g.add(at(box(0.2, 0.07, 0.045, mat(0x2b2d33)), x, y, z));
+        for (let k = 0; k < 8; k++) { const sk = cyl(0.009, 0.009, 0.02, mat(0x9aa4ad, { metalness: 0.7 })); sk.rotation.x = Math.PI / 2; g.add(at(sk, x - 0.06 + (k % 4) * 0.04, y + (k < 4 ? 0.017 : -0.017), z + 0.03)); }
+        v.ns = [{ id: 'RIO1', ms: netLed(g, x - 0.088, y + 0.02, z + 0.025), ns: netLed(g, x - 0.088, y - 0.005, z + 0.025) }];
+        const cs = mat(0xd8b400, { roughness: 0.6 }); [0, 1, 2].forEach(k => { const c = cyl(0.006, 0.006, 0.35, cs); c.rotation.z = 0.5 + k * 0.4; g.add(at(c, x - 0.06 + k * 0.04 + 0.08, y + 0.12, z + 0.04)); });
+        this.label(g, 'RIO1 ArmorBlock', `EtherNet/IP ${d.ip || ''}: ${d.pts.map(p => p.tag).join(', ')}`, x, 1.2, z + 0.1);
+      }
       if (['erector', 'sealer', 'wrapper'].includes(T)) this.hit(g, m.id, 'clearjam', 0.8, 2.5, 1.1, 0.2, 'Clear a jam');
       this.block(g, 0, 5, -0.62, 0.62);
       // Cases: the first machine draws every case on the line (world coordinates)
@@ -1570,6 +1592,7 @@
           stack.update(cell.lights); lo.update();
           btn.start.position.z = 1.3 + (cell.startHeld ? 0.075 : 0.1); btn.stop.position.z = 1.3 + (cell.stopHeld ? 0.075 : 0.1);
           this.panelLeds(cab, plc, t, cell.out[0]);
+          if (v.ns) { const on = m.loto.power, fl = Math.floor(t * 2) % 2 === 0; for (const d of v.ns) { const st = root.PLCF.NET.nsLed(m, d.id); d.ms.material.color.setHex(on ? 0x22dd55 : 0x1d2a22); d.ns.material.color.setHex(!on || !st ? 0x1d2a22 : st === 'green' || (st === 'flashing green' && fl) ? 0x22dd55 : st === 'flashing red' && fl ? 0xff2a2a : 0x1d2a22); } }
           if (T === 'erector') { v.arm.position.set(0.8, 1.6 - cell.arm * 0.55, -0.95 + cell.arm * 0.95); v.stack.scale.y = Math.max(0.05, cell.blanks / 120); v.stack.position.y = 0.9 + 0.25 * v.stack.scale.y; }
           if (T === 'loader') { while (v.parts.length < cell.parts.length) { const q = box(0.12, 0.12, 0.12, mat(0x2a9d8f)); g.add(q); v.parts.push(q); } v.parts.forEach((q, i) => { const p = cell.parts[i]; q.visible = !!p && p.t < 0.3; if (p) { const k = Math.min(1, p.t / 0.3); q.position.set(2.5, 1.65 - k * k * 0.55, 0); } }); }
           if (T === 'weigher') v.rod.position.set(3.0, 1.02, 0.6 - cell.pusher * 0.98);

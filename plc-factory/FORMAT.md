@@ -545,6 +545,87 @@ tab draw it (`prints.js` draws `cfgOf(m)` only when `m.sfMine` or `m.sfDraft` is
 design, which the step 5 setup jobs compare the as-found settings against). The breakdowns are the same four; on a
 SensaGuard `gs:bypass` is a spare actuator taped to the sensor face. The HUD row "Safety circuits" comes from `SAFE.row(f)`.
 
+### Your Ethernet network (Part 4e)
+
+One EtherNet/IP network for your factory (the engine is `js/net.js`, DOM-free, `PLCF.NET`; the planner is `js/netplan.js`,
+`PLCF.netPlan`, overlay `#nwln`, opened by "Network it" (`#fc-net`) on the job panel; NC-1 in the hall is `js/nethall.js`),
+saved in `save.factory.net = { draft, installed, at, test }`. What is on it comes from what is built and in service
+(`NET.ctxOf(f)`): each of your 7 machines' controller (CompactLogix 5380 5069-L320ER, two Ethernet ports A1 and A2) and HMI
+(PanelView Plus 7, 7 in), the central HMI at the desk (15 in), your 4c drives (PowerFlex 525, `VFD1`/`VFD2` in the order
+`pwr.js` numbers them), VB1 on the filler (an 8-station valve bank with an EtherNet/IP node: the filler's solenoid valves
+move onto its stations, `NET.vbPoints(n)` for an n-valve filler) and RIO1 on the palletizer (ArmorBlock 1732E-IB16M12DR:
+PE_PICK, PAL_PRESENT and JAM_OK plug into its sockets 0-2, `NET.RIO_POINTS`), and the line switch in NC-1 by the desk.
+`ctx.key` lists the machines, their A1 cable lengths (floor distance to NC-1 + 6 m), drives, VB1 and RIO1: a change there
+takes the network out of service until it is tested again. The bottling plant level and step 5 are unchanged.
+
+```json
+{ "v": 1,
+  "line": { "sw": "bms10", "hmi": { "how": "static", "ip": "10.10.20.10", "to": { "filler": "10.10.20.13" } } },
+  "m": { "filler": { "mode": "dual", "a1": "10.10.20.13", "a2": "192.168.1.1", "sw": "us8",
+                     "hmi": { "how": "static", "ip": "192.168.1.10", "to": "192.168.1.1" },
+                     "dev": { "VFD1": { "how": "param", "ip": "192.168.1.21", "tree": "192.168.1.21" },
+                              "VB1": { "how": "sw", "sw": "031", "ip": "", "tree": "192.168.1.31", "mf": true, "fs": "clear" } } } } }
+```
+
+- `line.sw` and each machine's `sw`: `none`, `us5`/`us8`/`us16` (Stratix 2000 1783-US5T/US8T/US16T, unmanaged) or `bms10`
+  (Stratix 5700 1783-BMS10CGL, managed), `NET.SWITCHES`. The line switch needs a port for each controller, the central
+  HMI and your laptop; a machine switch one for A2 and each device, plus one for your laptop while anything on it gets
+  its address by BOOTP/DHCP. `none` on a machine: one cable from A2 straight to its HMI (only when that is all there is).
+- `mode`: `dual` (Dual-IP: A1 on the line network, A2 on its own machine network, no routing between them, the two must
+  not overlap) or `linear` (one address on both ports, which pass traffic: the machine's devices join the line network).
+- `how` (`NET.HOWS`): HMIs `static` or `dhcp` (as shipped); drives `param` (C128 [EN Addr Sel] 1 Parameters, the address
+  in C129-C132) or `bootp` (C128 2, as shipped); VB1 and RIO1 `sw` (rotary switches 001-254 give 192.168.1.xxx), `dhcp`
+  (switches at 000 / 999 as shipped) or `dhcpOff` (DHCP from your tool, then Disable BOOTP/DHCP). `ip` is the address
+  you type (or give from your tool); `tree` the address in the module's properties in the controller's I/O tree; `to` an
+  HMI's shortcut to its controller (the central HMI's one per machine, to each A1).
+- `mf` (VB1, RIO1): "Major fault on controller if connection fails while in Run mode". `fs` (VB1): `clear` (every valve
+  shuts when the connection is lost) or `hold` (they stay as they were). Drives are status only in 4e: their start stays
+  on terminal 02, and a lost drive connection just makes its status stale (network control is Part 5).
+- `NET.normSys(s)` cleans one up, `keyOf` is its key, `empty()` nothing chosen, `full(sys, ctx)` an entry for every
+  device there is now, `makers(f, sys)` the machine makers' networks ("Start from the machine makers' setup": Dual-IP,
+  192.168.1.1 on A2 through a US8T, the HMI at .10, drives at .21/.22 on their parameters, VB1 and RIO1 on switches 031 and
+  041 with `mf` set; A1 and the line network are left to you), `suggest(f)` the Apprentice's "Set it up for me" (the
+  makers' machine networks, a BMS10CGL in NC-1, the central HMI at 10.10.20.10, the controllers at 10.10.20.11-17).
+
+The checks (`NET.checks(f, sys)`): a switch with enough ports on each network; every address valid (`NET.ipWhy`: four
+numbers 0-255, not ending in .0 or .255, not starting 0, 127 or 224 and up) and on its own network (/24); A1 and A2 on different networks
+in Dual-IP; no address on two devices of one network; each module's I/O tree address the device's own; each HMI's
+shortcut its controller's address. `parts` name what each check is about for the planner (`lsw`, `chmi`, `mode`, `a1`,
+`a2`, `sw`, a device id, `id:tree`, `hmi:to`, `dup`).
+
+The test (`NET.commission(f, sys, { cache })`) cables it up (`graph`: a port per device, a cable per port into its switch
+while it has a free port) and runs it: (1) Power up with your laptop and its BOOTP/DHCP tool on every network with a free
+switch port (`powerUp`: devices come up in boot order, controllers 30 s, HMIs 90 s, drives 8 s, VB1 and RIO1 4 s; the
+first one up keeps an address and a duplicate stays off the network; BOOTP/DHCP only gets an answer from your tool);
+(2) Connections (`connect`: each I/O tree module Running, or 16#0204 Connection request timed out when nobody answers,
+16#0114 when the device at that address is another kind, each HMI connected or "Communication error", each tile on the
+central HMI or "No comms"); (3) Pull each cable with the line running (`pulls`: what each machine loses; VB1 with `mf` and
+`clear` shuts every valve and faults the controller, RIO1 with `mf` faults it before it acts on frozen eyes; any other
+setting runs the maker's filler or palletizer on a bench with the cable out, `MK.benchRun(..., { tap })`, and says what
+happened: a filler waiting with FILL on for a weight that never comes, a valve held open, or a case put down on the floor
+where the pallet ran out); (4) Power everything off and on
+with your laptop gone home: what got its address only from your tool comes back with none, and a module with `mf` that
+doesn't connect faults the controller on power-up (Type 03 Code 23). `res.lines` (Checks and the four steps), `res.steps`
+(each step's rows), `res.tree` (what each I/O tree shows), `res.pass`. Its key is `keyOf(sys)` plus `ctx.key`. Put it in
+service (`NET.install`) needs a passed test.
+
+In service, `factory.js` `machines()` calls `NET.attach(M, f)` after the safety circuits: each machine gets `m.net` (mode,
+addresses, devices, `cut` for pulled cables, `conn[id] = { st: 'run' | 'lost' | 'wait', down, t, code }` per device plus
+`tile`), the line gets `line.net` (`cut.chmi`), and the filler's valve and the palletizer's eye points become aliases of
+VB1's and RIO1's (`m.io[a].net`, `.alias`, e.g. `FILL` = `VB1:O.Data[0].0`, `PE_PICK` = `RIO1:I.Data.0`; the program is the
+same and the old card points are spare). `faults.elecOut` calls `NET.outputs(m, out, cmd, dt)` every scan: `tick` counts
+each connection down (lost after 100 ms, `NET.TIMEOUT`, 16#0203; 16#0204 after a second more; back to Running about 3 s,
+`NET.RETRY`, after it is plugged back in) and VB1 drives its stations (CLEAR or HOLD once lost); `faults.elecIn` calls
+`NET.inputs` (RIO1's eyes freeze at their last values). A lost module with `mf` major faults the controller
+(`m.plc.mode = 'FAULT'`, `m.plc.fault = { type: 3, code: 16, mod }`: outputs off, no scan); the key switch then goes to
+PROG (fault cleared) and back to RUN, which `NET.toRun(m)` refuses with Code 23 while such a module is not connected
+(also after a download). `NET.pull(m, id, out)`, `plug`, `pulled`, `cablesOf(m)` (`a1`, `a2` and each device's cable,
+`chmi` for the central HMI's cable at NC-1); `status(m)` is what the panel's Network tab draws (the controller's RUN,
+FORCE, SD and OK lights and its scrolling display, the ports, the switch, the I/O tree); `hmiOk(m)`, `tileOk(m)` for the
+HMIs; `driveInfo(m, id)` the drive rows on the machine HMI; `nsLed(m, id)` VB1's and RIO1's NS lights in the hall;
+`readout(m)` the machine's HUD row; `lineEvents(M)` messages for the whole line. The prints get sheet 5 (the network) and
+the moved points on sheets 2 and 3; the HUD row "Network" comes from `NET.row(f)`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

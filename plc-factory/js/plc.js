@@ -65,7 +65,7 @@
     for (const a in io) {
       const e = Object.assign({}, io[a]), ty = typeOf(a);
       e.type = ty;
-      const al = logixAddr(a); if (al) e.alias = al;
+      const al = io[a].alias || logixAddr(a); if (al) e.alias = al; // (step 6 Part 4e) a point on your network: an alias of VB1's or RIO1's
       if (/^I:1\./.test(a)) e.scaled = true;
       T[a] = e;
       const m = /^I:1\.(\d+)$/.exec(a);
@@ -108,6 +108,7 @@
     const s = String(name).trim(), up = s.toUpperCase();
     if (N[up]) return N[up];
     const lg = fromLogix(s); if (lg) return lg;
+    const T = db || TAGS; for (const a in T) if (T[a].alias && /^(VB|RIO)\d/.test(T[a].alias) && T[a].alias.toUpperCase() === up) return a; // VB1:O.Data[0].0, RIO1:I.Data.0
     const m = /^(.+)\.(\w+)$/.exec(up); if (!m) return '';
     const base = N[m[1]], mem = m[2]; if (!base) return '';
     if (/^T4:\d+$/.test(base)) return ['DN', 'TT', 'EN'].includes(mem) ? base + '/' + mem : ['ACC', 'PRE'].includes(mem) ? base + '.' + mem : '';

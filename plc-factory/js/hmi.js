@@ -19,6 +19,7 @@
   function state(m) {
     const s = m.sim, plc = m.plc;
     if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
+    if (plc.mode === 'FAULT') return { k: 'fault', t: 'PLC faulted' };
     if (plc.mode !== 'RUN') return { k: 'prog', t: 'PLC in PROG' };
     const call = P.shift && P.shift.calls && P.shift.calls.find(c => c.state === 'open' && c.f.cell === m.id);
     const red = s.lights && s.lights.length > 1 && s.lights[s.lights.length - 1];
@@ -35,6 +36,15 @@
     return run ? { k: 'run', t: 'Running' } : { k: 'idle', t: 'Stopped' };
   }
   const alarms = () => (G().alarms || []);
+  // (step 6 Part 4e) your network: does this screen reach the machine's controller? The machine's own HMI over its
+  // machine network, the central HMI over the line network
+  const NT = () => P.NET;
+  const linkOk = (m, central) => !m || !m.net || !NT() || (central ? NT().tileOk(m) : NT().hmiOk(m));
+  function noComms(m, central) {
+    const n = m.net, to = central ? (n.line && n.line.net && n.line.net.hmi && n.line.net.hmi.to[m.st]) || n.a1 : n.hmi.to;
+    return `<div class="hm-comm"><b>${central ? 'No comms' : 'Communication error'}</b><p>${central ? 'The central HMI' : 'This HMI'} can't reach ${esc(m.short)}'s controller at ${esc(to || '?')}. What it showed last is gone: nothing here is live until the link is back.</p>
+      <p class="hm-note">Check the cables between ${central ? 'the central HMI, the line switch in NC-1 and the controller\'s A1 port' : 'this HMI, the machine switch and the controller\'s A2 port'}: the panel's Network tab shows each link.</p></div>`;
+  }
   const time = t => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   function open(m) {
@@ -70,17 +80,19 @@
     let html;
     if (!view) {
       const M = G().MACHINES, A = alarms();
-      html = `<div class="hm-line">${M.map((m, i) => { const st = state(m), rows = G().readout(m).slice(0, 3), n = A.filter(a => a.m === m.id && !a.ack).length;
+      html = `<div class="hm-line">${M.map((m, i) => { const ok = linkOk(m, true), st = ok ? state(m) : { k: 'comms', t: 'No comms' }, rows = ok ? G().readout(m).slice(0, 3) : [['Link', 'No comms']], n = A.filter(a => a.m === m.id && !a.ack).length;
         return `${i ? '<span class="hm-arrow">→</span>' : ''}<button class="hm-tile ${st.k}" data-mach="${m.id}"><span class="hm-st">${st.t}</span><b>${esc(m.short)}</b><small>${esc(m.name.replace(/^[^:]*:\s*/, ''))}</small>
           <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${n ? `<span class="hm-badge">${n} alarm${n > 1 ? 's' : ''}</span>` : ''}</button>`; }).join('')}</div>
         ${oeePanel()}<h3>Alarms</h3>${alarmTable(A)}`;
+    } else if (!linkOk(view, fromCentral)) {
+      html = noComms(view, fromCentral);
     } else {
       const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out();
       const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
       const ins = Object.keys(io).filter(a => /^I:0\//.test(a)).sort(), outs = Object.keys(io).filter(a => /^O:0\//.test(a)).sort();
       const sf = sfOf(m);
       html = `<div class="hm-mach"><div class="hm-stbig ${st.k}">${st.t}</div>${sf && m.loto.power ? `<p class="hm-sf ${sf.ok ? 'ok' : 'bad'}"><b>Safety (${esc(P.safety.layout(m).ctl)}):</b> ${esc(sf.text)}.</p>` : ''}
-        <div class="hm-cols"><div><h3>Status</h3><dl class="hm-ro">${G().readout(m).map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl></div>
+        <div class="hm-cols"><div><h3>Status</h3><dl class="hm-ro">${G().readout(m).concat(drives(m)).map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl></div>
         <div><h3>Inputs</h3>${ins.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div>
         <div><h3>Outputs</h3>${outs.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div></div>
         ${trend(m)}<h3>Alarms</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
@@ -117,8 +129,14 @@
   }
   // Start the line from the end back to the start, so each machine sees the next one ready
   function lineCmd(a) {
-    const M = G().MACHINES.slice().reverse();
+    const all = G().MACHINES.slice().reverse(), M = all.filter(m => linkOk(m, true)), lost = all.filter(m => !linkOk(m, true));
     M.forEach((m, i) => setTimeout(() => { G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 250); }, i * 120));
+    if (lost.length) G().toast(`${a === 'start' ? 'Start' : 'Stop'} line: no comms with ${lost.map(m => m.short).reverse().join(', ')}, so ${lost.length > 1 ? 'they' : 'it'} didn't get the command.`, 'warn');
+  }
+  // Your drives' status over the network (step 6 Part 4e): Hz and amps, or stale with no connection
+  function drives(m) {
+    if (!m.net || !NT()) return [];
+    return Object.keys(m.net.dev).filter(id => m.net.dev[id].drive).map(id => { const d = NT().driveInfo(m, id); return d ? [id + ' (' + m.net.dev[id].drive.load + ')', d.text.replace(/^\w+: /, ''), d.ok ? '' : 'bad'] : null; }).filter(Boolean);
   }
   function alarmTable(A) {
     if (!A.length) return '<p class="hm-none">No alarms.</p>';
@@ -136,6 +154,7 @@
     el.querySelectorAll('[data-soft]').forEach(b => b.onclick = () => {
       const a = b.dataset.soft;
       // A safety reset is hardwired at the machine (SR1 S34, or GLX1 In4): the HMI cannot do it, by design
+      if (!linkOk(m, fromCentral)) return G().toast(`${m.short}: ${fromCentral ? 'no comms' : 'communication error'}, so the button does nothing. The HMI can't reach the controller.`, 'warn');
       if (a === 'reset' && P.safety && P.safety.has(m)) return G().toast(`${m.short}: the HMI cannot reset the safety circuit. Walk to the machine and press the blue RESET there, where you can see that nobody is inside.`, 'warn');
       G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 300);
     });

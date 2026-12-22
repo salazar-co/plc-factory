@@ -477,7 +477,7 @@
     const PN = P.PANEL || (root.PLCF && root.PLCF.PANEL), pm = opts && opts.panel && PN ? PN.benchMachine(b, opts.panel) : null;
     plc.load(vendorProgram(b));
     const script = test.script.slice(); let si = 0;
-    const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' };
+    const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' }, tap = opts && opts.tap;
     const sens = s.build.dev.filter(d => d.job && DEVS[d.kind].sense);
     const mon = { edges: {}, passed: {}, prev: {}, stops: [], frames: opts && opts.record ? [] : null, last: new Map(), outT: [], outN: 0 };
     const outs = test.outs || (x => x.outItems.length);
@@ -487,9 +487,12 @@
       const t = i / 100;
       while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) s[keys[k]] = st.set[k]; if (st.prop) Object.assign(s, st.prop); }
       const raw = P.sfPad(s.inputs(), s), ma = P.lx.ai(s);
-      plc.setInputs(pm ? PN.inputs(pm, raw, 0.01) : raw); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
+      // opts.tap (step 6 Part 4e): something between the bench and the PLC, like a network cable pulled out
+      const rin = pm ? PN.inputs(pm, raw, 0.01) : raw;
+      plc.setInputs(tap && tap.inputs ? tap.inputs(rin, t, plc, s) : rin); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
       plc.scan(10);
-      s.applyOutputs(pm ? PN.outputs(pm, plc.O, 0.01) : plc.O); s.setAO(plc.AO); s.step(0.01);
+      const out = pm ? PN.outputs(pm, plc.O, 0.01) : plc.O;
+      s.applyOutputs(tap && tap.outputs ? tap.outputs(out, t, plc, s) : out); s.setAO(plc.AO); s.step(0.01);
       // sensors: rising edges and products going past
       for (const d of sens) {
         const on = s.build.state(s, d); if (on && !mon.prev[d.id]) mon.edges[d.id] = (mon.edges[d.id] || 0) + 1; mon.prev[d.id] = on;
@@ -524,6 +527,7 @@
     const perMin = tOut > 0 ? nOut / tOut * 60 * (test.per || 1) : 0;
     const run = { size, name: (T === 'palletizer' ? 'Cases of ' : '') + SZ[size] + ' bottles', pass, lines, why: pass ? [] : explain(b, s, mon, size), note: test.note ? test.note(s) : '', perMin, frames: mon.frames, seconds: test.seconds };
     if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.concat(run.why); }
+    if (tap && tap.done) run.tap = tap.done(s, plc);
     return run;
   }
   // A replay frame: the products on the bench (x along the frame, what they are), the outputs, the devices' lights

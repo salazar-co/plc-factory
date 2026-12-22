@@ -59,6 +59,7 @@
   // What a device is, in words (the build's own description says where it is)
   function what(d) {
     if (d.analog) return 'Weight transmitter, 2-wire 4-20 mA loop';
+    if (d.net) return d.isIn ? `Plugged into ${d.net} (your network): no wire to this card` : `Its valve is on ${d.net} now (your network): nothing on this terminal`;
     if (d.hmi) return 'Set from the HMI over the network: no wire';
     if (d.none) return 'Nothing on your build does this job: nothing to wire';
     if (d.kind === 'sfy') return 'Safety relay SR1, auxiliary output Y32 (in this panel)';
@@ -76,7 +77,7 @@
       x.none = !x.hmi && /nothing on your build/i.test(d.desc || '');
       out.push(x);
     }
-    for (const d of D.O) out.push(Object.assign({}, d, { isIn: false, none: /nothing on your build/i.test(d.desc || ''), led: d.kind === 'lt' }));
+    for (const d of D.O) out.push(Object.assign({}, d, { isIn: false, none: /nothing on your build/i.test(d.desc || '') || !!d.net, led: d.kind === 'lt' }));
     for (const a of Object.keys(m.io || {}).filter(a => /^I:1\.\d+$/.test(a))) {
       const ch = +a.split('.')[1];
       out.push({ analog: true, isIn: true, addr: a, ch, tag: m.io[a].tag, desc: m.io[a].desc, dev: 'WT' + (ch + 1), kind: 'ai' });

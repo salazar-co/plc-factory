@@ -211,10 +211,10 @@
   function download(m, p) {
     if (stepping === m) endStep();
     const warn = P.verify(p);
-    m.plc.mode = 'PROG';
+    m.plc.mode = 'PROG'; m.plc.fault = null;
     m.plc.load(p);
     m.save.plcProg = P.clone(p); persist();
-    setTimeout(() => { m.plc.mode = 'RUN'; status(); }, 600);
+    setTimeout(() => { if (m.plc.mode === 'PROG') toRun(m); status(); }, 600);
     toast(m.short + ': downloaded ' + p.rungs.length + ' rungs. PLC went to PROG and back to RUN.', 'ok');
     warn.forEach(w => toast('Verify: ' + w, 'warn'));
     status();
@@ -222,17 +222,31 @@
 
   function online(m) { return m.plc.mode === 'RUN' && JSON.stringify(m.save.draft) === JSON.stringify(m.save.plcProg); }
 
+  let shownMode = null;
   function status() {
     if (!active) return;
-    const m = active, on = online(m);
+    const m = active, on = online(m); shownMode = m.plc.mode;
     $('#mode').textContent = m.plc.mode;
     $('#mode').className = 'mode ' + m.plc.mode.toLowerCase();
     const st = $('#progstate');
-    if (m.plc.mode !== 'RUN') st.textContent = 'PLC in program mode, outputs off';
+    if (m.plc.mode === 'FAULT') st.textContent = `Major fault T03:C${m.plc.fault ? m.plc.fault.code : '?'}${m.plc.fault && m.plc.fault.mod ? ' (' + m.plc.fault.mod + ')' : ''}, outputs off. Click FAULT for PROG, then RUN`;
+    else if (m.plc.mode !== 'RUN') st.textContent = 'PLC in program mode, outputs off';
     else st.textContent = on ? 'Online: editor matches PLC' : 'Edits not downloaded yet';
     st.className = on ? 'ok' : 'warn';
   }
-  $('#mode').onclick = () => { if (!active) return; endStep(); const p = active.plc; p.mode = p.mode === 'RUN' ? 'PROG' : 'RUN'; toast(active.short + ' PLC switched to ' + p.mode + (p.mode === 'PROG' ? '. All outputs off.' : '.')); status(); };
+  // To RUN: (step 6 Part 4e) a module set to fault the controller on a lost connection must be connected (else Type 03 Code 23)
+  function toRun(m) {
+    const f = P.NET ? P.NET.toRun(m) : null;
+    if (f) { m.plc.mode = 'FAULT'; m.plc.fault = f; toast(`${m.short}: major fault going to RUN, Type 03 Code 23: ${f.mod} is not connected. Fix its connection, then PROG and RUN.`, 'warn'); return false; }
+    m.plc.mode = 'RUN'; return true;
+  }
+  $('#mode').onclick = () => {
+    if (!active) return; endStep(); const p = active.plc;
+    if (p.mode === 'FAULT') { p.mode = 'PROG'; p.fault = null; toast(active.short + ': major fault cleared, PLC in PROG. All outputs off.'); }
+    else if (p.mode === 'RUN') { p.mode = 'PROG'; toast(active.short + ' PLC switched to PROG. All outputs off.'); }
+    else if (toRun(active)) toast(active.short + ' PLC switched to RUN.');
+    status();
+  };
 
   // ---------- Field interactions ----------
   const NAMES = {};
@@ -245,6 +259,7 @@
     if (P.panelPlan && P.panelPlan.isOpen()) return; // or a machine's control panel
     if (P.pwrPlan && P.pwrPlan.isOpen()) return; // or the 480 V side
     if (P.safePlan && P.safePlan.isOpen()) return; // or the safety circuits
+    if (P.netPlan && P.netPlan.isOpen()) return; // or the network
     if (machineId === 'factory') { if (P.factoryUI) P.factoryUI.press(action, down); return; }
     const m = byId(machineId); if (!m) return;
     const s = m.sim;
@@ -369,6 +384,7 @@
     if (P.panelPlan && P.panelPlan.isOpen()) { P.panelPlan.key(e); return; } // and the control panels
     if (P.pwrPlan && P.pwrPlan.isOpen()) { P.pwrPlan.key(e); return; } // and the 480 V side
     if (P.safePlan && P.safePlan.isOpen()) { P.safePlan.key(e); return; } // and the safety circuits
+    if (P.netPlan && P.netPlan.isOpen()) { P.netPlan.key(e); return; } // and the network
     if (e.key === 'Escape' && P.prints && P.prints.isOpen()) { P.prints.close(); return; }
     if (e.key === 'Escape' && P.build && P.build.isOpen()) { P.build.close(); return; }
     if (e.key === 'Escape' && P.hmi && P.hmi.isOpen()) { P.hmi.close(); return; }
@@ -639,6 +655,8 @@
       if (FAC && P.PANEL && m.st) rows.push(['Control panel', m.panel ? 'Wired by you' : 'The machine maker\'s']);
       if (m.sfGuard) rows.push(['Guard door', s.guard === false ? 'OPEN' : 'Closed', s.guard === false ? 'bad' : '']);
       if (FAC && P.SAFE && m.st) rows.push(['Safety circuit', m.sfMine ? 'Yours, validated' : 'The machine maker\'s']);
+      if (m.net && P.NET) rows.push(P.NET.readout(m));
+      if (m.plc && m.plc.mode === 'FAULT' && m.plc.fault) rows.push(['PLC', `Major fault T03:C${m.plc.fault.code} (${m.plc.fault.mod})`, 'bad']);
       rows.push(['Line OEE', Math.round(o.oee * 100) + '%']);
       return rows;
     }
@@ -696,7 +714,10 @@
       const text = X(m.sim.events.shift(), m); toast(m.short + ': ' + text, 'warn');
       alarms.push({ t: Date.now(), m: m.id, short: m.short, text, ack: false }); if (alarms.length > 200) alarms.shift();
     }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers());
+    // the key switch shows a major fault (step 6 Part 4e) as soon as the controller takes it
+    if (active && active.plc.mode !== shownMode) { shownMode = active.plc.mode; status(); }
+    if (P.NET && MACHINES[0] && MACHINES[0].net) for (const text of P.NET.lineEvents(MACHINES)) { toast(text, 'warn'); alarms.push({ t: Date.now(), m: MACHINES[0].id, short: 'Network', text, ack: false }); }
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers()) || !!(P.netPlan && P.netPlan.covers());
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {
@@ -734,7 +755,7 @@
   if ($('#build-mach')) $('#build-mach').onclick = () => { if (P.machineBuilder) P.machineBuilder.open(); };
   if ($('#pipe-it')) $('#pipe-it').onclick = () => { if (P.pipePlan) P.pipePlan.open(); };
   if (active) connect(active);
-  P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC };
+  P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC, status };
   requestAnimationFrame(frame);
   function intro() {
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
@@ -748,6 +769,7 @@
       let paneled = null; try { paneled = sessionStorage.getItem('plcfactory.facpanel'); sessionStorage.removeItem('plcfactory.facpanel'); } catch (e) { /* ignore */ }
       let powered = false; try { powered = sessionStorage.getItem('plcfactory.facpwr') === '1'; sessionStorage.removeItem('plcfactory.facpwr'); } catch (e) { /* ignore */ }
       let safed = null; try { safed = sessionStorage.getItem('plcfactory.facsafe'); sessionStorage.removeItem('plcfactory.facsafe'); } catch (e) { /* ignore */ }
+      let netted = false; try { netted = sessionStorage.getItem('plcfactory.facnet') === '1'; sessionStorage.removeItem('plcfactory.facnet'); } catch (e) { /* ignore */ }
       const sm = safed && MACHINES.find(m => m.st === safed);
       const pm = paneled && MACHINES.find(m => m.st === paneled);
       const rt = LINE && LINE.product, art = LINE && LINE.air, srt = LINE && LINE.sump;
@@ -761,6 +783,8 @@
       else if (sumped) setTimeout(() => toast('Your sump is saved, but it no longer fits the line as it stands, so a contractor\'s pump keeps the pit down. Open Pipe it, then Sump, to fix it.', 'warn'), 700);
       else if (powered && P.PWR && P.PWR.inService(save.factory)) setTimeout(() => toast(`Your 480 V side is in service: ${P.PWR.feedersOf(save.factory).filter(Boolean).length} feeders from MSB-1, and every motor on your branch circuits. MSB-1's power meter shows what the factory draws.`, 'ok'), 700);
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
+      else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.', 'ok'), 700);
+      else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.', 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
