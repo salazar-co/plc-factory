@@ -72,10 +72,12 @@
         note: blown && powered() ? `Voltage in but not out: ${nm} is blown. Its indicator is lit. Find out why before you replace it.` : '' };
     }
     if (probe === 'q1') return { title: 'Main breaker Q1', main: powered() ? 'ON' : 'OFF', rows: [], note: hasPower(m) ? 'Its 480 V terminals are on the power side: tap "480 V power" to see them and put the meter on them.' : powered() ? 'Mains voltage. Measure only with the right meter and gloves. Never touch.' : 'Zero energy: the disconnect is off.' };
-    if (probe === 'ana' && m.io['I:1.0']) {
-      // what the 5069-IF8 reads: the loop current, set by the transmitter (and its range, which a breakdown can change)
-      const LX = P.lx, ma = powered() ? (LX.ai(m.sim)[0] || 0) : 0, rg = LX.rangeOf(LX.keyOf(m.sim), 0) || [0, 100, ''];
-      return { title: `Local:3:I.Ch00 ${m.io['I:1.0'].tag}_RAW, analog input`, main: ma.toFixed(2) + ' mA', rows: [['Value the program should get', (powered() ? LX.fromMA(ma, rg[0], rg[1]).toFixed(1) : '---') + ' ' + rg[2]]],
+    const ach = /^ana(:\d+)?$/.test(probe) ? (probe === 'ana' ? 0 : +probe.slice(4)) : -1;
+    if (ach >= 0 && m.io['I:1.' + ach]) {
+      // what the 5069-IF8 reads on that channel: the loop current, set by the transmitter (and its range, which a
+      // breakdown can change), through your field wiring when the panel is yours
+      const LX = P.lx, raw = LX.ai(m.sim), ma = powered() ? (+((F && F.elecAI ? F.elecAI(m, raw) : raw)[ach]) || 0) : 0, rg = LX.rangeOf(LX.keyOf(m.sim), ach) || [0, 100, ''];
+      return { title: `Local:3:I.Ch${String(ach).padStart(2, '0')} ${m.io['I:1.' + ach].tag}_RAW, analog input`, main: ma.toFixed(2) + ' mA', rows: [['Value the program should get', (powered() ? LX.fromMA(ma, rg[0], rg[1]).toFixed(1) : '---') + ' ' + rg[2]]],
         note: `On the drawings the transmitter is ${rg[0]} to ${rg[1]} ${rg[2]}: 4 mA = ${rg[0]} ${rg[2]}, 20 mA = ${rg[1]} ${rg[2]}.${ma < 3.6 ? ' Under 3.6 mA nothing is driving the loop: an open wire or a dead transmitter.' : ''}` };
     }
     if (probe === 'vfd' && m.sim.vfd) { const d = m.sim.vfd; return { title: 'VFD1 output to the motor', main: powered() ? d.hz.toFixed(1) + ' Hz' : '0.0 Hz', rows: [['Motor current', d.amps.toFixed(1) + ' A'], ['Status', d.fault ? m.sim.faultText() : d.run ? 'Running' : 'Ready']], note: d.fault === 12 ? 'F12 HW OverCurrent: the motor drew far more current than it should. Something is holding the load, or the accel time is too short.' : d.fault === 5 ? 'F5 OverVoltage: the motor pushed energy back into the drive while stopping. The decel time is too short.' : '' }; }
@@ -380,6 +382,24 @@
       o += `<g${ring('ana')}>${R(40, 200, 150, 88, '#3a414a', { d: 'ana' })}</g>` + T(115, 220, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 });
       o += T(115, 246, 'Ch00 TEMP_RAW, 4-20 mA', { c: '#e8eef3', a: 'middle', s: 10.5 }) + T(115, 268, pw ? (P.lx.ai(m.sim)[0] || 0).toFixed(2) + ' mA' : '---', { c: '#7cff9a', a: 'middle', s: 14, w: 1 });
       o += T(210, 230, 'The tank temperature sensor sends', { s: 11 }) + T(210, 246, '4 to 20 mA. Tap the card to measure.', { s: 11 });
+    } else if (m.kind === 'utility') {
+      // UCP-1: its IF8, one row per transmitter (tap a row to measure that loop), and the relays slot 2 drives
+      const ach = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)), raw = pw ? P.lx.ai(s) : [], ma = pw && F && F.elecAI ? F.elecAI(m, raw) : raw;
+      if (ach.length) {
+        const rh = Math.min(16, 64 / ach.length);
+        o += R(40, 200, 200, 30 + rh * ach.length, '#3a414a') + T(140, 216, 'Slot 3  5069-IF8', { c: '#fff', a: 'middle', w: 1, s: 12 });
+        ach.forEach((a, i) => {
+          const ch = +a.split('.')[1], y = 224 + i * rh, fs = Math.min(10, rh - 4);
+          o += R(46, y, 188, rh - 2, '#2a2f35', { d: 'ana:' + ch, rx: 2 }) + T(52, y + rh - 5, `Ch${String(ch).padStart(2, '0')} ${m.io[a].tag}_RAW`, { c: '#e8eef3', s: fs });
+          o += T(228, y + rh - 5, pw ? (+ma[ch] || 0).toFixed(2) + ' mA' : '---', { c: '#7cff9a', a: 'end', s: fs, w: 1 });
+        });
+      }
+      const crs = ((m.util && m.util.pumps) || []).filter(p => p.start), x0 = ach.length ? 254 : 40;
+      const say = (crs.length ? [`${crs.map(p => 'CR-' + p.n).join(', ')} on the rail here: slot 2 drives ${crs.length > 1 ? 'their' : 'its'} 24 V DC coil${crs.length > 1 ? 's' : ''}, and ${crs.length > 1 ? 'each' : 'its'} contact ${crs.some(p => p.vfd) ? 'switches the pump\'s Auto circuit or drive run input' : 'switches the pump starter\'s own 120 V Auto circuit'}.`] : ['Valve solenoids are wired straight to the output card.'])
+        .concat(ach.length ? ['Tap a channel to measure its loop.'] : []).join(' ');
+      const words = say.split(' '), lines = [''];
+      for (const w of words) { if ((lines[lines.length - 1] + ' ' + w).trim().length > (ach.length ? 36 : 64)) lines.push(w); else lines[lines.length - 1] = (lines[lines.length - 1] + ' ' + w).trim(); }
+      o += lines.slice(0, 6).map((t, i) => T(x0, 214 + i * 14, t, { s: 10.5 })).join('');
     } else {
       o += T(40, 230, m.id === 'c2' || m.id === 'c3' ? 'Valve solenoids are wired straight to the output card.' : 'Outputs go straight to the field devices.', { s: 12 });
       o += T(40, 250, 'Tap any terminal on the strip below to measure it.', { s: 12 });

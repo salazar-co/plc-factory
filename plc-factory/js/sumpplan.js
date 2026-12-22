@@ -276,7 +276,7 @@
     s += `<div class="fp-acts"><button id="sp-suggest">${armed.suggest ? 'Tap again: this replaces your sump plan' : 'Start from a suggested sump'}</button>
       ${S.pit ? `<button id="sp-clear" class="danger">${armed.clear ? 'Tap again to take it all out' : 'Take it all out of the plan'}</button>` : ''}
       ${inst ? `<button id="sp-uninst" class="danger">${armed.uninst ? 'Tap again: a contractor\'s pump keeps the pit down again' : 'Take it out of service'}</button>` : ''}</div>
-      <p class="help">Until you wire it (Part 4), the duplex panel CP-301 by the pit runs the pumps on its floats. In the hall each pump has a Hand-Off-Auto switch on the panel, the alarm has a silence button, and the washdown hose by the filler turns on and off.</p>`;
+      <p class="help">The duplex panel CP-301 by the pit runs the pumps on its floats. Once UCP-1, the utilities panel by MSB-1, is wired and in service (Wire the machines), it reads CP-301's alarm and run contacts for its HMI. In the hall each pump has a Hand-Off-Auto switch on the panel, the alarm has a silence button, and the washdown hose by the filler turns on and off.</p>`;
     return s;
   }
   function testHTML() {

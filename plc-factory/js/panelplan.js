@@ -21,8 +21,14 @@
   document.body.appendChild(el);
   let S = null, type = null, D = [], view = 'panel', sel = null, tsel = null, armed = {}, last = null, testing = false, walkBack = false, vb = null, Lay = null, drag = null;
   const job = () => G().save.factory;
-  const T = () => BT.TYPES;
-  const nameOf = t => BT.NAMES[t] || t;
+  // (Part 4f) UCP-1, the utilities panel, comes after the machines once your product piping is in service: its I/O list
+  // follows what you piped, and the integrator (not a machine maker) drew it and wrote its program
+  const UT = () => P.UTIL;
+  const utilOK = () => !!(UT() && job() && UT().plan(job()));
+  const T = () => BT.TYPES.concat(utilOK() ? [UT().TYPE] : []);
+  const isU = t => !!(UT() && t === UT().TYPE);
+  const nameOf = t => (isU(t) ? 'Utilities panel UCP-1' : BT.NAMES[t] || t);
+  const maker = () => (isU(type) ? 'the integrator\'s' : 'the machine maker\'s');
   const wn = w => w.name.split(' (')[0].split(',')[0];
   const wireOf = key => { const i = key.lastIndexOf(':'), tag = key.slice(0, i), k = key.slice(i + 1), d = D.find(x => x.tag === tag); return d ? { d, w: d.wl.find(x => x.k === k) } : null; };
 
@@ -168,8 +174,10 @@
       for (const d of D) for (const w of d.wl) if (S.w[d.tag + ':' + w.k] === tsel) on.push(`${d.dev} ${wn(w)}`);
       if (t) s += `<div class="fp-sel cp-selcard"><p><b>${esc(t.name)}</b></p><p class="mb-small">${t.id === '24' ? 'The +24 V row, fed by wire 200 from F2. Every device that needs +24 V lands here.' : t.id === '0' ? 'The 0 V row (DC common, PS1 −). Returns from coils and 3-wire sensors land here.' : t.spare ? 'A spare terminal: nothing on the card behind it.' : /^AI/.test(t.id) ? `Prewired to ${esc(t.note.replace(' in', ''))} on the analog card, set up for ${PN.aiCfg(S, t.ai) === 'V' ? '0-10 V' : '4-20 mA'}.` : `Prewired to ${esc(t.note.split(' ')[0])} on the ${t.isIn ? 'input' : 'output'} card: ${esc(t.tag)}${t.none ? ' (nothing on your build does this job)' : ''}.`} ${on.length ? 'On it: ' + esc(on.join(', ')) + '.' : 'Nothing on it.'}</p><p class="mb-small">To land a wire, tap its end at the device first.</p></div>`;
     }
-    s += `<p class="help">Every machine has a control panel: the CompactLogix controller and its I/O cards, PS1 and the fuses. The panel shop has wired each X1 terminal to its card point, as on the machine maker's I/O list. You pick the parts and land the field wires from each device.${view === 'panel' ? ' Tap a wire end at a device, then the terminal it goes on.' : ''}</p>`;
-    if (!Object.keys(S.w).length && !S.psu) s += `<button class="fp-start" id="cp-start">Start from the machine maker's drawing</button>`;
+    s += isU(type)
+      ? `<p class="help">UCP-1 runs the utilities: the integrator drew it from what you piped (the pump's starter, the valves' switch tops and solenoids, the tank's level switches, the transmitters, and the compressors' and CP-301's contacts), and its 120 V comes from LP-1. It has the same controller, cards, PS1 and fuses as a machine panel, and the panel shop has wired each X1 terminal to its card point, as on the integrator's I/O list. You pick the parts and land the field wires.${view === 'panel' ? ' Tap a wire end at a device, then the terminal it goes on.' : ''}</p>`
+      : `<p class="help">Every machine has a control panel: the CompactLogix controller and its I/O cards, PS1 and the fuses. The panel shop has wired each X1 terminal to its card point, as on the machine maker's I/O list. You pick the parts and land the field wires from each device.${view === 'panel' ? ' Tap a wire end at a device, then the terminal it goes on.' : ''}</p>`;
+    if (!Object.keys(S.w).length && !S.psu) s += `<button class="fp-start" id="cp-start">Start from ${maker()} drawing</button>`;
     // parts
     s += `<div class="fp-sel"><p><b>PS1: the 24 V supply</b></p><div class="pp-pumps">${PN.PSU_IDS.map(k => { const x = PN.PSU[k]; return `<button data-psu="${k}" aria-pressed="${S.psu === k}"><b>${esc(PN.fmtA(x.A))}</b><small>${Math.round(x.A * 24)} W · ${PN.money(x.price)}</small></button>`; }).join('')}</div>
       <p class="mb-small">PS1 feeds the controller, its cards and the HMI (${esc(PN.fmtA(PN.BASE_A))}), every input through F2 and every output through F3. With everything on at once this panel draws ${esc(PN.fmtA(Lds.total))}. Past its rating a supply limits its current, and its 24 V sags.</p></div>`;
@@ -188,16 +196,16 @@
       s += `<p class="mb-small">The 5069-IB16 is a sinking input card: current has to flow into it, so its 3-wire sensors switch +24 V onto their black wire (PNP). A stop button opens its contact when pressed (NC), so a broken wire stops the machine too; a start button closes it (NO).</p></div>`;
     }
     const C = PN.checks(f, type, S);
-    s += `<h3>Checks</h3><ul class="fp-checks">${C.map(c => `<li class="${c.pass ? 'y' : 'n'}">${esc(c.text)}</li>`).join('')}</ul>`;
+    s += `<h3>Checks</h3><ul class="fp-checks">${C.map(c => `<li class="${c.warn ? 'na' : c.pass ? 'y' : 'n'}">${esc(c.text)}</li>`).join('')}</ul>`;
     s += testHTML();
-    s += `<details class="cp-io"><summary>The machine maker's I/O list</summary><table class="mb-price">${D.map(d => `<tr><td>${esc(d.analog ? 'Ch' + String(d.ch).padStart(2, '0') : PN.ptOf(d.addr))}</td><td><b>${esc(d.tag)}</b><br><small>${esc(d.dev ? d.dev + ': ' : '')}${esc(d.desc || '')}</small></td><td>${d.analog ? 'IF8' : d.isIn ? 'IB16' : 'OB16'}</td></tr>`).join('')}</table></details>`;
+    s += `<details class="cp-io"><summary>${isU(type) ? 'The integrator\'s' : 'The machine maker\'s'} I/O list</summary><table class="mb-price">${D.map(d => `<tr><td>${esc(d.analog ? 'Ch' + String(d.ch).padStart(2, '0') : PN.ptOf(d.addr))}</td><td><b>${esc(d.tag)}</b><br><small>${esc(d.dev ? d.dev + ': ' : '')}${esc(d.desc || '')}</small></td><td>${d.analog ? 'IF8' : d.isIn ? 'IB16' : 'OB16'}</td></tr>`).join('')}</table></details>`;
     const b = PN.bom(f, type, S);
     s += `<h3>Parts list</h3><table class="mb-price">${b.lines.map(l => `<tr><td>${esc(l[0])}</td><td>${PN.money(l[1])}</td></tr>`).join('')}<tr class="tot"><td>Total</td><td>${PN.money(b.total)}</td></tr></table>`;
     const inst = PN.installed(f, type), any = !!(S.psu || S.f2 || S.f3 || Object.keys(S.w).length);
-    s += `<div class="fp-acts"><button id="cp-suggest">${armed.suggest ? 'Tap again: this replaces your panel' : 'Start from the machine maker\'s drawing'}</button>
+    s += `<div class="fp-acts"><button id="cp-suggest">${armed.suggest ? 'Tap again: this replaces your panel' : `Start from ${maker()} drawing`}</button>
       ${Object.keys(S.w).length ? `<button id="cp-clear" class="danger">${armed.clear ? 'Tap again to take every field wire off' : 'Take every field wire off'}</button>` : ''}
-      ${inst ? `<button id="cp-uninst" class="danger">${armed.uninst ? 'Tap again: the machine maker\'s panel goes back in' : 'Take it out of service'}</button>` : ''}</div>
-      <p class="help">${any ? '' : 'Nothing is fitted yet. '}Until you put your panel in service, this machine runs on the machine maker's panel. On the line its meter, its prints and its breakdowns follow the panel it has.</p>`;
+      ${inst ? `<button id="cp-uninst" class="danger">${armed.uninst ? (isU(type) ? 'Tap again: the pump goes back on the filler\'s green light' : 'Tap again: the machine maker\'s panel goes back in') : 'Take it out of service'}</button>` : ''}</div>
+      <p class="help">${any ? '' : 'Nothing is fitted yet. '}${isU(type) ? 'Until UCP-1 is in service, the pump runs with the filler\'s green light and the automated valves sit on their manual overrides. In service, UCP-1 runs them, and its meter, prints and alarms follow your wiring.' : 'Until you put your panel in service, this machine runs on the machine maker\'s panel. On the line its meter, its prints and its breakdowns follow the panel it has.'}</p>`;
     return s;
   }
   function testHTML() {
@@ -207,7 +215,8 @@
     let s = `<h3 id="cp-results">Panel test: ${r.pass ? 'passed' : 'failed'}</h3>`;
     s += `<p class="mb-lab">Switch on</p><ul class="fp-checks"><li class="${co.power.ok ? 'y' : 'n'}">${esc(co.power.text)}${why(co.power.why)}</li></ul>`;
     s += `<p class="mb-lab">I/O checkout: each device on its own</p><ul class="fp-checks">${co.rows.map(x => `<li class="${x.ok === null ? 'na' : x.ok ? 'y' : 'n'}"><b>${esc(x.dev)} ${esc(x.tag)}</b> ${esc(x.text)}${why(x.why)}</li>`).join('')}</ul>`;
-    if (r.runs.length) s += `<p class="mb-lab">Bench run with the machine maker's program, through your wiring</p><ul class="fp-checks">${r.runs.map(x => `<li class="${x.pass ? 'y' : 'n'}">${esc(x.name)}: ${x.pass ? 'did its job' : 'failed'}, ${x.perMin.toFixed(1)} a minute${why((x.panel || []).concat(x.pass ? [] : x.why.filter(w => !(x.panel || []).includes(w))).slice(0, 5))}</li>`).join('')}</ul>`;
+    if (r.runs.length && isU(type)) s += `<p class="mb-lab">Bench run with the integrator's program, through your wiring: the bench rig plays the filler, the pump's starter, the valves and the tank</p><ul class="fp-checks">${r.runs.map(x => x.lines.map(l => `<li class="${l.pass ? 'y' : 'n'}">${esc(l.text)}</li>`).join('') + (x.pass ? '' : (x.panel || []).slice(0, 4).map(w => `<li class="n">${esc(w)}</li>`).join(''))).join('')}</ul>`;
+    else if (r.runs.length) s += `<p class="mb-lab">Bench run with the machine maker's program, through your wiring</p><ul class="fp-checks">${r.runs.map(x => `<li class="${x.pass ? 'y' : 'n'}">${esc(x.name)}: ${x.pass ? 'did its job' : 'failed'}, ${x.perMin.toFixed(1)} a minute${why((x.panel || []).concat(x.pass ? [] : x.why.filter(w => !(x.panel || []).includes(w))).slice(0, 5))}</li>`).join('')}</ul>`;
     else if (!co.pass) s += `<p class="mb-small">The bench run waits until every input and output checks out.</p>`;
     return s;
   }
@@ -233,7 +242,7 @@
     const tb = $('#cp-test'); if (tb) { tb.disabled = testing; tb.title = 'Switch it on, check every input and output, and run the machine on the bench through your wiring'; }
     const ib = $('#cp-install'); if (ib) { ib.disabled = same || !(t && t.pass); ib.textContent = same ? 'In service' : 'Put it in service'; ib.title = same ? 'This machine runs on your panel' : t && t.pass ? 'Run this machine on your panel' : 'It has to pass its test first'; }
     el.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === view));
-    const pk = $('#cp-mach'); if (pk) [...pk.options].forEach(o => { const ok = PN.inService(f, o.value); o.textContent = `${T().indexOf(o.value) + 1}. ${nameOf(o.value)}${ok ? ' ✓' : ''}`; });
+    const pk = $('#cp-mach'); if (pk) [...pk.options].forEach(o => { if (!o.value) return; const ok = PN.inService(f, o.value); o.textContent = `${T().indexOf(o.value) + 1}. ${nameOf(o.value)}${ok ? ' ✓' : ''}`; });
   }
   function save() { const g = G(), f = job(); PN.setDraft(f, type, S); S = PN.draft(f, type); f.changed = Date.now(); g.persist(); }
   function edit(fn) { fn(); last = null; save(); update(); }
@@ -250,25 +259,27 @@
       testing = false;
       if (!r) { g.toast('The panel test could not run.', 'bad'); update(); return; }
       last = r; PN.saveTest(f, type, r); g.persist();
-      g.toast(r.pass ? `The ${nameOf(type).toLowerCase()}'s panel passed its test. Put it in service to run the machine on it.` : 'The panel failed its test. The results say what each device did.', r.pass ? 'ok' : 'bad');
+      g.toast(r.pass ? (isU(type) ? 'UCP-1 passed its test. Put it in service to run the utilities on it.' : `The ${nameOf(type).toLowerCase()}'s panel passed its test. Put it in service to run the machine on it.`) : 'The panel failed its test. The results say what each device did.', r.pass ? 'ok' : 'bad');
       update();
       const h = $('#cp-results'); if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }, 30);
   }
-  const onLine = () => { const g = G(); return !!(g.MACHINES && g.MACHINES.some(m => m.st === type)); };
+  // UCP-1 goes in with the line: it needs the filler on it (its pump and valves follow the filler)
+  const onLine = () => { const g = G(); return !!(g.MACHINES && g.MACHINES.some(m => m.st === type || (isU(type) && m.sim && m.sim.line && m.sim.line.product))); };
   function install() {
     const g = G(), f = job(), e = PN.install(f, type);
     if (e) { g.toast(e, 'bad'); return; }
     f.changed = Date.now(); g.persist();
-    if (!onLine()) { g.toast(`Your ${nameOf(type).toLowerCase()}'s panel is in service: it goes in with the machine when you build your line.`, 'ok'); update(); return; }
+    if (!onLine()) { g.toast(isU(type) ? 'UCP-1 is in service: it goes in with your line when you build it.' : `Your ${nameOf(type).toLowerCase()}'s panel is in service: it goes in with the machine when you build your line.`, 'ok'); update(); return; }
     try { sessionStorage.setItem('plcfactory.boot', 'play'); sessionStorage.setItem('plcfactory.facpanel', type); } catch (err) { /* ignore */ }
-    g.toast('Putting your panel in service…', 'ok'); setTimeout(() => location.reload(), 300);
+    g.toast(isU(type) ? 'Putting UCP-1 in service…' : 'Putting your panel in service…', 'ok'); setTimeout(() => location.reload(), 300);
   }
   function uninstall() {
     const g = G(), f = job(); PN.uninstall(f, type); f.changed = Date.now(); g.persist();
-    if (!onLine()) { g.toast('Taken out of service: the machine maker\'s panel goes back in.', 'ok'); update(); return; }
+    const was = isU(type) ? 'the pump goes back on the filler\'s green light' : 'the machine maker\'s panel goes back in';
+    if (!onLine()) { g.toast(`Taken out of service: ${was}.`, 'ok'); update(); return; }
     try { sessionStorage.setItem('plcfactory.boot', 'play'); } catch (e) { /* ignore */ }
-    g.toast('Taking your panel out of service: the machine maker\'s panel goes back in…', 'ok'); setTimeout(() => location.reload(), 300);
+    g.toast(`Taking your panel out of service: ${was}…`, 'ok'); setTimeout(() => location.reload(), 300);
   }
 
   // ---------- Input ----------
@@ -278,7 +289,7 @@
   }
   function shell() {
     const f = job();
-    return `<div class="fp-bar"><b>PANELS</b><span class="fp-title">${esc(f.name)}: wire the machines</span><select id="cp-mach" aria-label="Which machine's panel">${T().map((t, i) => `<option value="${t}"${t === type ? ' selected' : ''}>${i + 1}. ${esc(nameOf(t))}</option>`).join('')}</select>
+    return `<div class="fp-bar"><b>PANELS</b><span class="fp-title">${esc(f.name)}: wire the machines</span><select id="cp-mach" aria-label="Which machine's panel">${T().map((t, i) => `<option value="${t}"${t === type ? ' selected' : ''}>${i + 1}. ${esc(nameOf(t))}</option>`).join('')}${UT() && !utilOK() ? `<option value="" disabled>${T().length + 1}. Utilities panel UCP-1 (once your product piping is in service)</option>` : ''}</select>
       <span class="pp-views"><button data-view="panel">Panel</button><button data-view="table">Wiring</button></span><span class="sp"></span>
       <button id="cp-status" class="fp-status"></button><button id="cp-test" class="primary">Test it</button><button id="cp-install">Put it in service</button><button id="cp-close">Close</button></div>
       <div class="fp-main"><div class="fp-map cp-map" id="cp-map">${view === 'panel' ? mapHTML() : ''}</div><div class="fp-side" id="cp-side"></div></div>`;

@@ -127,7 +127,7 @@
       this.tech = this.buildTech(); this.camDist = 3.0;
       // the control room with the central HMI (your own factory puts its control desk in the west aisle, once its line is built)
       if (machines[0]) this.controlRoom(machines[0], this.fac && root.PLCF.FACTORY ? root.PLCF.FACTORY.HALL.desk : null);
-      for (const m of machines) this.views.push(m.kind === 'sorter' ? this.buildSorter(m) : m.kind === 'palletizer' ? this.buildPalletizer(m) : m.kind === 'mixer' ? this.buildMixer(m) : m.kind === 'labeler' ? this.buildLabeler(m) : m.kind === 'wrapper' ? this.buildWrapper(m) : m.kind === 'custom' ? this.buildCustom(m) : m.kind === 'station' ? this.buildStation(m) : this.buildConveyor(m));
+      for (const m of machines) this.views.push(m.kind === 'utility' && this.buildUtility ? this.buildUtility(m) : m.kind === 'sorter' ? this.buildSorter(m) : m.kind === 'palletizer' ? this.buildPalletizer(m) : m.kind === 'mixer' ? this.buildMixer(m) : m.kind === 'labeler' ? this.buildLabeler(m) : m.kind === 'wrapper' ? this.buildWrapper(m) : m.kind === 'custom' ? this.buildCustom(m) : m.kind === 'station' ? this.buildStation(m) : this.buildConveyor(m));
       this.bindInput();
       const ro = new ResizeObserver(() => this.resize()); ro.observe(host); this.resize();
     }
@@ -155,7 +155,7 @@
       else this.obstacles.push([g.position.x + x0, g.position.x + x1, g.position.z + z0, g.position.z + z1]);
     }
     // Centre of a machine in world space (for the overview camera and 'nearest machine')
-    centre(v) { return v.g.localToWorld(new THREE.Vector3(2.5, 0, 0)); }
+    centre(v) { return v.at ? v.at.clone() : v.g.localToWorld(new THREE.Vector3(2.5, 0, 0)); }
     // Invisible, generous hit volume so small buttons are easy to aim at
     hit(parent, machine, action, size, x, y, z, name) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }));
@@ -258,13 +258,13 @@
       door.add(at(box(1.2, 1.6, 0.03, grey), hR ? -0.6 : 0.6, 0, 0));
       door.add(at(box(0.035, 0.24, 0.045, dark), hR ? -1.1 : 1.1, -0.05, 0.035));
       const warn = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.17), new THREE.MeshBasicMaterial({ map: warnTexture() })); door.add(at(warn, hR ? -0.6 : 0.6, 0.5, 0.0165));
-      const tagp = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.08), new THREE.MeshBasicMaterial({ map: tagTexture(m.short + ' CP1') })); door.add(at(tagp, hR ? -0.6 : 0.6, 0.72, 0.0165));
+      const tagp = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.08), new THREE.MeshBasicMaterial({ map: tagTexture((opt && opt.tag) || m.short + ' CP1') })); door.add(at(tagp, hR ? -0.6 : 0.6, 0.72, 0.0165));
       this.doors.push({ door, cab, id: m.id, k: 0, sign: hR ? 1 : -1 });
       [1.55, 1.05, 0.6].forEach(y => cab.add(at(box(1.0, 0.035, 0.01, mat(0xb0b6bb, { metalness: 0.7 })), 0, y, 0.02)));
       [[-0.5, 0x2a2f35], [-0.38, 0x2a2f35], [-0.25, 0x3a414a], [-0.14, 0x3a414a]].forEach(([px, c], i) => cab.add(at(box(i === 1 ? 0.14 : 0.1, 0.26, 0.1, mat(c)), px, 1.55, 0.07)));
       const runLed = at(led(0.012, 0x22ff55), -0.38, 1.64, 0.125); cab.add(runLed);
       const io = { I: [], O: [] };
-      const nI = m.kind === 'custom' ? 8 : Object.keys(m.io).filter(a => a.startsWith('I:0')).length, nO = m.kind === 'custom' ? 8 : Object.keys(m.io).filter(a => a.startsWith('O:')).length;
+      const nI = opt && opt.nI ? opt.nI : m.kind === 'custom' ? 8 : Object.keys(m.io).filter(a => a.startsWith('I:0')).length, nO = opt && opt.nO ? opt.nO : m.kind === 'custom' ? 8 : Object.keys(m.io).filter(a => a.startsWith('O:')).length;
       [['I', nI, -0.265], ['O', nO, -0.155]].forEach(([k, n, x0]) => {
         for (let i = 0; i < n; i++) { const l = at(led(0.009, 0x332a00), x0 + Math.floor(i / 6) * 0.025, 1.65 - (i % 6) * 0.03, 0.125); cab.add(l); io[k].push(l); }
       });
@@ -291,7 +291,7 @@
       }
       cab.add(at(box(1.0, 0.06, 0.06, mat(0x9aa0a6)), 0, 1.33, 0.05));
       cab.updateMatrixWorld(true);
-      this.label(cab, 'Control panel', m.short + ' PLC and starter', 0, 2.2, 0);
+      this.label(cab, 'Control panel', (opt && opt.sub) || m.short + ' PLC and starter', 0, 2.2, 0);
       if (opt && opt.block) this.block(g, ...opt.block); else this.block(g, x - 0.75, x + 0.75, z - 0.75, z + 0.6);
       return { runLed, io, kflag, olFlag };
     }

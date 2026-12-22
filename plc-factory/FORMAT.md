@@ -626,6 +626,66 @@ HMIs; `driveInfo(m, id)` the drive rows on the machine HMI; `nsLed(m, id)` VB1's
 `readout(m)` the machine's HUD row; `lineEvents(M)` messages for the whole line. The prints get sheet 5 (the network) and
 the moved points on sheets 2 and 3; the HUD row "Network" comes from `NET.row(f)`.
 
+### Your utilities panel (Part 4f)
+
+UCP-1, the utilities control panel (the engine is `js/util.js`, DOM-free, `PLCF.UTIL`; in the hall `js/utilhall.js`),
+runs the utilities you piped in Part 3: the product pumps, the automated valves, and it watches the tank's level
+switches, the transmitters, the compressors and the sump panel CP-301. It is one more panel in the Part 4a planner
+(type `utilities`, offered once your product piping is in service), saved like the others in
+`save.factory.panels.utilities = { draft, installed, at, test }`. Until it is in service the pump starts and stops with
+the filler's green light and the automated valves sit open on their manual overrides, as in Part 3.
+
+The hardware is a machine panel's (5069-L320ER, 5069-IB16 in slot 1, 5069-OB16 in slot 2, 5069-IF8 in slot 3, PS1, F2,
+F3, X1), on the back wall right of MSB-1 (`UTIL.SPOT`: x -1.85..0.45, z -6..-5.35, with 0.9 m of working space in front;
+the laptop stand at `SPOT.lx`). Its 120 V AC comes from the lighting panel LP-1 on the wall by MSB-1 (`UTIL.LP`: circuit 7,
+15 A, 12 AWG, CB1 6 A in UCP-1). The interposing relays CR-1xx sit on UCP-1's rail: a 24 V DC coil on the output card and
+a contact wired out to the pump starter's 120 V Auto circuit (or the drive's run input, terminal 02, when the 480 V side
+runs the pump on a PowerFlex 525), so their terminals carry the starter's voltage.
+
+`UTIL.plan(f)` (memoised on the piping, layout, size, rate, filler and 480 V side) is the integrator's I/O list from what
+is in service (`ctxOf(f)`: `{ pipe, air, sump, drv }`, `drv` the pumps on a drive), or null without product piping:
+
+- `ins`: FILLER_RUN (relay CR-F1 in the filler's panel, its coil across the filler's green light); per motor pump
+  `P101_AUTO` (HS-101's Auto contact) and `P101_RUN` (K1's auxiliary 13-14, or the drive's run relay); per air-operated or
+  mix-proof valve (five at most) `XV101_ZSO` / `XV101_ZSC` (its switch top); the tank's `LSL101` and `LSH101` (made in the
+  normal state); a product pressure or flow switch; per compressor `C1_RUN` and `C1_FLT` (its alarm contact, made while
+  healthy); CP-301's `CP301_ALM` (made while healthy) and `CP301_RUN`; `UTIL_RESET` on point 15 (`RESET_PT`), from the HMI.
+- `outs`: per motor pump `P101_START` (CR-101's coil), per diaphragm pump its air solenoid, per automated valve its pilot
+  solenoid (`XV101_SOL`), per solenoid valve its coil.
+- `ai` (eight at most, 4-20 mA on the IF8, `UTIL.RANGE`): LT-101 0-100 %, TT-101 0-50 °C, product PTs 0-10 bar, a DP
+  transmitter 0-2 bar, a flow meter 0-5 L/s, the air header PT-201 0-10 bar. `useRanges(pl)` puts them in `lx.RANGES.utilities`.
+- `pumps[]` `{ id, tag, n, vfd, auto, run, start, lsl, tank, fts: { bit, tmr }, dryT: { bit, tmr }, dry }`, or
+  `{ aodd: true, air }`; the dry-run device `dry = { by, addr, how }` is the first there is of the discharge pressure
+  switch (`psl`), the discharge PT (`pt`, under 0.5 bar), a flow switch (`fsl`), a flow meter (`ft`, under 0.05 L/s).
+- `xvs`, `svs`, `tanks`, `comps`, `cp`, `bits` (`open` VALVES_OPEN, `vflt` VALVE_FLT), `tmrs`, `left` (what didn't fit on
+  the cards: it stays as it is now), `key` (a change takes the panel out of service; `ioOf(pl)` is the machine's `io`).
+
+`UTIL.program(pl)` is the integrator's program: the CPT scaling rungs; each valve's solenoid on FILLER_RUN (and not
+VALVE_FLT); VALVES_OPEN when every switch top reports open; a 5 s valve timer (`TMR.valve`) on any valve not where it was
+sent, latching VALVE_FLT (which shuts them all, so VALVES_OPEN drops and the pumps stop), cleared by RESET; each motor
+pump's START on FILLER_RUN, Auto, no trip, VALVES_OPEN and LSL (six contacts at most); failed-to-start (`TMR.fts` 3 s:
+START with no RUN) and dry run (`TMR.dry` 5 s: RUN and the dry device's no pressure / no flow) latch with OTL and clear on
+RESET or the switch out of Auto. `wo(pl, good)` is WO-U1 in UCP-1's terminal; `test(pl)` its bench run, `benchRun(f, sys,
+opts)` the same through your wiring (`benchMachine` is the stand-in machine the panel engine wires up), the panel test's
+last step. `PANEL.checks(f, 'utilities', sys)` ends with `UTIL.checks(f)`: the product piping in service, nothing of yours in the
+spot (`spotRect()`), and a warning for `left`.
+
+In service, `factory.js` `machines()` calls `UTIL.attach(M, f)` after the piping, air and sump: UCP-1 joins MACHINES as
+`{ id: 'u1', kind: 'utility', st: 'utilities', short: 'UCP-1', util: pl, ukey: pl.key }` with a `UTIL.Cell` as its sim
+(then `PANEL.attach` gives it `m.panel` like the machines). The Cell reads the world (`W`: the filler's green light, the
+pump's Hand-Off-Auto and run, the valves' positions, the tank, the switches, the compressors, CP-301, RESET, the analog
+values) and drives it: `rt.ctl.run[id]` runs each pump in Auto on its relay (a diaphragm pump on its solenoid, with at least
+2 bar of air), and each valve strokes toward its solenoid (`STROKE`: 1.5 s air-operated, 2.0 s mix-proof, 0.15 s solenoid;
+an air-operated one opens only with 4 bar, `AIR_OPEN`) through `rt.setValve(id, pos)`. `flt.stuck[id]` is a seized valve
+stem (it stays where it is). The HMI alarms (`conditions(pl, plc, cell)`, each must hold for a second, `AL.on`, after 3 s
+in RUN, `AL.settle`): failed to start, dry run, the valve fault (naming the valve that tripped it, `cell.vbad`), tank low and
+high, a compressor fault, CP-301's alarm, a signal under 3.6 mA or over 20.5 mA, low air under 5.8 bar (the plant warning;
+the machines' regulators are at 5.5 bar), drink warm over 6 °C. `main.js` calls `UTIL.sync(m, s)` on load: a saved program
+for another I/O list is replaced by the integrator's, once (`s.ukey`). `readout(m)` and `hmiRows(m)` are the HUD and its
+HMI (RESET, Acknowledge, no START or STOP: CR-F1 starts it; it is not on the central HMI, that is Part 6); `row(f)` the job
+panel's "Utilities panel UCP-1" row; `bomLines(pl)` the relays and LP-1's breaker. The prints' sheet 1 is the 120 V feed
+from LP-1 with the relays' contacts; the panel view draws the IF8 with a row per channel (`ana:N` measures that loop).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

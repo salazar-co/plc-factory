@@ -180,7 +180,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.UTIL && f.layout ? P.UTIL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -430,7 +430,10 @@
     if (P.AIR) P.AIR.attach(M, f);
     // Part 3c: your floor sump in service takes the water from the trench under the filler (until then a contractor's pump does)
     if (P.SUMP) P.SUMP.attach(M, f);
-    // Part 4a: your own control panels in service (until then each machine has the machine maker's panel)
+    // Part 4f: the utilities control panel UCP-1 in service runs the pump and valves and watches the utilities (until then the
+    // pump runs with the filler's green light and the automated valves sit on their manual overrides)
+    if (P.UTIL) P.UTIL.attach(M, f);
+    // Part 4a: your own control panels in service (until then each machine has the machine maker's panel), and UCP-1's
     if (P.PANEL) P.PANEL.attach(M, f);
     // Part 4c: your 480 V side in service (until then the machine makers' branch circuits on the contractor's temporary feeds)
     if (P.PWR) P.PWR.attach(M, f);

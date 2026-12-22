@@ -490,7 +490,9 @@
     s += `<div class="fp-acts"><button id="pp-suggest">${armed.suggest ? 'Tap again: this replaces your piping plan' : 'Start from a suggested system'}</button>
       <button id="pp-clear" class="danger">${armed.clear ? 'Tap again to take it all out' : 'Take it all out of the plan'}</button>
       ${inst ? `<button id="pp-uninst" class="danger">${armed.uninst ? 'Tap again: the filler goes back on its temporary tote' : 'Take it out of service'}</button>` : ''}</div>
-      <p class="help">Until you wire it (Part 4), the pump starts and stops with the filler and the automated valves are held open on their manual overrides. Hand valves and the pump's Hand-Off-Auto switch work in the hall.</p>`;
+      <p class="help">${P.PANEL && P.PANEL.inService && P.PANEL.inService(f, 'utilities')
+        ? 'UCP-1, the utilities panel by MSB-1, runs the pump and the automated valves: they open while the filler runs, and the pump starts once every valve reports open. Its HMI shows the trips and alarms.'
+        : 'Until UCP-1, the utilities panel by MSB-1, is wired and in service (Wire the machines), the pump starts and stops with the filler and the automated valves are held open on their manual overrides.'} Hand valves and the pump's Hand-Off-Auto switch work in the hall.</p>`;
     return s;
   }
   function connHTML() {

@@ -15,7 +15,10 @@
 (function (root) {
   'use strict';
   const P = root.PLCF || {};
-  const W = () => P.wiring, BT = () => P.BOTTLE, MK = () => P.MK;
+  const W = () => P.wiring, BT = () => P.BOTTLE, MK = () => P.MK, UT = () => P.UTIL;
+  // (Part 4f) the panels you can build: one per machine type, and UCP-1 for the utilities
+  const isUtil = t => !!UT() && t === UT().TYPE;
+  const TYPES = () => (BT() ? BT().TYPES : []).concat(UT() ? [UT().TYPE] : []);
   const V_NOM = 24.1, PULL_IN = 16;
 
   // ---------- The catalog ----------
@@ -58,6 +61,7 @@
   }
   // What a device is, in words (the build's own description says where it is)
   function what(d) {
+    if (d.what0) return d.what0; // (Part 4f) UCP-1's points say what they are
     if (d.analog) return 'Weight transmitter, 2-wire 4-20 mA loop';
     if (d.net) return d.isIn ? `Plugged into ${d.net} (your network): no wire to this card` : `Its valve is on ${d.net} now (your network): nothing on this terminal`;
     if (d.hmi) return 'Set from the HMI over the network: no wire';
@@ -73,14 +77,14 @@
   function devicesOf(m) {
     const D = W().devices(m), out = [];
     for (const d of D.I) {
-      const x = Object.assign({}, d, { isIn: true, hmi: !d.wires, three: d.wires === 3, pb: d.kind === 'pb' });
+      const x = Object.assign({}, d, { isIn: true, hmi: !d.wires, three: d.wires === 3, pb: d.kind === 'pb', what0: d.what || null });
       x.none = !x.hmi && /nothing on your build/i.test(d.desc || '');
       out.push(x);
     }
-    for (const d of D.O) out.push(Object.assign({}, d, { isIn: false, none: /nothing on your build/i.test(d.desc || '') || !!d.net, led: d.kind === 'lt' }));
+    for (const d of D.O) out.push(Object.assign({}, d, { isIn: false, none: /nothing on your build/i.test(d.desc || '') || !!d.net, led: d.kind === 'lt', what0: d.what || null }));
     for (const a of Object.keys(m.io || {}).filter(a => /^I:1\.\d+$/.test(a))) {
-      const ch = +a.split('.')[1];
-      out.push({ analog: true, isIn: true, addr: a, ch, tag: m.io[a].tag, desc: m.io[a].desc, dev: 'WT' + (ch + 1), kind: 'ai' });
+      const ch = +a.split('.')[1], x = m.io[a];
+      out.push({ analog: true, isIn: true, addr: a, ch, tag: x.tag, desc: x.desc, dev: x.dev || 'WT' + (ch + 1), kind: 'ai', what0: x.what || null, zero: x.zero || null, zeroText: x.zeroText || null });
     }
     for (const d of out) { d.wl = d.hmi || d.none ? [] : wiresOf(d); d.what = what(d); }
     return out;
@@ -97,6 +101,7 @@
 
   // A machine for the planner, the checkout and the bench: your installed build (or the maker's) with this panel
   function machineFor(f, type, sys) {
+    if (isUtil(type)) return { id: 'pn-' + type, st: type, kind: 'utility', pseudo: true, io: UT().ioOf(UT().plan(f)), loads: [], panel: sys || null, loto: { power: true } };
     const b = f && f.installed && f.installed[type] && MK() ? MK().normBuild(f.installed[type], type) : null;
     return { id: 'pn-' + type, st: type, pseudo: true, io: b ? MK().ioFor(b) : BT().ioFor(type), loads: BT().LOADS(type), panel: sys || null, loto: { power: true } };
   }
@@ -109,13 +114,14 @@
   const TERM_RE = /^(24|0|X\d{1,2}|AI[0-7])$/;
   // every tag a machine of this type can have, whatever head it has (Part 4b: an inline filler's FILL1..FILL4, IN_GATE...)
   function tagsOf(type) {
+    if (isUtil(type)) return { has: t => /^[A-Z][A-Z0-9_]{0,23}$/.test(t) }; // UCP-1's tags follow what is piped
     const ns = MK() && MK().MODELS && MK().MODELS[type] ? MK().MODELS[type].map(h => h.n || 1) : [1], out = new Set();
     for (const n of new Set(ns)) for (const x of Object.values(BT().ioFor(type, n))) out.add(x.tag);
     return out;
   }
   function normSys(p, type) {
     type = type || (p && p.type);
-    if (!BT() || !BT().TYPES.includes(type)) return null;
+    if (!TYPES().includes(type)) return null;
     const tags = tagsOf(type);
     const o = { v: 1, type, psu: null, f2: null, f3: null, ai: {}, dev: {}, w: {} };
     if (p && typeof p === 'object') {
@@ -187,6 +193,8 @@
     for (const d of devs) for (const w of d.wl) { const t = sys.w[d.tag + ':' + w.k]; if (t && t !== '24' && t !== '0') (on[t] = on[t] || []).push(`${d.dev} ${w.name.split(' (')[0].split(',')[0]}`); }
     const dbl = Object.keys(on).filter(t => on[t].length > 1);
     add('share', !dbl.length, !dbl.length ? 'One wire under each X1 screw.' : dbl.map(t => `${termName(t, devs)} has ${on[t].length} wires under its screw: ${on[t].join(' and ')}.`).join(' '));
+    // (Part 4f) UCP-1: its spot by MSB-1 has to be clear (and a note when its cards are full)
+    if (isUtil(type)) out.push(...UT().checks(f));
     return out;
   }
 
@@ -483,9 +491,10 @@
 
   // ---------- The I/O checkout: each device on its own, the way a commissioning tech does it ----------
   // At rest: no button pressed, no sensor seeing anything, the safety circuit made (SR1's Y32 on), every output off.
-  const restRaw = d => (d.pb ? !!d.nc : d.kind === 'sfy');
+  const restRaw = d => (d.pb ? !!d.nc : d.kind === 'sfy' || !!d.rest); // (Part 4f) rest: a fail-safe contact, made at rest
   const opRaw = d => !restRaw(d);
   function opText(d) {
+    if (d.op) return d.op; // (Part 4f) UCP-1's points say how they are worked
     if (d.pb) return 'Pressed';
     if (d.kind === 'sfy') return 'E-stop pressed (SR1 drops out)';
     if (d.ext) return `The relay in the ${d.ext} pulled in`;
@@ -578,10 +587,10 @@
     for (const d of devs.filter(x => x.analog)) {
       if (stop) { res.rows.push({ tag: d.tag, dev: d.dev, isIn: true, ok: null, text: `Not checked: ${stop} is blown.`, why: [] }); continue; }
       const ma = [], want = 4; for (let k = 0; k < 8; k++) ma.push(0); ma[d.ch] = want;
-      const got = ai(m, ma), row = { tag: d.tag, dev: d.dev, isIn: true, op: 'Empty scale', why: [] };
+      const z = d.zero || 'Empty scale', got = ai(m, ma), row = { tag: d.tag, dev: d.dev, isIn: true, op: z, why: [] };
       const on = got.map((v, k) => (v ? k : -1)).filter(k => k >= 0);
       row.ok = Math.abs(got[d.ch] - want) < 0.01 && on.length === 1;
-      row.text = row.ok ? `Empty scale: Ch${pad2(d.ch)} reads 4.00 mA, the scale's zero.` : `Empty scale: Ch${pad2(d.ch)} reads ${(got[d.ch] || 0).toFixed(2)}${aiCfg(sys, d.ch) === 'V' ? ' (in volts)' : ' mA'}${got[d.ch] === 0 ? ', an open loop' : ''}${on.filter(k => k !== d.ch).length ? `; Ch${pad2(on.find(k => k !== d.ch))} has the loop instead` : ''}.`;
+      row.text = row.ok ? `${z}: Ch${pad2(d.ch)} reads 4.00 mA, ${d.zeroText || 'the scale\'s zero'}.` : `${z}: Ch${pad2(d.ch)} reads ${(got[d.ch] || 0).toFixed(2)}${aiCfg(sys, d.ch) === 'V' ? ' (in volts)' : ' mA'}${got[d.ch] === 0 ? ', an open loop' : ''}${on.filter(k => k !== d.ch).length ? `; Ch${pad2(on.find(k => k !== d.ch))} has the loop instead` : ''}.`;
       if (!row.ok) row.why = diag(sys, d, devs);
       res.rows.push(row);
     }
@@ -608,6 +617,12 @@
   function buildFor(f, type) { const b = f && f.installed && f.installed[type] && MK().normBuild(f.installed[type], type); return b || MK().makerBuild(type); }
   function commission(f, type, sys, opts) {
     sys = normSys(sys, type);
+    // (Part 4f) UCP-1: its spot by MSB-1 has to be clear, and the integrator's program runs on its bench through your wiring
+    if (isUtil(type)) {
+      const ck = checks(f, type, sys), co = checkout(f, type, sys), runs = co.pass ? [UT().benchRun(f, sys, opts)] : [];
+      const pass = ck.every(c => c.pass !== false) && co.pass && runs.length === 1 && runs[0].pass;
+      return { pass, checks: ck, checkout: co, runs, key: testKey(f, type, sys), at: Date.now() };
+    }
     const ck = checks(f, type, sys), co = checkout(f, type, sys), runs = [];
     const b = buildFor(f, type), sizes = type === 'palletizer' ? MK().sizesOf(f).slice(0, 1) : MK().sizesOf(f);
     if (co.pass) for (const sz of sizes) { const r = MK().benchRun(b, sz, Object.assign({}, opts || {}, { panel: sys })); runs.push(r); if (!r.pass) break; }
@@ -637,6 +652,7 @@
     const cords = devs.filter(d => d.three).length, cables = devs.filter(d => !d.three && d.wl.length).length;
     if (cords) lines.push([`${cords} sensor cordset${cords > 1 ? 's' : ''} (M12, 4-wire, 5 m)`, cords * PRICE.cord]);
     if (cables) lines.push([`Field cable and ferrules for ${cables} devices`, cables * PRICE.cable]);
+    if (isUtil(type)) lines.push(...UT().bomLines(UT().plan(f)));
     return { lines, total: lines.reduce((s, l) => s + l[1], 0) };
   }
 
@@ -648,7 +664,7 @@
     const src = out && out.panels;
     if (!src || typeof src !== 'object') { if (out) delete out.panels; return out; }
     const o = {};
-    for (const t of (BT() ? BT().TYPES : [])) {
+    for (const t of TYPES()) {
       const s = src[t]; if (!s || typeof s !== 'object') continue;
       const ok = v => v && typeof v === 'object' && !Array.isArray(v);
       const x = {}, d = ok(s.draft) && normSys(s.draft, t), i = ok(s.installed) && normSys(s.installed, t);
@@ -691,14 +707,14 @@
   function attach(M, f) {
     for (const m of M) {
       const t = m.st;
-      if (!BT() || !BT().TYPES.includes(t)) continue;
+      if (!TYPES().includes(t)) continue;
       const sys = inService(f, t) ? normSys(f.panels[t].installed, t) : null;
       m.panel = sys; m._cnet = null; m._pst = null; m._net = null;
     }
     return M;
   }
 
-  const PANEL = { PSU, PSU_IDS, FUSES, BASE_A, WIRE_A, SPARE, MAKER, CARDS, CPU, PRICE, COLOR, ptOf, money, fmtA,
+  const PANEL = { PSU, PSU_IDS, FUSES, BASE_A, WIRE_A, SPARE, MAKER, CARDS, CPU, PRICE, COLOR, ptOf, money, fmtA, TYPES, isUtil,
     wiresOf, devicesOf, terminals, termName, machineFor, devsFor, normSys, empty, keyOf, choiceOf, aiCfg, suggest, loadsOf, checks,
     net, inputs, outputs, ai, pst, diag, restRaw, opRaw, opText, checkout, commission, benchMachine, benchNotes, bom,
     normSave, ioKey, draft, hasDraft, setDraft, clearDraft, installed, testKey, testOf, saveTest, inService, sameAsDraft, install, uninstall, row, attach };

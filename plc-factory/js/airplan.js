@@ -503,7 +503,7 @@
     s += `<div class="fp-acts"><button id="ap-suggest">${armed.suggest ? 'Tap again: this replaces your air plan' : 'Start from a suggested system'}</button>
       <button id="ap-clear" class="danger">${armed.clear ? 'Tap again to take it all out' : 'Take it all out of the plan'}</button>
       ${inst ? `<button id="ap-uninst" class="danger">${armed.uninst ? 'Tap again: the rented compressor feeds the line again' : 'Take it out of service'}</button>` : ''}</div>
-      <p class="help">Until you wire them (Part 4), the compressors run on their own pressure switches. In the hall each one has an Auto/Off switch on its panel, and the ball valves on the drops open and shut.</p>`;
+      <p class="help">The compressors run on their own pressure switches. Once UCP-1, the utilities panel by MSB-1, is wired and in service (Wire the machines), it reads their run and fault contacts and the header's pressure transmitter, for alarms on its HMI. In the hall each one has an Auto/Off switch on its panel, and the ball valves on the drops open and shut.</p>`;
     return s;
   }
   function padText(id) {

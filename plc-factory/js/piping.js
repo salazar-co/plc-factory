@@ -93,8 +93,8 @@
       fits: 'Chemical dosing', teaches: 'A few litres an hour, set by stroke length and speed, checked with a drawdown test. Far too small to feed a filler.' } };
   const PUMP_KINDS = { centrifugal: 'Centrifugal', multistage: 'Multistage booster', submersible: 'Submersible', gear: 'Gear', lobe: 'Lobe (sanitary)', pc: 'Progressive cavity', aodd: 'Air-operated diaphragm', metering: 'Metering' };
   // Valves and inline parts. K: resistance wide open (h = K v^2 / 2g). ch: how the flow opens up with the handle
-  // (quick, lin, eq, bfly). hand: you turn it (a lockout point). auto: worked by air or a coil (wired in Part 4; held
-  // open on its manual override until then). rated: bar. tag: ISA letters.
+  // (quick, lin, eq, bfly). hand: you turn it (a lockout point). auto: worked by air or a coil (wired to UCP-1 in Part 4f;
+  // held open on its manual override until UCP-1 is in service). rated: bar. tag: ISA letters.
   const VALVES = {
     bfly: { cat: 'valve', name: 'Butterfly valve (sanitary)', K: 0.6, ch: 'bfly', hand: true, san: true, rated: 10, price: 160, tag: 'HV',
       teaches: 'A disc that turns a quarter turn, easy to clean: the usual hand valve in a drink plant, and a lockout point.' },
@@ -107,9 +107,9 @@
     check: { cat: 'valve', name: 'Check valve (sanitary)', K: 2.0, check: true, san: true, rated: 10, price: 290, tag: 'CHK',
       teaches: 'Lets the drink through one way only, so the line stays full when the pump stops. Put in backwards, it blocks everything.' },
     solenoid: { cat: 'valve', name: 'Solenoid valve (24 V, brass)', K: 12, auto: true, san: false, rated: 10, price: 120, tag: 'SV',
-      teaches: 'A 24 V coil lifts a plunger off a small seat. Small bore, big pressure drop, and not sanitary. Wired in Part 4; open on its manual override until then.' },
+      teaches: 'A 24 V coil lifts a plunger off a small seat. Small bore, big pressure drop, and not sanitary. Its coil goes on an output of UCP-1, the utilities panel (Wire the machines); until UCP-1 is in service it stays open on its manual override.' },
     airop: { cat: 'valve', name: 'Air-operated on/off valve (sanitary)', K: 2.5, auto: true, san: true, rated: 10, price: 1450, tag: 'XV',
-      teaches: 'A seat valve that air opens on a PLC output, with a switch top that tells the PLC open or closed. Not a lockout point: a signal can open it. Wired in Part 4; held open on its manual override until then.' },
+      teaches: 'A seat valve that air opens on a PLC output, with a switch top that tells the PLC open or closed. Not a lockout point: a signal can open it. Its pilot and switch top go to UCP-1, the utilities panel (Wire the machines); until UCP-1 is in service it is held open on its manual override.' },
     control: { cat: 'valve', name: 'Control valve, 4–20 mA (sanitary)', K: 6, ch: 'eq', auto: true, set: true, san: true, rated: 10, price: 4200, tag: 'FV',
       teaches: 'Goes to a position from a 4–20 mA signal, and its positioner reports where it is. Until a PID loop drives it (Part 5) you set the positioner by hand.' },
     relief: { cat: 'valve', name: 'Pressure relief valve (sanitary)', relief: true, san: true, rated: 10, price: 850, tag: 'PSV',
@@ -1112,8 +1112,8 @@
   }
 
   // ---------- On the line: the filler draws product from the system ----------
-  // The pump runs in Auto while the filler is in run mode (its green light: the filler maker's panel starts it until you
-  // wire it yourself in Part 4), in Hand always, in Off never. Hand valves turn in 3D. The tank level falls as you fill,
+  // The pump runs in Auto while the filler is in run mode (its green light: the filler maker's panel starts it until
+  // UCP-1, the utilities panel of Part 4f, is in service and runs it through rt.ctl), in Hand always, in Off never. Hand valves turn in 3D. The tank level falls as you fill,
   // and a new batch comes from the syrup room when it gets low (or when you ask for one at the tank).
   function runtime(sysIn, ctx) {
     const sys = normSys(sysIn); if (!sys || !ctx) return null;
@@ -1134,14 +1134,16 @@
       th = heatState(hp, tvNow(), qX * fsz / cy);
     }
     const rt = {
-      sys, g, net, st, hoa, tripped, events, hp, toDrain: 0, drainQ: 0,
+      sys, g, net, st, hoa, tripped, events, hp, toDrain: 0, drainQ: 0, ctl: null,
       get th() { return th; },
       // called by the filler every scan: how many fill valves are open (true = 1), is the filler running; returns the g/s
       // through all of them together
       fill(dt, open, running) {
         open = +open || 0;
         let key = '';
-        for (const e of sys.eq) if (e.kind === 'pump') { st.run[e.id] = !tripped[e.id] && (hoa[e.id] === 'hand' || (hoa[e.id] === 'auto' && running)); key += st.run[e.id] ? '1' : '0'; }
+        // (Part 4f) a pump on UCP-1 runs in Auto on its interposing relay's contact (rt.ctl.run), the others with the filler
+        const auto = id => (rt.ctl && rt.ctl.run[id] !== undefined ? !!rt.ctl.run[id] : running);
+        for (const e of sys.eq) if (e.kind === 'pump') { st.run[e.id] = !tripped[e.id] && (hoa[e.id] === 'hand' || (hoa[e.id] === 'auto' && auto(e.id))); key += st.run[e.id] ? '1' : '0'; }
         if (key !== runKey || st.fill !== open) dirty = true;
         runKey = key; st.fill = open; since += dt;
         for (const id in st.level) if (Math.abs(st.level[id] - (lastLv[id] || 0)) > 0.01) dirty = true;
@@ -1154,7 +1156,8 @@
           const T = TANKS[e.model], A = area(T.d), o = net.at[e.id + '.out'], i = net.at[e.id + '.in'];
           let q = 0; net.links.forEach((l, k) => { if (l.a === o) q -= sol.Q[k]; if (l.b === o) q += sol.Q[k]; if (l.b === i) q += Math.max(0, sol.Q[k]); if (l.a === i) q -= Math.max(0, sol.Q[k]); });
           st.level[e.id] = clamp(st.level[e.id] + q * dt / A, 0, T.h);
-          if (st.level[e.id] < 0.12 * T.h && !rt.batchT) { rt.batchT = 6; events.push(`${e.id} is low: the syrup room is sending a new batch.`); }
+          // the syrup room sends a new batch when the drink is down to the low-level switch's height (15%)
+          if (st.level[e.id] < 0.15 * T.h && !rt.batchT) { rt.batchT = 6; events.push(`${e.id} is low: the syrup room is sending a new batch.`); }
         }
         if (rt.batchT) { rt.batchT -= dt; if (rt.batchT <= 0) { rt.batchT = 0; for (const e of sys.eq) if (e.kind === 'tank') st.level[e.id] = TANKS[e.model].h * 0.85; dirty = true; } }
         return open ? Math.max(0, sol.Q[fillK]) * RHO * 1000 : 0;
@@ -1190,6 +1193,12 @@
       tv(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); return e ? tvOf(e, st) : null; },
       tvStep(id) { const e = sys.eq.find(o => o.id === id && o.kind === 'hx'); if (!e) return null; const v = tvOf(e, st); st.tv[id] = v >= 0.999 ? 0 : Math.min(1, Math.round((v + 0.1) * 10) / 10); return st.tv[id]; },
       valveOpen(id) { const l = net.links.find(x => x.id === id); return l ? openOf(l, st) : 0; },
+      // (Part 4f) an automated valve on UCP-1 goes where its solenoid sends it (pos 0 shut .. 1 open), off its manual override
+      setValve(id, pos) {
+        const l = net.links.find(x => x.id === id && x.type === 'valve' && x.def.auto && !x.def.set); if (!l) return null;
+        if (st.open[id] !== pos) { st.open[id] = pos; dirty = true; }
+        return pos;
+      },
       toggleValve(id) {
         const l = net.links.find(x => x.id === id && x.type === 'valve' && x.def.hand); if (!l) return null;
         const now = openOf(l, st); st.open[id] = now > 0.001 ? 0 : (l.part.open > 0.001 ? l.part.open : 1); dirty = true;
@@ -1302,7 +1311,7 @@
   const PIPE = { RHO, G, BAR, PATM, PVAP, SIZES, SIZE_IDS, Y, HAND_MAX, FILL, TANKS, TANK_OPTS, TANK_TEXT, DRAIN, PUMPS, PUMP_KINDS, VALVES, TAPS, PARTS, PREFIX, PORTS, MAX, HOA_AT, PUMP_BOX,
     HX, HX_TEXT, HEAT, INSUL, TV_DEF, HX_BOX, HX_WATER, tvAt, iceFlow, waterP, hxSteady, heatPath, heatState, heatStep, tempAt, tvOf, foamShare, gushShare, fC,
     partOf, normSys, keyOf, nextTag, turn, portsLocal, footprint, local, ctxOf, portAt, routes2, pathLen, pointAt, geom, network, solve, hydraulics, npshReq, pAt, charOf, openOf,
-    checks, commission, connection, isolated, bom, suggest, runtime, normSave, draft, installed, setDraft, testOf, saveTest, install, uninstall, inService, spotOf, sameSpot, attach, row,
+    checks, commission, connection, isolated, sideParts, tanksFeeding, bom, suggest, runtime, normSave, draft, installed, setDraft, testOf, saveTest, install, uninstall, inService, spotOf, sameSpot, attach, row,
     money, fbar, flowText, fm, nameOf, INDEX_S };
   if (root.PLCF) root.PLCF.PIPE = PIPE;
   if (typeof module !== 'undefined' && module.exports) module.exports = { PIPE };

@@ -1,0 +1,662 @@
+/* PLC Factory - step 6, Part 4f: the utilities control panel UCP-1. DOM-free (the game and the Node tests both load it).
+ * Until now the product pump started with the filler's green light, the automated valves sat open on their manual
+ * overrides, and nobody read the transmitters, the compressors' alarm contacts or the sump panel's alarm. UCP-1 is the
+ * panel a system integrator puts in for that: a CompactLogix 5380 with the machine panels' three cards, fed 120 V AC
+ * from the lighting panel LP-1, on the back wall right of MSB-1. You wire it in the same planner as the machine panels
+ * (save.factory.panels.utilities); its I/O list comes from what is in service, in a fixed order, up to what the cards
+ * hold; its program is the integrator's, generated for that I/O list:
+ *  - every automated valve opens while the filler runs (FILLER_RUN, a contact of relay CR-F1 in the filler's panel);
+ *  - each pump starts in Auto once every air-operated valve reports open (its switch top) and the tank's low-level
+ *    switch is made, and stops when the filler stops;
+ *  - a pump commanded with no run signal from its starter for 3 s trips (failed to start); no pressure or flow for 5 s while it
+ *    runs trips it (dry run); a valve not where it was sent for 5 s is a valve fault, which closes the valves and holds
+ *    the pumps off. Trips latch until RESET on UCP-1's HMI, or the pump's switch out of Auto.
+ * The HMI on its door alarms on the analog tags (low air, warm drink, a transmitter signal out of range) and on the
+ * compressors' and CP-301's alarm contacts. In the game UCP-1 is one more machine (id u1, kind utility) once its panel
+ * is in service: terminal, readout, cabinet, meter and prints work on it as on a machine.
+ * Exposes PLCF.UTIL: plan, ioOf, program, test, Bench, Cell, machine, attach, benchRun, readout, hmi rows, row, checks.
+ */
+(function (root) {
+  'use strict';
+  const P = root.PLCF || {};
+  const PIPE = () => P.PIPE, AIRM = () => P.AIR, SUMP = () => P.SUMP, PK = () => P.PACK, LX = () => P.lx, PWRM = () => P.PWR;
+
+  const ID = 'u1', TYPE = 'utilities', NAME = 'UCP-1 utilities control panel', SHORT = 'UCP-1';
+  const RESET_PT = 15, N_IN = 15, N_OUT = 16, N_AI = 8, N_T = 8;
+  // where it stands: against the back wall, right of MSB-1 (the panel 1.2 m wide and 0.65 deep with its door, its
+  // laptop stand at lx beside it), and the working space in front of it (NEC 110.26: 3 ft, 0.9 m, for a 120 V panel)
+  const SPOT = { x0: -1.85, x1: 0.45, z0: -6, z1: -5.35, cx: -1.25, lx: 0.15, clear: 0.9 };
+  const STROKE = { airop: 1.5, mixproof: 2.0, solenoid: 0.15 }; // seconds from shut to open (and back)
+  const AIR_OPEN = 4.0;   // bar: an air-operated valve's actuator needs about this much to lift its spring
+  const AODD_MIN = 2.0;   // bar: a diaphragm pump stalls below this
+  const TMR = { fts: 3000, dry: 5000, valve: 5000 };
+  const FT_MIN = 0.05;    // L/s: a flow meter reading under this is "no flow" for the dry-run trip
+  // The HMI's alarms. Low air matches the plant's own warning: the filter-regulators are set at 5.5 bar and need about
+  // 0.3 bar more coming in, so under 5.8 bar at the header the machines are about to run short (they want 5.0 at least)
+  const AL = { air: 5.8, warm: 6.0, lo: 3.6, hi: 20.5, on: 1.0, settle: 3.0 };
+  const RANGE = { pt: [0, 10, 'bar'], dpt: [0, 2, 'bar'], tt: [0, 50, '°C'], ft: [0, 5, 'L/s'], lt: [0, 100, '%'], apt: [0, 10, 'bar'] };
+  const PRICE = { cr: 38, lp: 85 };
+  // its 120 V feed: a circuit in the lighting panel LP-1 (left of MSB-1), and its own breaker CB1 in the panel
+  const LP = { ckt: 7, a: 15, awg: '12', cb: 6 };
+  const XV_KINDS = ['airop', 'mixproof'];
+
+  const pt = a => +String(a).split(/[/.]/).pop();
+  const numOf = id => (String(id).match(/(\d+)$/) || ['', ''])[1];
+  const tagOf = id => String(id).replace(/-/g, '');
+  const list = a => a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+  const f1 = v => (Math.round(v * 10) / 10).toFixed(1);
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  // ---------- What is in service, and UCP-1's I/O list from it ----------
+  // The product piping has to be in service (UCP-1 runs its pump and valves); the air and the sump join it if they are.
+  function ctxOf(f) {
+    const PI = PIPE(); if (!PI || !f) return null;
+    const p = PI.inService(f); if (!p) return null;
+    const a = AIRM() ? AIRM().inService(f) : null, s = SUMP() ? SUMP().inService(f) : null;
+    // the pumps your 480 V side (Part 4c) runs on a drive: their run signal and start input are the drive's, not a contactor's
+    const w = PWRM() && PWRM().inService ? PWRM().inService(f) : null, drv = [];
+    if (w && w.sys && w.sys.br) for (const k of Object.keys(w.sys.br)) if (/^pump:/.test(k) && w.sys.br[k] && w.sys.br[k].st === 'vfd') drv.push(k.slice(5));
+    return { pipe: p, air: a || null, sump: s || null, drv };
+  }
+  const memoKey = f => JSON.stringify((f && f.pipes) || null) + '|' + JSON.stringify((f && f.layout) || null) + '|' + (f && f.size) + '|' + (f && f.rate) + '|' + JSON.stringify((f && f.installed && f.installed.filler) || null)
+    + '|' + JSON.stringify((f && f.power && [f.power.at, f.power.installed && f.power.installed.br]) || null);
+  let memo = { k: null, v: null };
+  // The plan: { ins, outs, ai, left, pumps, xvs, svs, tanks, sws, comps, cp, key } or null (no product piping in service)
+  function plan(f) {
+    if (!f) return null;
+    const k = memoKey(f); if (memo.k === k) return memo.v;
+    const c = ctxOf(f), v = c ? planFrom(c) : null;
+    memo = { k, v }; return v;
+  }
+  function planFrom(c) {
+    const PI = PIPE(), sys = c.pipe.sys, g = PI.geom(sys, c.pipe.ctx), net = PI.network(sys, g, c.pipe.ctx);
+    const ins = [], outs = [], ai = [], left = [];
+    let nIn = 0, nOut = 0;
+    const fits = (i, o) => nIn + i <= N_IN && nOut + o <= N_OUT;
+    const addIn = (tag, desc, cls, src) => { const x = { addr: 'I:0/' + nIn++, tag, desc, cls, src }; ins.push(x); return x.addr; };
+    const addOut = (tag, desc, cls, src) => { const x = { addr: 'O:0/' + nOut++, tag, desc, cls, src }; outs.push(x); return x.addr; };
+    const runOf = {}; sys.runs.forEach(r => r.parts.forEach(p => { runOf[p.id] = r.id; }));
+    const parts = []; sys.runs.forEach(r => r.parts.forEach(p => parts.push(p)));
+
+    addIn('FILLER_RUN', 'Relay CR-F1 in the filler\'s panel, ON while the filler runs (its coil is wired across the filler\'s green light)',
+      { kind: 'rly', pre: 'CR', fixed: 'CR-F1', ext: 'filler\'s panel', wires: 2, what: 'Contact of relay CR-F1 in the filler\'s panel (its coil is across the filler\'s green light)', op: 'The filler started (CR-F1 pulled in)' }, { k: 'filler' });
+
+    // the product pumps: a motor's starter gives its Auto contact and its contactor's auxiliary contact, and takes the
+    // interposing relay's contact into its Auto circuit; a diaphragm pump takes a solenoid valve on its air
+    const pumps = [];
+    for (const e of sys.eq.filter(x => x.kind === 'pump')) {
+      const d = PI.PUMPS[e.model], n = numOf(e.id), t = tagOf(e.id), aodd = d.fam === 'aodd';
+      if (aodd) {
+        if (!fits(0, 1)) { left.push(`${e.id} (its air solenoid)`); continue; }
+        pumps.push({ id: e.id, tag: t, aodd: true, air: addOut(t + '_AIR', `${e.id} air solenoid: air to the diaphragm pump`, { kind: 'sol', pre: 'Y', fixed: e.id + ' SOL', what: `Solenoid valve on ${e.id}'s air supply (24 V DC coil)` }, { k: 'pair', id: e.id }) });
+        continue;
+      }
+      if (!fits(2, 1)) { left.push(`${e.id} (it keeps running with the filler's green light)`); continue; }
+      // on a drive (your 480 V side): the drive panel's switch, the drive's run relay, and its 2-wire run input
+      const vfd = (c.drv || []).includes(e.id), box = vfd ? `${e.id} drive panel` : `${e.id} starter`;
+      const p = { id: e.id, tag: t, aodd: false, n, vfd };
+      p.auto = addIn(t + '_AUTO', `${e.id} Hand-Off-Auto switch on its ${vfd ? 'drive panel' : 'starter'}, ON in Auto`, { kind: 'rly', pre: 'HS', fixed: 'HS-' + n, ext: box, wires: 2, what: `Auto contact block on ${e.id}'s Hand-Off-Auto switch HS-${n}, on its ${vfd ? 'drive panel' : 'starter'}`, op: 'Switched to Auto' }, { k: 'auto', id: e.id });
+      p.run = vfd
+        ? addIn(t + '_RUN', `${e.id} drive's run relay, ON while the drive runs the motor`, { kind: 'rly', pre: 'K', fixed: e.id + ' VFD', ext: box, wires: 2, what: `Run relay output on ${e.id}'s PowerFlex 525 drive (it closes while the drive runs the motor)`, op: `The drive runs ${e.id}` }, { k: 'run', id: e.id })
+        : addIn(t + '_RUN', `${e.id} starter auxiliary contact, ON while its contactor K1 is pulled in`, { kind: 'rly', pre: 'K', fixed: e.id + ' K1', ext: box, wires: 2, what: `Auxiliary contact 13-14 on contactor K1 in ${e.id}'s starter`, op: `K1 pulled in (${e.id} running)` }, { k: 'run', id: e.id });
+      p.start = addOut(t + '_START', `Interposing relay CR-${n} coil: its contact runs ${e.id} in Auto`, { kind: 'cr', pre: 'CR', fixed: 'CR-' + n, what: vfd
+        ? `Coil of interposing relay CR-${n} (24 V DC); in Auto its contact closes the drive's run input (terminal 02, 2-wire) in ${e.id}'s drive panel`
+        : `Coil of interposing relay CR-${n} (24 V DC); its contact closes ${e.id}'s Auto circuit, 120 V AC in the starter` }, { k: 'start', id: e.id });
+      pumps.push(p);
+    }
+    // the automated valves: an air-operated valve's pilot solenoid and its switch top (open and closed sensors);
+    // a solenoid valve's coil
+    const xvs = [], svs = [];
+    for (const p of parts) {
+      if (XV_KINDS.includes(p.kind)) {
+        // (five at most: the rung that waits for every one to report open holds six contacts)
+        if (!fits(2, 1) || xvs.length >= 5) { left.push(`${p.id} (held open on its manual override)`); continue; }
+        const n = numOf(p.id), t = tagOf(p.id), v = { id: p.id, tag: t, kind: p.kind, run: runOf[p.id] };
+        v.sol = addOut(t + '_SOL', `${p.id} pilot solenoid: air opens the valve, a spring shuts it`, { kind: 'sol', pre: 'Y', fixed: 'XY-' + n, what: `${p.id}'s pilot solenoid in its switch top (24 V DC)` }, { k: 'xv', id: p.id });
+        v.zso = addIn(t + '_ZSO', `${p.id} switch top: open sensor, ON when the valve is open (3-wire PNP)`, { kind: 'prx', pre: 'ZSO', fixed: 'ZSO-' + n, wires: 3, what: `Open sensor in ${p.id}'s switch top, 3-wire PNP`, op: 'Valve stroked open' }, { k: 'zso', id: p.id });
+        v.zsc = addIn(t + '_ZSC', `${p.id} switch top: closed sensor, ON when the valve is on its seat (3-wire PNP)`, { kind: 'prx', pre: 'ZSC', fixed: 'ZSC-' + n, wires: 3, rest: true, what: `Closed sensor in ${p.id}'s switch top, 3-wire PNP`, op: 'Valve lifted off its seat' }, { k: 'zsc', id: p.id });
+        xvs.push(v);
+      } else if (p.kind === 'solenoid') {
+        if (!fits(0, 1)) { left.push(`${p.id} (held open on its manual override)`); continue; }
+        const t = tagOf(p.id), v = { id: p.id, tag: t, kind: p.kind, run: runOf[p.id] };
+        v.sol = addOut(t, `Solenoid valve ${p.id} coil: ON opens the valve`, { kind: 'sol', pre: 'Y', fixed: p.id, what: `${p.id}'s coil (24 V DC)` }, { k: 'sv', id: p.id });
+        svs.push(v);
+      }
+    }
+    // the tanks' level switches: both fail-safe, made in the normal state, so a broken wire alarms
+    const tanks = [];
+    for (const e of sys.eq.filter(x => x.kind === 'tank')) {
+      const o = e.opts || {}, n = numOf(e.id), tk = { id: e.id, n };
+      if (o.lsl) {
+        if (fits(1, 0)) tk.lsl = addIn('LSL' + n, `${e.id} low-level switch LSL-${n}, ON while the drink covers it (opens on low level, and on a broken wire)`, { kind: 'fs', pre: 'LSL', fixed: 'LSL-' + n, wires: 2, nc: true, rest: true, what: `Low-level switch LSL-${n} in ${e.id}, contact made while the drink covers it`, op: 'Level fell below it (its contact opens)' }, { k: 'lsl', id: e.id });
+        else left.push(`LSL-${n}`);
+      }
+      if (o.lsh) {
+        if (fits(1, 0)) tk.lsh = addIn('LSH' + n, `${e.id} high-level switch LSH-${n}, ON until the drink reaches it (opens on high level)`, { kind: 'fs', pre: 'LSH', fixed: 'LSH-' + n, wires: 2, nc: true, rest: true, what: `High-level switch LSH-${n} in ${e.id}, contact made until the drink reaches it`, op: 'Level up to it (its contact opens)' }, { k: 'lsh', id: e.id });
+        else left.push(`LSH-${n}`);
+      }
+      tanks.push(tk);
+    }
+    // the product system's pressure and flow switches
+    const sws = [];
+    for (const p of parts) {
+      if (p.kind !== 'ps' && p.kind !== 'fs_therm' && p.kind !== 'fs_paddle') continue;
+      if (!fits(1, 0)) { left.push(p.id); continue; }
+      const t = tagOf(p.id), three = p.kind === 'fs_therm';
+      const cls = p.kind === 'ps' ? { kind: 'ps', pre: 'PSL', fixed: p.id, wires: 2, what: `Pressure switch ${p.id}, contact closes above its setting of ${f1(p.set || 0.5)} bar`, op: 'Pressure above its setting' }
+        : three ? { kind: 'fs', pre: 'FSL', fixed: p.id, wires: 3, what: `Thermal flow switch ${p.id}, 3-wire PNP`, op: 'Flow past its tip' }
+          : { kind: 'fs', pre: 'FSL', fixed: p.id, wires: 2, what: `Paddle flow switch ${p.id}, contact closes with flow`, op: 'Flow pushes its paddle over' };
+      sws.push({ id: p.id, tag: t, kind: p.kind, run: runOf[p.id], addr: addIn(t, p.kind === 'ps' ? `Pressure switch ${p.id} on ${runOf[p.id]}, ON above ${f1(p.set || 0.5)} bar` : `Flow switch ${p.id} on ${runOf[p.id]}, ON with flow`, cls, { k: 'sw', id: p.id }) });
+    }
+    // the compressors (their own pressure settings run them: UCP-1 only watches) and the sump's pump panel
+    const comps = [];
+    if (c.air) for (const id of ['C-1', 'C-2']) {
+      if (!c.air.sys.pads[id]) continue;
+      if (!fits(2, 0)) { left.push(id); continue; }
+      const t = tagOf(id);
+      comps.push({ id, tag: t,
+        run: addIn(t + '_RUN', `${id} running: its controller's run relay`, { kind: 'rly', pre: 'CR', fixed: id + ' RUN', ext: `${id} controller`, wires: 2, what: `Run relay contact in ${id}'s controller`, op: `${id} running` }, { k: 'crun', id }),
+        ok: addIn(t + '_FLT', `${id} healthy: its controller's alarm relay, NC (opens on a fault)`, { kind: 'rly', pre: 'CR', fixed: id + ' ALM', ext: `${id} controller`, wires: 2, nc: true, rest: true, what: `Alarm relay contact in ${id}'s controller, closed while it is healthy`, op: `${id} faulted (the contact opens)` }, { k: 'cok', id }) });
+    }
+    let cp = null;
+    if (c.sump) {
+      if (fits(2, 0)) cp = {
+        ok: addIn('CP301_ALM', 'CP-301 healthy: its alarm relay, NC (opens on the high-level alarm)', { kind: 'rly', pre: 'CR', fixed: 'CP-301 ALM', ext: 'CP-301 pump panel', wires: 2, nc: true, rest: true, what: 'Alarm relay contact in CP-301, closed until the high-level alarm', op: 'High-level alarm (the contact opens)' }, { k: 'cpok' }),
+        run: addIn('CP301_RUN', 'CP-301: a sump pump running', { kind: 'rly', pre: 'CR', fixed: 'CP-301 RUN', ext: 'CP-301 pump panel', wires: 2, what: 'Pump-running contact in CP-301 (either pump)', op: 'A sump pump running' }, { k: 'cprun' }) };
+      else left.push('CP-301');
+    }
+    ins.push({ addr: 'I:0/' + RESET_PT, tag: 'UTIL_RESET', desc: 'Reset from the HMI: clears the trips', cls: { kind: 'hmi', pre: 'HMI', wires: 0 }, src: { k: 'reset' } });
+
+    // analog: the tank's level transmitter, the product transmitters along the runs, then the air header's
+    const addAI = (tag, desc, dev, what, range, src) => { if (ai.length >= N_AI) { left.push(dev); return null; } const x = { addr: 'I:1.' + ai.length, tag, desc, dev, what, range, src }; ai.push(x); return x.addr; };
+    for (const e of sys.eq.filter(x => x.kind === 'tank')) if ((e.opts || {}).lt) { const n = numOf(e.id); addAI('LT' + n, `Level transmitter LT-${n} on ${e.id}, % full`, 'LT-' + n, 'Level transmitter, 2-wire 4-20 mA loop', RANGE.lt, { k: 'lt', id: e.id }); }
+    const fts = {};
+    for (const p of parts) {
+      const t = tagOf(p.id), at = runOf[p.id];
+      if (p.kind === 'pt') addAI(t, `Pressure transmitter ${p.id} on ${at}, bar`, p.id, 'Pressure transmitter, 2-wire 4-20 mA loop', RANGE.pt, { k: 'p', id: p.id });
+      else if (p.kind === 'dpt') addAI(t, `Differential pressure transmitter ${p.id} on ${at}, bar`, p.id, 'Differential pressure transmitter, 2-wire 4-20 mA loop', RANGE.dpt, { k: 'dp', id: p.id });
+      else if (p.kind === 'tt') addAI(t, `Temperature transmitter ${p.id} (RTD) on ${at}, °C`, p.id, 'Temperature transmitter (RTD head), 2-wire 4-20 mA loop', RANGE.tt, { k: 't', id: p.id });
+      else if (p.kind === 'mag' || p.kind === 'coriolis') { const a = addAI(t, `Flow meter ${p.id} on ${at}, L/s`, p.id, (p.kind === 'mag' ? 'Magnetic' : 'Coriolis') + ' flow meter, passive 4-20 mA output', RANGE.ft, { k: 'q', id: p.id }); if (a) fts[p.id] = a; }
+    }
+    if (c.air) for (const r of c.air.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt') addAI(tagOf(p.id), `Air header pressure transmitter ${p.id}, bar`, p.id, 'Pressure transmitter, 2-wire 4-20 mA loop', RANGE.apt, { k: 'ap', id: p.id });
+
+    // each motor pump's protection: the low-level switch of a tank that feeds it (a run permissive), and for the dry-run
+    // trip, what tells running dry from waiting: a pressure switch on its discharge, else a pressure transmitter there
+    // (under 0.5 bar), else a flow switch or flow meter (they also see no flow while the filler waits for bottles)
+    const pts = {}; ai.forEach(x => { if (x.src.k === 'p') pts[x.src.id] = x.addr; });
+    for (const p of pumps.filter(x => !x.aodd)) {
+      const e = sys.eq.find(x => x.id === p.id);
+      const feed = PI.tanksFeeding ? PI.tanksFeeding(sys, net, e) : [], tk = feed.map(t => tanks.find(x => x.id === t.id)).find(t => t && t.lsl);
+      if (tk) { p.lsl = tk.lsl; p.tank = tk.id; }
+      const dn = PI.sideParts ? PI.sideParts(sys, net, e, 'discharge') : parts, up = PI.sideParts ? PI.sideParts(sys, net, e, 'suction') : [];
+      const psl = sws.find(s => s.kind === 'ps' && dn.some(q => q.id === s.id)), ptx = dn.find(q => pts[q.id]);
+      const fsl = sws.find(s => s.kind !== 'ps' && dn.concat(up).some(q => q.id === s.id)), ft = dn.concat(up).find(q => fts[q.id]);
+      if (psl) p.dry = { by: psl.id, addr: psl.addr, how: 'psl' };
+      else if (ptx) p.dry = { by: ptx.id, addr: pts[ptx.id], how: 'pt', k: 0.5 };
+      else if (fsl) p.dry = { by: fsl.id, addr: fsl.addr, how: 'fsl' };
+      else if (ft) p.dry = { by: ft.id, addr: fts[ft.id], how: 'ft', k: FT_MIN };
+    }
+    // the program's own tags: bits and timers, within the controller's 16 BOOLs and 8 TIMERs
+    let b = 0, tmr = 0;
+    const bits = {}, tmrs = {};
+    if (xvs.length) { bits.open = 'B3:0/' + b++; bits.vflt = 'B3:0/' + b++; tmrs.valve = 'T4:' + tmr++; }
+    for (const p of pumps.filter(x => !x.aodd)) {
+      if (tmr < N_T) { p.fts = { bit: 'B3:0/' + b++, tmr: 'T4:' + tmr++ }; }
+      if (p.dry && tmr < N_T) { p.dryT = { bit: 'B3:0/' + b++, tmr: 'T4:' + tmr++ }; } else if (p.dry) delete p.dry;
+    }
+    const pl = { ins, outs, ai, left, pumps, xvs, svs, tanks, sws, comps, cp, bits, tmrs, reset: 'I:0/' + RESET_PT, filler: 'I:0/0' };
+    pl.key = JSON.stringify([ins.map(x => x.tag + x.addr), outs.map(x => x.tag + x.addr), ai.map(x => x.tag + x.addr + x.range.join()),
+      pumps.map(p => [p.id, p.lsl || '', p.dry ? p.dry.addr : '']), xvs.map(v => v.id)]);
+    return pl;
+  }
+
+  // ---------- The I/O list as a machine's io map (wiring.js devices() reads cls, panel.js reads dev/what) ----------
+  function ioOf(pl) {
+    const io = {};
+    if (!pl) return io;
+    for (const x of pl.ins.concat(pl.outs)) io[x.addr] = { tag: x.tag, desc: x.desc, cls: x.cls };
+    for (const x of pl.ai) io[x.addr] = { tag: x.tag, desc: x.desc, dev: x.dev, what: x.what, zero: 'Loop test at 4 mA', zeroText: 'its 4 mA zero', range: x.range };
+    const B = pl.bits, T = pl.tmrs;
+    if (B.open) io[B.open] = { tag: 'VALVES_OPEN', desc: 'Every air-operated valve reports open (its switch top)' };
+    if (B.vflt) io[B.vflt] = { tag: 'VALVE_FLT', desc: 'Valve fault: a valve was not where it was sent for 5 s (latched until RESET)' };
+    if (T.valve) io[T.valve] = { tag: 'VALVE_TMR', desc: 'Times a valve that has not reached its position, 5 s' };
+    for (const p of pl.pumps) {
+      if (p.fts) { io[p.fts.bit] = { tag: p.tag + '_FTS', desc: `${p.id} failed to start: no run signal 3 s after its start (latched until RESET)` }; io[p.fts.tmr] = { tag: p.tag + '_FTS_TMR', desc: `Times ${p.id}'s start against its run signal, 3 s` }; }
+      if (p.dryT) { const w = dryWord(p.dry); io[p.dryT.bit] = { tag: p.tag + '_DRY', desc: `${p.id} tripped on dry run: ${w} at ${p.dry.by} for 5 s while it ran (latched until RESET)` }; io[p.dryT.tmr] = { tag: p.tag + '_DRY_TMR', desc: `Times ${w} at ${p.dry.by} while ${p.id} runs, 5 s` }; }
+    }
+    return io;
+  }
+  // what the dry-run device sees when the pump runs dry
+  const dryWord = d => (d.how === 'psl' || d.how === 'pt' ? 'no pressure' : 'no flow');
+  // The transmitters' ranges, for lx (P.lx.RANGES.utilities): the drawings for this I/O list
+  function useRanges(pl) { const L = LX(); if (L && pl) L.RANGES[TYPE] = pl.ai.map(x => x.range.slice()); }
+
+  // ---------- The integrator's program ----------
+  function program(pl) {
+    const K = PK(), L = LX(); if (!K || !pl) return null;
+    const { c, cmp, rung, ote, ton } = K;
+    const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
+    const otu = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTU', addr, pre: 0 }, links);
+    const R = [], B = pl.bits, T = pl.tmrs, FR = pl.filler, RS = pl.reset;
+    // scaling: each raw loop current into its tag
+    for (const x of pl.ai) {
+      const ch = pt(x.addr), r = x.range;
+      R.push(rung(`Scale ${x.tag}_RAW (4-20 mA) into ${x.tag}, ${r[0]}-${r[1]} ${r[2]}`, [[]], { op: 'CPT', addr: x.addr, expr: L.scaleExpr(ch, r[0], r[1]) }));
+    }
+    // the valves: open while the filler runs, shut on a valve fault
+    for (const v of pl.xvs.concat(pl.svs)) R.push(ote(`Open ${v.id} while the filler runs${B.vflt ? ' (a valve fault shuts it)' : ''}`, [[c('XIC', FR)].concat(B.vflt ? [c('XIO', B.vflt)] : [])], v.sol));
+    if (pl.xvs.length) {
+      R.push(ote('Every air-operated valve reports open: its switch top\'s open sensor', [pl.xvs.map(v => c('XIC', v.zso))], B.open));
+      const rows = [];
+      pl.xvs.forEach(v => { rows.push([c('XIC', v.sol), c('XIO', v.zso)], [c('XIO', v.sol), c('XIO', v.zsc)]); });
+      R.push(ton('A valve not where it was sent: sent open and not open, or sent shut and not on its seat', rows, T.valve, TMR.valve));
+      R[R.length - 1].links.forEach(row => { row[0] = true; row[2] = true; }); // each pair of contacts is a branch
+      R.push(otl('Valve fault after 5 s: shut the valves, hold the pumps off', [[c('XIC', T.valve + '/DN')]], B.vflt));
+      R.push(otu('RESET on the HMI clears the valve fault', [[c('XIC', RS)]], B.vflt));
+    }
+    for (const p of pl.pumps) {
+      // (a valve fault shuts the valves, so VALVES_OPEN drops with it)
+      const ok = [].concat(B.open ? [c('XIC', B.open)] : [], p.lsl ? [c('XIC', p.lsl)] : []);
+      if (p.aodd) { R.push(ote(`Air to ${p.id} while the filler runs${ok.length ? ', the valves are open and the tank has drink' : ''}`, [[c('XIC', FR)].concat(ok)], p.air)); continue; }
+      const why = [B.open ? 'every valve reports open' : '', p.lsl ? `${p.tank} has drink (LSL-${numOf(p.tank)})` : ''].filter(Boolean);
+      const row = [c('XIC', FR), c('XIC', p.auto)].concat(p.fts ? [c('XIO', p.fts.bit)] : [], p.dryT ? [c('XIO', p.dryT.bit)] : []);
+      // six contacts at most: the filler, Auto, the two trips, the valves and the tank
+      R.push(ote(`Run ${p.id} in Auto while the filler runs${why.length ? ' and ' + list(why) : ''}`, [row.concat(ok)], p.start));
+      if (p.fts) {
+        R.push(ton(`${p.id} failed to start: started, but no run signal from its ${p.vfd ? 'drive' : 'starter'}`, [[c('XIC', p.start), c('XIO', p.run)]], p.fts.tmr, TMR.fts));
+        R.push(otl(`Trip ${p.id} after 3 s with no run signal`, [[c('XIC', p.fts.tmr + '/DN')]], p.fts.bit));
+        R.push(otu(`RESET on the HMI, or ${p.id}'s switch out of Auto, clears its failed-to-start trip`, [[c('XIC', RS)], [c('XIO', p.auto)]], p.fts.bit, [[0, 0], [0, 1]]));
+      }
+      if (p.dryT) {
+        const none = p.dry.how === 'psl' || p.dry.how === 'fsl' ? c('XIO', p.dry.addr) : cmp('LES', p.dry.addr, p.dry.k);
+        R.push(ton(`${p.id} running dry: it runs, but ${p.dry.by} sees ${dryWord(p.dry)}${p.dry.how === 'pt' ? ' (under 0.5 bar)' : ''}`, [[c('XIC', p.run), none]], p.dryT.tmr, TMR.dry));
+        R.push(otl(`Trip ${p.id} after 5 s of ${dryWord(p.dry)}`, [[c('XIC', p.dryT.tmr + '/DN')]], p.dryT.bit));
+        R.push(otu(`RESET on the HMI, or ${p.id}'s switch out of Auto, clears its dry-run trip`, [[c('XIC', RS)], [c('XIO', p.auto)]], p.dryT.bit, [[0, 0], [0, 1]]));
+      }
+    }
+    return { version: 1, rungs: R };
+  }
+
+  // ---------- Reading the world: the same I/O list for the bench and the hall ----------
+  // W: { filler(), hoa(id), run(id), pos(id), tank(id) -> { level, low, high }, sw(id), comp(id) -> { run, ok }, cp() -> { ok, run }, reset(), val(src) }
+  function readIns(pl, W) {
+    const I = new Array(16).fill(false);
+    for (const x of pl.ins) {
+      const s = x.src, k = pt(x.addr);
+      I[k] = s.k === 'filler' ? !!W.filler() : s.k === 'auto' ? W.hoa(s.id) === 'auto' : s.k === 'run' ? !!W.run(s.id)
+        : s.k === 'zso' ? W.pos(s.id) >= 0.98 : s.k === 'zsc' ? W.pos(s.id) <= 0.02
+          : s.k === 'lsl' ? !W.tank(s.id).low : s.k === 'lsh' ? !W.tank(s.id).high : s.k === 'sw' ? !!W.sw(s.id)
+            : s.k === 'crun' ? !!W.comp(s.id).run : s.k === 'cok' ? !!W.comp(s.id).ok : s.k === 'cpok' ? !!W.cp().ok : s.k === 'cprun' ? !!W.cp().run
+              : s.k === 'reset' ? !!W.reset() : false;
+    }
+    return I;
+  }
+  const readAI = (pl, W) => pl.ai.map(x => W.val(x.src));
+  // A valve moving toward where it is sent; returns the new position (0 shut .. 1 open)
+  function stroke(pos, want, kind, dt) { const s = STROKE[kind] || 1; return want > pos ? Math.min(want, pos + dt / s) : Math.max(want, pos - dt / s); }
+
+  // ---------- The bench: the utilities as a test rig, for the panel test and UCP-1's work order ----------
+  class Bench {
+    constructor(pl) {
+      this.type = TYPE; this.pl = pl; this.events = []; this.flt = {}; this.faults = {};
+      this.filler = false; this.resetHeld = false; this.out = new Array(16).fill(false); this.t = 0;
+      this.hoa = {}; this.run = {}; this.kT = {}; this.pos = {};
+      pl.pumps.forEach(p => { this.hoa[p.id] = 'auto'; this.run[p.id] = false; this.kT[p.id] = 0; });
+      pl.xvs.concat(pl.svs).forEach(v => { this.pos[v.id] = 0; });
+      this.level = 0.6; this.airP = 7.0; this.temp = 3.6; this.noStart = null; this.stuck = null; this.dry = false; this.cflt = null; this.cpAlm = false;
+      const B = this;
+      this.W = {
+        filler: () => B.filler, hoa: id => B.hoa[id], run: id => B.run[id], pos: id => B.pos[id] || 0,
+        tank: () => ({ level: B.level, low: B.level < 0.15, high: B.level > 0.95 }),
+        sw: id => { const w = pl.sws.find(x => x.id === id); return w && w.kind === 'ps' ? B.press() >= 0.5 : B.flow(); },
+        comp: id => ({ run: true, ok: B.cflt !== id }), cp: () => ({ ok: !B.cpAlm, run: false }), reset: () => B.resetHeld,
+        val: s => s.k === 'lt' ? B.level * 100 : s.k === 'p' ? B.press() : s.k === 'dp' ? (B.flow() ? 0.35 : 0) : s.k === 't' ? B.temp : s.k === 'q' ? (B.flow() ? 0.9 : 0) : s.k === 'ap' ? B.airP : 0
+      };
+    }
+    // the pump makes pressure whenever it runs with drink in it (against shut valves too); drink flows with the valves open
+    wet() { return this.pl.pumps.some(p => this.run[p.id]) && this.level >= 0.15 && !this.dry; }
+    press() { return this.wet() ? 2.4 : 0.05; }
+    flow() { return this.wet() && this.pl.xvs.every(v => this.pos[v.id] >= 0.98); }
+    inputs() { return readIns(this.pl, this.W); }
+    analog() { return readAI(this.pl, this.W); }
+    applyOutputs(O) { this.out = O.slice(); }
+    step(dt) {
+      this.t += dt;
+      for (const p of this.pl.pumps) {
+        if (p.aodd) { this.run[p.id] = !!this.out[pt(p.air)] && this.airP >= AODD_MIN; continue; }
+        const want = this.hoa[p.id] === 'hand' || (this.hoa[p.id] === 'auto' && !!this.out[pt(p.start)] && this.noStart !== p.id);
+        // the starter: CR-1xx's contact closes the Auto circuit, K1 pulls in a moment later
+        this.kT[p.id] = want ? this.kT[p.id] + dt : 0;
+        this.run[p.id] = want && this.kT[p.id] >= 0.08;
+      }
+      for (const v of this.pl.xvs.concat(this.pl.svs)) {
+        if (this.stuck === v.id) continue;
+        const want = !!this.out[pt(v.sol)] && (v.kind === 'solenoid' || this.airP >= AIR_OPEN) ? 1 : 0;
+        this.pos[v.id] = stroke(this.pos[v.id], want, v.kind, dt);
+      }
+    }
+  }
+
+  // The bench run: what it does, and what it checks. Works for runSimTest (UCP-1's work order on the terminal) and for
+  // benchRun (the panel test, through your wiring).
+  function test(pl) {
+    const P1 = pl.pumps.find(p => !p.aodd && p.fts), V1 = pl.xvs[0], D1 = pl.pumps.find(p => p.dryT), L1 = pl.pumps.find(p => p.lsl);
+    // the valves' stroke: a pump waits for it before it starts
+    const sk = pl.xvs.reduce((a, v) => Math.max(a, STROKE[v.kind] || 1), 0);
+    const script = [{ t: 1.2, prop: { filler: true } }, { t: 6, prop: { filler: false } }], marks = [1, 5, 8];
+    let t = 8, tA = null, tB = null, tC = null, tD = null;
+    if (P1) { tA = t + 0.5; script.push({ t: tA, prop: { noStart: P1.id, filler: true } }, { t: tA + 7, prop: { noStart: null } }, { t: tA + 7, set: { 10: true } }, { t: tA + 7.4, set: { 10: false } }); t = tA + 10; marks.push(tA + 6.5, t); }
+    if (V1) { script.push({ t: t + 0.5, prop: { filler: false } }); tB = t + 1 + sk; script.push({ t: tB, prop: { stuck: V1.id } }, { t: tB + 0.5, prop: { filler: true } }, { t: tB + 8, prop: { stuck: null } }, { t: tB + 8, set: { 10: true } }, { t: tB + 8.4, set: { 10: false } }); t = tB + 12; marks.push(tB + 3, tB + 7.5, t); }
+    if (!P1 && !V1) { script.push({ t: t + 0.5, prop: { filler: true } }); t += 4; }
+    if (D1) { tC = t + 0.5; script.push({ t: tC, prop: { dry: true } }, { t: tC + 7, prop: { dry: false } }, { t: tC + 7, set: { 10: true } }, { t: tC + 7.4, set: { 10: false } }); t = tC + 10; marks.push(tC + 6.5, t); }
+    if (L1) { tD = t + 0.5; script.push({ t: tD, prop: { level: 0.1 } }, { t: tD + 2, prop: { level: 0.6 } }); t = tD + 5; marks.push(tD + 1.5, t); }
+    script.push({ t: t + 0.5, prop: { filler: false } });
+    const seconds = t + 2.5;
+    const snapAt = new Set(marks.map(x => Math.round(x * 100)));
+    const watch = (sim, tt, O, log) => {
+      log.tr = log.tr || {}; log.snap = log.snap || {}; log.prev = log.prev || [];
+      O.forEach((v, k) => { if (!!v !== !!log.prev[k]) (log.tr[k] = log.tr[k] || []).push([tt, !!v]); });
+      log.prev = O.map(Boolean);
+      const i = Math.round(tt * 100); if (snapAt.has(i)) log.snap[i] = { out: O.map(Boolean), run: Object.assign({}, sim.run), pos: Object.assign({}, sim.pos) };
+    };
+    const S = (log, at) => log.snap && log.snap[Math.round(at * 100)];
+    const firstOn = (log, k, a, b) => ((log.tr && log.tr[k]) || []).find(([x, v]) => v && x >= a && x <= b);
+    const onIn = (log, k, a, b) => ((log.tr && log.tr[k]) || []).some(([x, v]) => v && x >= a && x <= b);
+    const names = a => list(a.map(x => x.id));
+    const motors = pl.pumps, valves = pl.xvs.concat(pl.svs);
+    const checks = (sim, log) => {
+      const out = [], s1 = S(log, 1), s5 = S(log, 5), s8 = S(log, 8);
+      out.push([s1 && !s1.out.some(Boolean), 'At rest, with the filler stopped: every output off', `At rest, with the filler stopped, UCP-1 already has ${s1 ? list(pl.outs.filter(x => s1.out[pt(x.addr)]).map(x => x.tag)) : 'outputs'} on`]);
+      if (valves.length) out.push([s5 && valves.every(v => s5.pos[v.id] >= 0.98), `The filler started: ${names(valves)} opened`, `The filler started, but ${s5 ? names(valves.filter(v => s5.pos[v.id] < 0.98)) : 'the valves'} didn't open`]);
+      if (motors.length) {
+        const late = pl.xvs.length ? motors.filter(p => { const k = pt(p.aodd ? p.air : p.start), f = firstOn(log, k, 1, 5); return f && pl.xvs.some(v => { const o = firstOn(log, pt(v.sol), 0, 5); return !o || f[0] < o[0] + STROKE[v.kind] * 0.9; }); }) : [];
+        out.push([s5 && motors.every(p => s5.run[p.id]) && !late.length, `${names(motors)} started${pl.xvs.length ? ' once ' + names(pl.xvs) + ' reported open' : ''}`,
+          late.length ? `${names(late)} started before ${names(pl.xvs)} reported open: a pump against a shut valve` : `The filler started, but ${s5 ? names(motors.filter(p => !s5.run[p.id])) || 'the pump' : 'the pump'} didn't run`]);
+      }
+      out.push([s8 && !s8.out.some(Boolean) && motors.every(p => !s8.run[p.id]), `The filler stopped: ${motors.length ? names(motors) + ' stopped' + (valves.length ? ' and ' : '') : ''}${valves.length ? names(valves) + ' shut' : ''}${!motors.length && !valves.length ? 'nothing to stop' : ''}`,
+        'The filler stopped, but ' + (s8 ? list(pl.outs.filter(x => s8.out[pt(x.addr)]).map(x => x.tag)) || 'a pump' : 'something') + ' stayed on']);
+      if (P1) {
+        const k = pt(P1.start), on = firstOn(log, k, tA, tA + sk + 1), off = on && ((log.tr[k] || []).find(([x, v]) => !v && x > on[0]));
+        const dt = on && off ? off[0] - on[0] : null, sA = S(log, tA + 6.5);
+        out.push([dt !== null && dt >= 2.8 && dt <= 3.4 && sA && !sA.out[k], `${P1.id}'s ${P1.vfd ? 'drive' : 'starter'} didn't answer: ${P1.tag}_START dropped ${dt !== null ? dt.toFixed(1) : '3'} s later (failed to start) and stayed off`,
+          !on ? `${P1.tag}_START never came on with the filler running` : dt === null ? `${P1.id}'s ${P1.vfd ? 'drive' : 'starter'} didn't answer, and ${P1.tag}_START stayed on: nothing trips a pump that doesn't start` : `${P1.tag}_START dropped ${dt.toFixed(1)} s after it came on, not 3 s`]);
+        const sR = S(log, tA + 10);
+        out.push([sR && sR.run[P1.id], `After RESET on the HMI, ${P1.id} started again`, `After the fault was cleared and RESET pressed, ${P1.id} didn't start again`]);
+      }
+      if (V1) {
+        const pumpsOn = motors.filter(p => onIn(log, pt(p.aodd ? p.air : p.start), tB, tB + 7.5)), s3 = S(log, tB + 3), s7 = S(log, tB + 7.5);
+        out.push([!pumpsOn.length, `${V1.id} stuck shut: no open signal from its switch top, so ${names(motors) || 'no pump'} didn't start`, `${V1.id} stuck shut, but ${names(pumpsOn)} started against it`]);
+        out.push([s3 && s3.out[pt(V1.sol)] && s7 && !valves.some(v => s7.out[pt(v.sol)]), `5 s later UCP-1 called a valve fault and shut the valves`, s3 && !s3.out[pt(V1.sol)] ? `${V1.tag}_SOL wasn't on with the filler running` : `${V1.id} sat 5 s without reaching open, and nothing called a valve fault`]);
+        const sR = S(log, tB + 12);
+        out.push([sR && motors.every(p => sR.run[p.id]) && valves.every(v => sR.pos[v.id] >= 0.98), 'After RESET on the HMI the valves opened and the pumps started again', 'After the valve was freed and RESET pressed, the line didn\'t start again']);
+      }
+      if (D1) {
+        const k = pt(D1.start), sD = S(log, tC + 6.5), off = ((log.tr && log.tr[k]) || []).find(([x, v]) => !v && x > tC);
+        const dt = off ? off[0] - tC : null;
+        const w = dryWord(D1.dry);
+        out.push([dt !== null && dt >= 4.9 && dt <= 5.6 && sD && !sD.out[k], `${D1.id} ran dry, ${w} at ${D1.dry.by}: UCP-1 tripped it ${dt !== null ? dt.toFixed(1) : '5'} s later`,
+          dt === null ? `${D1.id} ran dry with ${w} at ${D1.dry.by}, and nothing tripped it` : `${D1.id} tripped ${dt.toFixed(1)} s after it ran dry, not 5 s`]);
+        const sR = S(log, tC + 10);
+        out.push([sR && sR.run[D1.id], `After RESET on the HMI, ${D1.id} started again`, `After the drink came back and RESET was pressed, ${D1.id} didn't start again`]);
+      }
+      if (L1) {
+        const sL = S(log, tD + 1.5), sR = S(log, tD + 5);
+        out.push([sL && !sL.run[L1.id], `${L1.tank} low (LSL-${numOf(L1.tank)} open): ${L1.id} stopped`, `${L1.tank} went low and LSL-${numOf(L1.tank)} opened, but ${L1.id} kept running`]);
+        out.push([sR && sR.run[L1.id], `The drink came back over LSL-${numOf(L1.tank)}: ${L1.id} ran again`, `The tank filled again, but ${L1.id} didn't restart`]);
+      }
+      return out;
+    };
+    return { kind: 'run', runs: [{ name: 'The integrator\'s bench run', seconds, script, watch, checks }] };
+  }
+
+  // The panel test's bench run: the integrator's program through your wiring (panel.js commission)
+  function benchRun(f, sys, opts) {
+    const PN = P.PANEL, pl = plan(f); if (!pl) return { name: 'The integrator\'s bench run', pass: false, lines: [{ pass: false, text: 'Your product piping is not in service: there is nothing for UCP-1 to run.' }], why: [] };
+    useRanges(pl);
+    const T = test(pl).runs[0], sim = new Bench(pl), plc = new P.PLC(), log = {}, keys = { 10: 'resetHeld' };
+    const pm = sys && PN ? benchMachine(pl, sys) : null, tap = opts && opts.tap;
+    plc.load(program(pl));
+    const script = T.script.slice().sort((a, b) => a.t - b.t); let si = 0;
+    const n = Math.round(T.seconds * 100);
+    for (let i = 0; i < n; i++) {
+      const t = i / 100;
+      while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) sim[keys[k]] = st.set[k]; if (st.prop) Object.assign(sim, st.prop); }
+      const raw = sim.inputs(), ma = LX().ai(sim);
+      const rin = pm ? PN.inputs(pm, raw, 0.01) : raw;
+      plc.setInputs(tap && tap.inputs ? tap.inputs(rin, t, plc, sim) : rin); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
+      plc.scan(10);
+      const out = pm ? PN.outputs(pm, plc.O, 0.01) : plc.O;
+      sim.applyOutputs(out); sim.step(0.01);
+      T.watch(sim, Math.round(t * 100) / 100, out, log);
+    }
+    const res = T.checks(sim, log), lines = res.map(([ok, yes, no]) => ({ pass: !!ok, text: ok ? yes : no }));
+    const pass = lines.every(l => l.pass);
+    const run = { name: T.name, pass, lines, why: [], note: '', seconds: T.seconds };
+    if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.slice(); }
+    return run;
+  }
+  function benchMachine(pl, sys) { const PN = P.PANEL; return { id: 'pb-' + TYPE, st: TYPE, kind: 'utility', pseudo: true, io: ioOf(pl), loads: [], panel: PN.normSys(sys, TYPE), loto: { power: true } }; }
+
+  // ---------- In the hall: UCP-1 runs the real utilities ----------
+  class Cell {
+    constructor(pl, line) {
+      this.type = TYPE; this.pl = pl; this.line = line; this.events = []; this.flt = {}; this.faults = {};
+      this.out = new Array(16).fill(false); this.resetHeld = false; this.startHeld = false; this.stopHeld = false; this.t = 0; this.acc = 0;
+      this.pos = {}; pl.xvs.concat(pl.svs).forEach(v => { this.pos[v.id] = 0; });
+      this.al = {}; this.active = []; this.m = null;
+      const C = this;
+      this.W = {
+        filler: () => { const s = C.fillerSt(); return !!(s && s.lights && s.lights[0]); },
+        hoa: id => { const r = C.pipe(); return r && r.hoa ? r.hoa[id] : 'off'; },
+        run: id => { const r = C.pipe(); return !!(r && r.st && r.st.run[id]); },
+        pos: id => C.pos[id] || 0,
+        tank: id => { const r = C.pipe(), x = r && r.read(id); return x ? { level: x.level, low: !!x.low, high: !!x.high } : { level: 0, low: true, high: false }; },
+        sw: id => { const r = C.pipe(), x = r && r.read(id); return !!(x && x.on); },
+        comp: id => { const A = C.line && C.line.air, x = A && A.read(id); return x ? { run: ['load', 'unload', 'run'].includes(x.state), ok: !x.trip } : { run: false, ok: false }; },
+        cp: () => { const S = C.line && C.line.sump, T = SUMP() && SUMP().TAGS; if (!S || !T) return { ok: false, run: false }; const pit = S.read(T.pit); return { ok: !(pit && pit.alarm), run: T.pumps.some(id => { const x = S.read(id); return !!(x && x.run); }) }; },
+        reset: () => C.resetHeld,
+        val: s => {
+          if (s.k === 'ap') { const A = C.line && C.line.air, x = A && A.read(s.id); return x ? Math.max(0, x.p) : 0; }
+          const r = C.pipe(), x = r && r.read(s.id); if (!x) return 0;
+          return s.k === 'lt' ? x.level * 100 : s.k === 'p' ? Math.max(0, x.p) : s.k === 'dp' ? x.p : s.k === 't' ? x.t : s.k === 'q' ? Math.abs(x.q) * 1000 : 0;
+        }
+      };
+    }
+    pipe() { return this.line ? this.line.product : null; }
+    fillerSt() { return this.line ? this.line.stations.find(s => s.type === 'filler') : null; }
+    airP() { const A = this.line && this.line.air; return A && A.pl ? A.pl.p : 6.5; }
+    inputs() { return readIns(this.pl, this.W); }
+    analog() { return readAI(this.pl, this.W); }
+    applyOutputs(O) { this.out = O.slice(); }
+    step(dt) {
+      this.t += dt;
+      const rt = this.pipe(); if (!rt) return;
+      const air = this.airP();
+      rt.ctl = rt.ctl || { run: {} };
+      // the pumps' Auto circuits: CR-1xx's contact (or the diaphragm pump's air solenoid)
+      for (const p of this.pl.pumps) rt.ctl.run[p.id] = p.aodd ? !!this.out[pt(p.air)] && air >= AODD_MIN : !!this.out[pt(p.start)];
+      // the valves stroke toward where their solenoids send them (an air-operated one needs air to open); a valve in
+      // flt.stuck (a seized stem) stays where it is
+      const stuck = this.flt.stuck || {};
+      for (const v of this.pl.xvs.concat(this.pl.svs)) {
+        if (stuck[v.id]) continue;
+        const want = !!this.out[pt(v.sol)] && (v.kind === 'solenoid' || air >= AIR_OPEN) ? 1 : 0;
+        this.pos[v.id] = stroke(this.pos[v.id], want, v.kind, dt);
+        if (rt.setValve) rt.setValve(v.id, Math.round(this.pos[v.id] * 10) / 10);
+      }
+      // the valve that tripped the valve fault, seen the moment it latched (the program then shuts them all, and the
+      // HMI still has to name it)
+      const vb = this.pl.bits && this.pl.bits.vflt, plc = this.m && this.m.plc;
+      if (vb && plc) {
+        const on = !!plc.read(vb);
+        if (on && !this.vfltWas) this.vbad = this.pl.xvs.filter(v => (this.out[pt(v.sol)] ? this.pos[v.id] < 0.98 : this.pos[v.id] > 0.02)).map(v => v.id);
+        this.vfltWas = on;
+      }
+      this.acc += dt; if (this.acc >= 0.1) { this.alarms(this.acc); this.acc = 0; }
+    }
+    // The HMI's alarms: each condition has to hold for a second; it says so once, and again only after it cleared
+    alarms(dt) {
+      const m = this.m, plc = m && m.plc;
+      if (!plc || plc.mode !== 'RUN' || (m.loto && m.loto.power === false)) { this.since = 0; this.active = []; return; }
+      this.since = (this.since || 0) + dt; if (this.since < AL.settle) return;
+      const now = conditions(this.pl, plc, this), act = [];
+      for (const c of now) {
+        const a = this.al[c.id] || (this.al[c.id] = { t: 0, said: false });
+        a.t += dt; a.seen = true;
+        if (a.t >= AL.on) { act.push(c); if (!a.said) { a.said = true; this.events.push(c.text); } }
+      }
+      for (const id in this.al) { const a = this.al[id]; if (!a.seen) { a.t = 0; a.said = false; } a.seen = false; }
+      this.active = act;
+    }
+  }
+  // What UCP-1's HMI alarms on right now, from the controller's tags (the way FactoryTalk View alarms on them)
+  function conditions(pl, plc, mem) {
+    const out = [], I = k => !!plc.I[pt(k)], A = a => +plc.AI[pt(a)] || 0, R = a => (plc.IR ? +plc.IR[pt(a)] : NaN), B = b => !!plc.read(b);
+    for (const p of pl.pumps) {
+      if (p.fts && B(p.fts.bit)) out.push({ id: p.id + ':fts', text: p.vfd
+        ? `${p.id} failed to start: no run signal from its drive 3 s after the start. Check the drive (a fault code on its display, Hand-Off-Auto, the 480 V side), then RESET on UCP-1's HMI.`
+        : `${p.id} failed to start: no run signal from its starter 3 s after the start. Check its starter (overload, Hand-Off-Auto, the 480 V side), then RESET on UCP-1's HMI.` });
+      if (p.dryT && B(p.dryT.bit)) out.push({ id: p.id + ':dry', text: `${p.id} tripped on dry run: ${dryWord(p.dry)} at ${p.dry.by} for 5 s while it ran. Find out why (a shut suction valve, an empty tank, the ${p.dry.how === 'pt' ? 'transmitter' : p.dry.how === 'ft' ? 'meter' : p.dry.how === 'psl' ? 'switch or its setting' : 'switch'}), then RESET on UCP-1's HMI.${p.dry.how === 'fsl' || p.dry.how === 'ft' ? ' (A flow device also sees no flow while the filler waits for bottles: a pressure switch tells running dry from waiting.)' : ''}` });
+    }
+    if (pl.bits.vflt && B(pl.bits.vflt)) {
+      const now = pl.xvs.filter(v => { const sent = !!plc.out()[pt(v.sol)]; return sent ? !I(v.zso) : !I(v.zsc); }).map(v => v.id);
+      const bad = mem && mem.vbad && mem.vbad.length ? mem.vbad : now;
+      out.push({ id: 'vflt', text: `Valve fault: ${bad.length ? list(bad) : 'a valve'} didn't reach its position in 5 s, so UCP-1 shut the valves and holds the pump off. Check its air and its switch top, then RESET on UCP-1's HMI.` });
+    }
+    for (const t of pl.tanks) {
+      if (t.lsl && !I(t.lsl)) out.push({ id: t.id + ':lsl', text: `${t.id} low level: LSL-${t.n} is open, so the pump waits for drink (the syrup room sends a new batch).` });
+      if (t.lsh && !I(t.lsh)) out.push({ id: t.id + ':lsh', text: `${t.id} high level: LSH-${t.n} is open.` });
+    }
+    for (const c of pl.comps) if (!I(c.ok)) out.push({ id: c.id + ':flt', text: `${c.id} fault: its controller's alarm contact opened. Go and look at its display in the compressor room.` });
+    if (pl.cp && !I(pl.cp.ok)) out.push({ id: 'cp301', text: 'CP-301 alarm: the sump\'s high-level alarm contact opened. Go and look at the pit.' });
+    for (const x of pl.ai) {
+      const ma = R(x.addr), v = A(x.addr), u = x.range[2];
+      if (ma < AL.lo) out.push({ id: x.tag + ':lo', text: `${x.dev} signal fault: ${isNaN(ma) ? 'no' : ma.toFixed(1) + ' mA'} signal, under ${AL.lo} mA: a broken wire or a dead transmitter. Its reading can't be trusted.` });
+      else if (ma > AL.hi) out.push({ id: x.tag + ':hi', text: `${x.dev} signal fault: ${ma.toFixed(1)} mA, over ${AL.hi} mA: ${x.src.k === 't' ? 'an open RTD drives it to full scale' : 'the transmitter is over its range or failed high'}.` });
+      else if (x.src.k === 'ap' && v < AL.air) out.push({ id: x.tag + ':low', text: `Low air: ${x.dev} reads ${v.toFixed(1)} ${u} (alarm under ${AL.air.toFixed(1)} bar). The machines' regulators are set at 5.5 bar, so they are about to run short: check the compressors.` });
+      else if (x.src.k === 't' && v > AL.warm) out.push({ id: x.tag + ':warm', text: `Drink warm: ${x.dev} reads ${v.toFixed(1)} ${u} (alarm over ${AL.warm} °C). Warm drink foams out of the bottles: check the heat exchanger's ice water.` });
+    }
+    return out;
+  }
+
+  // ---------- The machine in MACHINES ----------
+  function wo(pl, good) {
+    const pumps = pl.pumps.map(p => p.id), xv = pl.xvs.map(v => v.id);
+    return {
+      id: 'WO-U1', num: 'WO-7801', from: 'The utilities integrator', title: 'UCP-1: the integrator\'s utilities program',
+      brief: `UCP-1 came with the integrator's program for the utilities as they are piped: ${pumps.length ? list(pumps) + ' run' + (pumps.length > 1 ? '' : 's') + ' in Auto with the filler' : 'no pump to run'}${xv.length ? `, after ${list(xv)} report open` : ''}. Download and test runs it on the integrator's bench: the filler starts and stops, ${pl.pumps.some(p => p.fts) ? 'a starter that doesn\'t answer trips, ' : ''}${xv.length ? 'a valve that sticks is a valve fault, ' : ''}and RESET on the HMI clears the trips. Your own programs come in Part 5.`,
+      req: ['Every output off with the filler stopped', 'The valves open and the pumps start with the filler, and stop with it', 'A pump with no run signal trips in 3 s; running dry (no pressure or no flow) for 5 s trips it; a valve not where it was sent for 5 s is a valve fault', 'RESET on the HMI clears the trips'],
+      learn: ['An interposing relay (CR-1xx) lets a 24 V DC PLC output switch a starter\'s 120 V AC Auto circuit: the PLC\'s output card never sees the starter\'s voltage.',
+        'A switch top on an air-operated valve tells the PLC where the valve really is. Start a pump only once the valves on its way report open: a pump against a shut valve heats up, or, if it is a positive displacement pump, bursts something.',
+        'Failed-to-start: the PLC asked for the motor but its starter\'s auxiliary contact never closed (the overload is out, the switch isn\'t in Auto, the 480 V side is off). The trip latches so the pump doesn\'t try again and again.',
+        'Fail-safe switches: the level switches and the alarm contacts are made in the normal state, so a broken wire looks like the alarm, not like everything being fine.',
+        'Alarms on analog values live in the HMI (FactoryTalk View alarms on the scaled tags): low air, warm drink, and a signal under 3.6 mA or over 20.5 mA, which is a wiring or transmitter fault, not a real reading.'],
+      hints: ['Look at the rung that runs the pump: every condition is a contact in series.', 'The trips are OTL on a timer\'s done bit, and OTU on RESET or the switch out of Auto.'],
+      answer: good, starter: good, test: test(pl)
+    };
+  }
+  function machine(pl, line) {
+    useRanges(pl);
+    const io = ioOf(pl), good = program(pl), sim = new Cell(pl, line);
+    const Sim = function () { return new Bench(pl); };
+    const m = { id: ID, kind: 'utility', st: TYPE, name: NAME, short: SHORT, origin: [SPOT.cx, SPOT.z0], rot: 0, io, wos: [wo(pl, good)], init: [], good, loads: [], sim, Sim, line, air: false, util: pl, ukey: pl.key };
+    sim.m = m;
+    return m;
+  }
+  // factory.js machines(): UCP-1 joins the line's machines once its panel is in service (after the product piping, air
+  // and sump are on the line, before the panels are attached)
+  function attach(M, f) {
+    const i = M.findIndex(m => m.id === ID); if (i >= 0) M.splice(i, 1);
+    const PN = P.PANEL; if (!PN || !PN.inService(f, TYPE)) return null;
+    const pl = plan(f); if (!pl) return null;
+    const host = M.find(m => m.sim && m.sim.line && m.sim.line.product); if (!host) return null;
+    const m = machine(pl, host.sim.line); M.push(m);
+    return m;
+  }
+  // main.js: a saved program from another I/O list (the piping changed since) is replaced by the integrator's program
+  // for this one, once. Returns true if it did.
+  function sync(m, s) {
+    if (!m || m.kind !== 'utility' || !s) return false;
+    if (s.ukey === m.ukey) return false;
+    const fresh = !s.ukey; s.ukey = m.ukey;
+    s.draft = clone(m.good); s.plcProg = clone(m.good);
+    return !fresh;
+  }
+
+  // ---------- Where it stands, and the checks that go with that ----------
+  // Something of yours in UCP-1's spot or its working space: it can't go in
+  function spotRect() { return [SPOT.x0, SPOT.x1, SPOT.z0, SPOT.z1 + SPOT.clear]; }
+  const overlap = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+  function checks(f) {
+    const out = [], c = ctxOf(f);
+    if (!c) { out.push({ id: 'pipe', pass: false, text: 'Your product piping has to be in service first: UCP-1 runs its pump and valves.' }); return out; }
+    const PI = PIPE(), r = spotRect(), hit = [];
+    for (const e of c.pipe.sys.eq) { const fp = PI.footprint ? PI.footprint(e) : null; if (fp && overlap(fp, r)) hit.push(e.id); }
+    const SU = SUMP(); if (c.sump && SU && SU.pitRect && overlap(SU.pitRect(c.sump.sys), r)) hit.push('the sump pit');
+    out.push({ id: 'spot', pass: !hit.length, text: hit.length ? `UCP-1's spot on the back wall right of MSB-1, and the 0.9 m working space in front of it, has ${list(hit)} in it: move ${hit.length > 1 ? 'them' : 'it'} in the pipe planner.` : 'UCP-1\'s spot on the back wall right of MSB-1 is clear, with its 0.9 m working space.' });
+    const pl = plan(f);
+    if (pl && pl.left.length) out.push({ id: 'left', pass: true, warn: true, text: `UCP-1's cards are full: ${list(pl.left)} stay${pl.left.length > 1 ? '' : 's'} as ${pl.left.length > 1 ? 'they are' : 'it is'} now.` });
+    return out;
+  }
+
+  // ---------- What the HUD, the readout and the HMI show ----------
+  function readout(m) {
+    const pl = m.util, s = m.sim, rows = [], plc = m.plc;
+    if (!pl) return rows;
+    rows.push(['Filler', s.W.filler() ? 'Running: UCP-1 runs the utilities' : 'Stopped']);
+    for (const p of pl.pumps) {
+      const run = s.W.run(p.id), hoa = s.W.hoa(p.id), tr = plc && ((p.fts && plc.read(p.fts.bit)) ? 'failed to start' : (p.dryT && plc.read(p.dryT.bit)) ? 'dry run' : '');
+      rows.push([p.id, tr ? `Tripped: ${tr}` : `${run ? 'Running' : 'Stopped'} (${hoa === 'auto' ? 'Auto' : hoa === 'hand' ? 'Hand' : 'Off'})`, tr ? 'bad' : hoa !== 'auto' ? 'warm' : '']);
+    }
+    for (const v of pl.xvs.concat(pl.svs)) { const p = s.pos[v.id] || 0; rows.push([v.id, p >= 0.98 ? 'Open' : p <= 0.02 ? 'Shut' : 'Moving']); }
+    if (plc) for (const x of pl.ai.slice(0, 4)) rows.push([x.dev, `${LX().fmt(+plc.AI[pt(x.addr)] || 0, x.addr)} ${x.range[2]}`]);
+    const n = (s.active || []).length;
+    rows.push(['Alarms', n ? `${n} active on UCP-1's HMI` : 'None', n ? 'bad' : '']);
+    return rows;
+  }
+  // The HMI screen's rows, grouped: [title, [[name, value, class]]]
+  function hmiRows(m) {
+    const pl = m.util, s = m.sim, plc = m.plc, G = [];
+    if (!pl || !plc) return G;
+    const I = a => !!plc.I[pt(a)], B = b => !!plc.read(b);
+    const pr = [['Filler', I(pl.filler) ? 'Running' : 'Stopped', I(pl.filler) ? 'ok' : '']];
+    for (const p of pl.pumps) {
+      if (p.aodd) { pr.push([p.id, plc.out()[pt(p.air)] ? 'Air on' : 'Air off', plc.out()[pt(p.air)] ? 'ok' : '']); continue; }
+      const tr = p.fts && B(p.fts.bit) ? 'Failed to start' : p.dryT && B(p.dryT.bit) ? 'Dry run trip' : '';
+      pr.push([p.id, tr || (I(p.run) ? 'Running' : plc.out()[pt(p.start)] ? 'Starting' : 'Stopped') + (I(p.auto) ? ', Auto' : ', not in Auto'), tr ? 'bad' : I(p.run) ? 'ok' : !I(p.auto) ? 'warm' : '']);
+    }
+    for (const v of pl.xvs) { const o = I(v.zso), cl = I(v.zsc), sent = !!plc.out()[pt(v.sol)]; pr.push([v.id, (o && !cl ? 'Open' : cl && !o ? 'Shut' : o && cl ? 'Both sensors on' : 'Between') + (sent ? ', sent open' : ', sent shut'), (sent ? !o : !cl) ? 'warm' : o ? 'ok' : '']); }
+    for (const v of pl.svs) pr.push([v.id, plc.out()[pt(v.sol)] ? 'Coil on' : 'Coil off', plc.out()[pt(v.sol)] ? 'ok' : '']);
+    for (const t of pl.tanks) { if (t.lsl) pr.push([`LSL-${t.n}`, I(t.lsl) ? 'Covered' : 'LOW', I(t.lsl) ? '' : 'bad']); if (t.lsh) pr.push([`LSH-${t.n}`, I(t.lsh) ? 'Below' : 'HIGH', I(t.lsh) ? '' : 'bad']); }
+    for (const w of pl.sws) pr.push([w.id, w.kind === 'ps' ? (I(w.addr) ? 'Pressure' : 'No pressure') : (I(w.addr) ? 'Flow' : 'No flow'), I(w.addr) ? 'ok' : '']);
+    G.push(['Product system', pr]);
+    if (pl.ai.length) G.push(['Transmitters', pl.ai.map(x => { const ma = plc.IR ? +plc.IR[pt(x.addr)] : 0, bad = ma < AL.lo || ma > AL.hi; return [x.dev, bad ? `Signal fault (${ma.toFixed(1)} mA)` : `${LX().fmt(+plc.AI[pt(x.addr)] || 0, x.addr)} ${x.range[2]}`, bad ? 'bad' : '']; })]);
+    const ut = [];
+    for (const c of pl.comps) ut.push([c.id, !I(c.ok) ? 'FAULT' : I(c.run) ? 'Running' : 'Standing by', !I(c.ok) ? 'bad' : I(c.run) ? 'ok' : '']);
+    if (pl.cp) ut.push(['CP-301 sump', !I(pl.cp.ok) ? 'HIGH LEVEL ALARM' : I(pl.cp.run) ? 'Pumping' : 'Standing by', !I(pl.cp.ok) ? 'bad' : I(pl.cp.run) ? 'ok' : '']);
+    if (ut.length) G.push(['Air and sump', ut]);
+    return G;
+  }
+  // The HUD row for UCP-1 (the factory readout)
+  function row(f) {
+    const PN = P.PANEL; if (!PN || !f || !PIPE()) return null;
+    const T = 'Utilities panel UCP-1', inst = PN.installed(f, TYPE), live = inst && PN.inService(f, TYPE), c = ctxOf(f);
+    if (live) return [T, 'In service: UCP-1 runs the pump and valves'];
+    if (inst) return [T, 'Out of service: what is piped changed, so its I/O list did. Wire and test it again (the pump runs with the filler\'s green light)', 'warm'];
+    if (!c) return [T, 'Comes once your product piping is in service', 'warm'];
+    return [T, PN.hasDraft(f, TYPE) ? 'Planned, not in service yet' : 'Not wired yet: the pump runs with the filler\'s green light, the valves sit on their manual overrides', 'warm'];
+  }
+  // The price list's extra lines for UCP-1 (panel.js bom)
+  function bomLines(pl) {
+    const n = pl ? pl.pumps.filter(p => !p.aodd).length : 0, out = [];
+    if (n) out.push([`${n} interposing relay${n > 1 ? 's' : ''} CR-1xx (24 V DC coil, 120 V AC contact) and socket${n > 1 ? 's' : ''}`, n * PRICE.cr]);
+    out.push([`${LP.a} A breaker in the lighting panel LP-1 (circuit ${LP.ckt}), the 120 V AC feed and CB1`, PRICE.lp]);
+    return out;
+  }
+
+  const UTIL = { ID, TYPE, NAME, SHORT, SPOT, STROKE, AIR_OPEN, TMR, AL, RANGE, N_IN, RESET_PT, LP,
+    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions,
+    wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines };
+  if (root.PLCF) root.PLCF.UTIL = UTIL;
+  if (typeof module !== 'undefined' && module.exports) module.exports = { UTIL };
+})(typeof window !== 'undefined' ? window : globalThis);

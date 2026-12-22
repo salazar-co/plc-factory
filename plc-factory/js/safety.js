@@ -26,7 +26,7 @@
   // clutch/brake valve, the robots' safeguard stop inputs, the training palletizer's vertical axis drive.
   const DIRECT = { c3: [1, 2, 3], press: [1], weld: [2], palletizer: [1] };
   const typeOf = m => m.st || m.id;
-  const has = m => !!m && m.kind !== 'custom' && !!m.io && Object.keys(m.io).length > 0;
+  const has = m => !!m && m.kind !== 'custom' && m.kind !== 'utility' && !!m.io && Object.keys(m.io).length > 0; // (UCP-1 has no safety circuit)
   // Step 6 Part 4d: in your factory the capper, case packer and palletizer have a guard door (m.sfGuard), and your own
   // safety circuit (m.sfCfg) can choose the relay (relay: 'si' | 'di') and the guard switch (gst: '440K' | '440N' | '802T').
   function layout(m) {

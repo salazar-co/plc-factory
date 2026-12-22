@@ -41,8 +41,12 @@
   if (FAC && save.factory && save.factory.layout) MACHINES.push(...FAC.machines(save.factory));
   const MOD = PLANT_MOD || (FAC && MACHINES.length ? P.BOTTLE : null);
   const LINE = (MACHINES[0] && MACHINES[0].line) || null;
+  let utilNew = false;
   for (const m of MACHINES) {
     const s = save.m[m.id] = save.m[m.id] || {};
+    // Part 4f: UCP-1's program goes with its I/O list. When what you piped changed it, the integrator's program for the
+    // new list replaces the saved one (and the old Studio 5000 / safety migrations don't apply to it)
+    if (P.UTIL && m.kind === 'utility') { if (P.UTIL.sync(m, s)) utilNew = true; s.sfMig = 1; s.lxMig = 1; }
     const starter = m.wos[0].starter, first = m.good || starter;
     // Plant machines come with a working program loaded; the work order starter is one button away
     s.draft = s.draft || P.clone(first); s.plcProg = s.plcProg || P.clone(first);
@@ -291,7 +295,7 @@
     }
     if (action === 'olreset' && down) {
       if (P.power && P.power.net(m).B.length) { const r = P.power.resetOL(m, 1); toast(r.ok ? `${r.text} Press START to run again.` : r.text, r.ok ? 'ok' : /hot/.test(r.text) ? 'warn' : undefined); } // also clears a jam trip
-      else if (!s.ol.tripped) toast('OL1 is not tripped.');
+      else if (!s.ol || !s.ol.tripped) toast('OL1 is not tripped.');
       else if (s.resetOverload()) toast('OL1 reset. Press START to run again.', 'ok');
     }
     if (action === 'air' && down) s.toggleAir();
@@ -628,6 +632,11 @@
   // ---------- HUD readout for the nearest machine ----------
   function readout(m) {
     const s = m.sim;
+    if (m.kind === 'utility' && P.UTIL) {
+      const rows = P.UTIL.readout(m);
+      if (m.plc && m.plc.mode !== 'RUN') rows.push(['PLC', m.plc.mode === 'FAULT' && m.plc.fault ? `Major fault T03:C${m.plc.fault.code}` : `${m.plc.mode}: the pump runs only in Hand`, 'bad']);
+      return rows;
+    }
     if (m.kind === 'conveyor') {
       const amps = s.current;
       return [['Motor current', amps.toFixed(1) + ' A', amps > 4 ? 'bad' : ''], ['Belt speed', s.v.toFixed(2) + ' m/s'], ['Contactor K1', s.contactor ? 'Pulled in' : 'Open'],
@@ -757,6 +766,15 @@
   if (active) connect(active);
   P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC, status };
   requestAnimationFrame(frame);
+  // What UCP-1 does now that it is in service (Part 4f)
+  function utilToast(m) {
+    const pl = m.util, and = a => a.join(' and '), xv = pl.xvs.map(v => v.id), parts = [];
+    const motors = pl.pumps.filter(p => !p.aodd).map(p => p.id), aodd = pl.pumps.filter(p => p.aodd).map(p => p.id);
+    if (xv.length) parts.push(`${and(xv)} open${xv.length > 1 ? '' : 's'} with the filler`);
+    if (motors.length) parts.push(`${and(motors)} start${motors.length > 1 ? '' : 's'} in Auto ${xv.length ? 'once every valve reports open' : 'with the filler'}`);
+    if (aodd.length) parts.push(`${and(aodd)} get${aodd.length > 1 ? '' : 's'} air with the filler`);
+    return `UCP-1 runs the utilities now: ${parts.join(', and ') || 'it watches the air and the sump'}. Its HMI on the panel by MSB-1 shows the trips and alarms; RESET there clears a trip.`;
+  }
   function intro() {
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
@@ -772,6 +790,7 @@
       let netted = false; try { netted = sessionStorage.getItem('plcfactory.facnet') === '1'; sessionStorage.removeItem('plcfactory.facnet'); } catch (e) { /* ignore */ }
       const sm = safed && MACHINES.find(m => m.st === safed);
       const pm = paneled && MACHINES.find(m => m.st === paneled);
+      const um = MACHINES.find(m => m.kind === 'utility');
       const rt = LINE && LINE.product, art = LINE && LINE.air, srt = LINE && LINE.sump;
       if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
       else if (mine) setTimeout(() => toast(`Your ${mine.short.toLowerCase()} is on the line as ${mine.name}, with the machine maker's program in its PLC. Start the line from the central HMI on the control desk.`, 'ok'), 700);
@@ -786,6 +805,9 @@
       else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.', 'ok'), 700);
       else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.', 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
+      else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);
+      else if (paneled === 'utilities') setTimeout(() => toast('UCP-1 is wired and tested, but it can only go in service with your product piping in service. Open Pipe it to fix the piping.', 'warn'), 700);
+      else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list. Wire the machines shows what moved.', 'warn'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);

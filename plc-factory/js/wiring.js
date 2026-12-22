@@ -72,14 +72,16 @@
     let olN = 0;
     const I = ins.map((a, i) => {
       // (step 6 Part 4e) an input that comes over your network from a remote I/O block (RIO1) has no wire to this card
-      const c = io[a].net ? { kind: 'hmi', pre: io[a].net, fixed: io[a].net, nc: false, wires: 0, net: io[a].net, alias: io[a].alias } : classifyIn(io[a].tag, io[a].desc), line = 201 + i;
+      // (step 6 Part 4f) a point can say what it is (cls): UCP-1's relay contacts, switch tops and level switches
+      const c = io[a].net ? { kind: 'hmi', pre: io[a].net, fixed: io[a].net, nc: false, wires: 0, net: io[a].net, alias: io[a].alias }
+        : io[a].cls ? Object.assign({ nc: false, wires: 2 }, io[a].cls) : classifyIn(io[a].tag, io[a].desc), line = 201 + i;
       const dev = c.fixed || (c.kind === 'ol' ? ols[olN++] || id('OL') : id(c.pre));
       if (c.kind === 'ol') count.OL = Math.max(count.OL || 0, +dev.replace(/\D/g, '') || 1);
       return Object.assign(c, { addr: a, k: +a.split('/')[1], tag: io[a].tag, desc: io[a].desc, line, wire: String(line), term: i + 1, dev });
     });
     const usedK = {};
     const O = outs.map((a, i) => {
-      const c = classifyOut(io[a].tag, io[a].desc), line = 301 + i;
+      const c = io[a].cls ? Object.assign({}, io[a].cls) : classifyOut(io[a].tag, io[a].desc), line = 301 + i;
       if (io[a].net) Object.assign(c, { net: io[a].net, alias: io[a].alias, fixed: io[a].net }); // (Part 4e) its valve is on the valve bank VB1 now
       const ld = loads.find(l => l.out === a);
       let dev = c.fixed || (ld && !ld.drive ? ld.k : null);

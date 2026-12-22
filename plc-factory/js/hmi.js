@@ -16,11 +16,15 @@
   const SF_WORDS = { 'NO 24 V': 'No 24 V', 'E-STOP': 'E-stop', 'GUARD OPEN': 'Guard open', CURTAIN: 'Curtain broken', 'SAFETY FAULT': 'Safety fault', 'TEST E-STOP': 'Test the E-stop',
     'TEST CURTAIN': 'Test the curtain', 'E-STOP CIRCUIT': 'E-stop circuit open', 'CURTAIN CIRCUIT': 'Curtain circuit open', 'SR1 IN1': 'Safety circuit open', 'SR1 IN2': 'Safety circuit open', RESET: 'Needs RESET' };
   const sfOf = m => (P.safety && P.safety.has(m) ? P.safety.status(m) : null);
+  // (step 6 Part 4f) UCP-1, the utilities panel, is not on the line: it is not on your network yet (Part 6), so the
+  // central HMI doesn't show it, and Start line / Stop line don't press anything on it
+  const onLine = m => m.kind !== 'utility';
   function state(m) {
     const s = m.sim, plc = m.plc;
     if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
     if (plc.mode === 'FAULT') return { k: 'fault', t: 'PLC faulted' };
     if (plc.mode !== 'RUN') return { k: 'prog', t: 'PLC in PROG' };
+    if (!onLine(m)) { const n = (s.active || []).length; return n ? { k: 'fault', t: n > 1 ? n + ' alarms' : 'Alarm' } : plc.out().some(Boolean) ? { k: 'run', t: 'Running' } : { k: 'idle', t: 'Standing by' }; }
     const call = P.shift && P.shift.calls && P.shift.calls.find(c => c.state === 'open' && c.f.cell === m.id);
     const red = s.lights && s.lights.length > 1 && s.lights[s.lights.length - 1];
     if (call) return { k: 'fault', t: 'Breakdown' };
@@ -63,6 +67,14 @@
     if (!view) {
       el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(G().FAC && G().save.factory ? G().save.factory.name : plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
         <div class="hm-body"><div id="hm-live"></div></div>`;
+    } else if (!onLine(view)) {
+      // UCP-1's screen: no START or STOP (the filler's run signal starts the utilities), RESET clears a latched trip
+      const m = view;
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span><button id="hm-close" class="primary">Close</button></div>
+        <div class="hm-body"><div id="hm-live"></div>
+        <div class="hm-soft"><button class="hm-reset" data-soft="reset">RESET</button>
+          <span class="sp"></span><button id="hm-ackm">Acknowledge</button><button id="hm-term">Terminal</button><button id="hm-panel">Control panel</button><button id="hm-prints">Prints</button></div>
+        <p class="hm-note">UCP-1 has no START or STOP: the filler's run signal (CR-F1) starts the utilities. RESET clears a latched trip (failed to start, dry run, valve fault) once its cause is gone. A pump's Hand-Off-Auto switch is at its starter.</p></div>`;
     } else {
       const m = view;
       el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span>${fromCentral ? '<button id="hm-back">← Plant overview</button>' : ''}<button id="hm-close" class="primary">Close</button></div>
@@ -79,13 +91,23 @@
     const box = $('#hm-live'); if (!box) return;
     let html;
     if (!view) {
-      const M = G().MACHINES, A = alarms();
+      const M = G().MACHINES.filter(onLine), off = new Set(G().MACHINES.filter(m => !onLine(m)).map(m => m.id)), A = alarms().filter(a => !off.has(a.m));
       html = `<div class="hm-line">${M.map((m, i) => { const ok = linkOk(m, true), st = ok ? state(m) : { k: 'comms', t: 'No comms' }, rows = ok ? G().readout(m).slice(0, 3) : [['Link', 'No comms']], n = A.filter(a => a.m === m.id && !a.ack).length;
         return `${i ? '<span class="hm-arrow">→</span>' : ''}<button class="hm-tile ${st.k}" data-mach="${m.id}"><span class="hm-st">${st.t}</span><b>${esc(m.short)}</b><small>${esc(m.name.replace(/^[^:]*:\s*/, ''))}</small>
           <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${n ? `<span class="hm-badge">${n} alarm${n > 1 ? 's' : ''}</span>` : ''}</button>`; }).join('')}</div>
         ${oeePanel()}<h3>Alarms</h3>${alarmTable(A)}`;
     } else if (!linkOk(view, fromCentral)) {
       html = noComms(view, fromCentral);
+    } else if (!onLine(view) && P.UTIL) {
+      const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out(), act = m.loto.power && plc.mode === 'RUN' ? (m.sim.active || []) : [];
+      const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
+      const ins = Object.keys(io).filter(a => /^I:0\//.test(a)).sort((a, b) => +a.split('/')[1] - +b.split('/')[1]), outs = Object.keys(io).filter(a => /^O:0\//.test(a)).sort((a, b) => +a.split('/')[1] - +b.split('/')[1]);
+      const grp = ([t, rows]) => `<div><h3>${esc(t)}</h3><dl class="hm-ro">${rows.map(([k, v, c]) => `<dt>${esc(k)}</dt><dd class="${c || ''}">${esc(v)}</dd>`).join('')}</dl></div>`;
+      html = `<div class="hm-mach"><div class="hm-stbig ${st.k}">${st.t}</div>${act.map(a => `<p class="hm-sf bad">${esc(a.text)}</p>`).join('')}
+        <div class="hm-cols">${(plc.mode === 'RUN' ? P.UTIL.hmiRows(m) : [['Controller', [['Mode', plc.mode === 'FAULT' ? 'Faulted' : 'PROG: nothing runs in Auto', 'bad']]]]).map(grp).join('')}
+        <div><h3>Inputs</h3>${ins.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div>
+        <div><h3>Outputs</h3>${outs.map(a => `<p class="hm-lamp ${lamp(a) ? 'on' : ''}"><i></i>${esc(io[a].tag)} <small>${a}</small></p>`).join('')}</div></div>
+        <h3>Alarm history</h3>${alarmTable(alarms().filter(a => a.m === m.id))}</div>`;
     } else {
       const m = view, st = state(m), io = m.io, plc = m.plc, out = plc.out();
       const lamp = a => { const n = +a.split('/')[1]; return a[0] === 'O' ? !!out[n] : !!plc.I[n]; };
@@ -129,7 +151,7 @@
   }
   // Start the line from the end back to the start, so each machine sees the next one ready
   function lineCmd(a) {
-    const all = G().MACHINES.slice().reverse(), M = all.filter(m => linkOk(m, true)), lost = all.filter(m => !linkOk(m, true));
+    const all = G().MACHINES.filter(onLine).reverse(), M = all.filter(m => linkOk(m, true)), lost = all.filter(m => !linkOk(m, true));
     M.forEach((m, i) => setTimeout(() => { G().press(m.id, a, true); setTimeout(() => G().press(m.id, a, false), 250); }, i * 120));
     if (lost.length) G().toast(`${a === 'start' ? 'Start' : 'Stop'} line: no comms with ${lost.map(m => m.short).reverse().join(', ')}, so ${lost.length > 1 ? 'they' : 'it'} didn't get the command.`, 'warn');
   }

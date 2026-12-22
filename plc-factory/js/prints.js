@@ -168,6 +168,43 @@
     return s;
   }
 
+  // ---------- Sheet 1 for UCP-1 (step 6 Part 4f): 120 V from LP-1, its breaker CB1 and PS1, and the interposing relays'
+  // contacts, which close each pump starter's own 120 V Auto circuit (in the starter, not in this panel) ----------
+  function utilPowerSheet(m, D) {
+    const U = P.UTIL, lp = (U && U.LP) || { ckt: 7, a: 15, awg: '12', cb: 6 }, pl = m.util || { pumps: [] };
+    let s = sheetFrame(m, 1, NS(m), 'POWER DISTRIBUTION');
+    const ground = (x, y) => L(x, y, x, y + 8) + L(x - 9, y + 8, x + 9, y + 8) + L(x - 6, y + 12, x + 6, y + 12) + L(x - 3, y + 16, x + 3, y + 16);
+    s += T(110, 62, '120 VAC  1 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, `FROM LP-1 CIRCUIT ${lp.ckt} (${lp.a} A), ${lp.awg} AWG IN CONDUIT`, { s: 10.5 });
+    s += T(120, 100, 'L1', { s: 11, a: 'middle', w: 1 }) + T(150, 100, 'N', { s: 11, a: 'middle', w: 1 }) + T(180, 100, 'PE', { s: 11, a: 'middle', w: 1 });
+    // CB1, UCP-1's own breaker on L1
+    s += L(120, 106, 120, 150) + `<path d="M120 150 q 10 12 0 24" fill="none" stroke="${INK}" stroke-width="1.6"/>` + L(120, 174, 120, 270);
+    s += T(200, 160, 'CB1', { w: 1 }) + T(200, 174, `${lp.cb} A, 1 POLE`, { s: 10.5 }) + T(200, 190, `LOCKOUT POINT: LP-1 CIRCUIT ${lp.ckt}`, { s: 10.5, c: RED, w: 1 });
+    s += L(150, 106, 150, 290) + L(180, 106, 180, 130) + ground(180, 130);
+    // the 120 V across to PS1
+    const tx = 640;
+    s += dot(120, 270) + L(120, 270, tx, 270) + dot(150, 290) + L(150, 290, tx + 24, 290) + L(tx, 270, tx, 420) + L(tx + 24, 290, tx + 24, 420);
+    s += T(tx + 34, 300, 'L1, N TO PS1', { s: 10 });
+    s += Rc(tx - 16, 420, 74, 56, { f: '#fff' }) + T(tx + 21, 442, 'PS1', { a: 'middle', w: 1 }) + T(tx + 21, 458, rat(m).psu, { a: 'middle', s: 10 });
+    s += L(tx, 476, tx, 600) + L(tx + 36, 476, tx + 36, 620) + `<g data-p="psu" class="hot">` + Rc(tx - 16, 420, 74, 56, { f: 'transparent', c: 'transparent' }) + '</g>';
+    s += T(tx - 6, 492, '+', { s: 12, w: 1, a: 'end' }) + T(tx + 42, 492, '−', { s: 12, w: 1 }) + TP(m, tx, 498, 'PS+', { mx: -8, ma: 'end' }) + TP(m, tx + 36, 498, '0V');
+    s += L(tx, 600, tx - 20, 600) + L(tx + 36, 620, tx - 20, 620) + T(tx - 24, 604, '+24V  TO 200 (SH 2), 300 (SH 3)', { s: 10.5, w: 1, a: 'end' }) + T(tx - 24, 624, '0V  (DC COM)  TO SH 2, SH 3', { s: 10.5, w: 1, a: 'end' });
+    // the interposing relays: mounted in UCP-1, a 24 V DC coil on the output card (sheet 3) and a contact wired out
+    // to the starter's Auto circuit (or the drive's run input), so its terminals carry the starter's own voltage
+    const crs = D.O.filter(d => d.kind === 'cr');
+    if (crs.length) {
+      const bx = 230, by = 340, bh = 50 + crs.length * 64;
+      s += Rc(bx - 20, by - 30, 330, bh, { d: '6 4', w: 1.2 }) + T(bx - 10, by - 12, 'IN UCP-1, CONTACTS WIRED OUT TO EACH PUMP', { s: 10, w: 1 });
+      crs.forEach((d, i) => {
+        const y = by + 30 + i * 64, p = pl.pumps.find(q => q.start === d.addr), vfd = !!(p && p.vfd), who = p ? p.id : d.tag;
+        s += L(bx, y, bx + 20, y) + contact(bx + 20, y, false) + L(bx + 60, y, bx + 80, y);
+        s += T(bx + 40, y - 16, `${d.dev} 11-14`, { s: 10.5, w: 1, a: 'middle' }) + T(bx + 90, y + 4, vfd ? `${who} DRIVE: RUN INPUT, TERMINAL 02` : `${who} STARTER: AUTO CIRCUIT`, { s: 10 });
+        s += T(bx + 90, y + 18, vfd ? 'THE DRIVE\'S OWN 24 V DC' : 'FOREIGN VOLTAGE: 120 VAC FROM ITS T1', { s: 9.5 }) + T(bx, y + 32, `COIL: ${d.addr}, LINE ${d.line} (SH 3)`, { s: 9.5 });
+      });
+    }
+    s += T(60, 690, `Lock and tag LP-1 circuit ${lp.ckt}, then test for zero energy. The relay contacts carry each starter's own 120 V: lock out the starter too.`, { s: 11, c: RED });
+    return s;
+  }
+
   // ---------- Sheet 2: inputs ----------
   function inputSheet(m, D, hl, marks) {
     let s = sheetFrame(m, 2, NS(m), 'PLC INPUTS  LOCAL SLOT 1');
@@ -483,7 +520,7 @@
     const D = devices(m), hl = hlAddr(), mk = {};
     if (sheet === 4 && !hasSF(m)) sheet = 1;
     if (sheet === 5 && !hasNet(m)) sheet = 1;
-    const body = sheet === 1 ? powerSheet(m, D) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : sheet === 5 ? netSheet(m) : outputSheet(m, D, hl, mk);
+    const body = sheet === 1 ? (m.kind === 'utility' ? utilPowerSheet(m, D) : powerSheet(m, D)) : sheet === 2 ? inputSheet(m, D, hl, mk) : sheet === 4 ? safetySheet(m, sel) : sheet === 5 ? netSheet(m) : outputSheet(m, D, hl, mk);
     sheetEl.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:${zoom * 100}%">${body}</svg>`;
     box.querySelector('.pr-t').textContent = m.short + ' prints';
     box.querySelector('.pr-tabs').innerHTML = SHEETS(m).map(([k, n], i) => `<button data-sh="${k}" aria-pressed="${sheet === k}">${i + 1}. ${n}</button>`).join('');
@@ -497,7 +534,7 @@
     if (/^ana(:\d+)?$/.test(addr)) {
       const ch = addr === 'ana' ? 0 : +addr.split(':')[1], i = Object.keys(m.io).filter(a => /^I:1\.\d+$/.test(a)).indexOf('I:1.' + ch), rg = anaRange(m, ch), dev = anaDev(rg, Math.max(0, i)), tag = (m.io['I:1.' + ch] || {}).tag || '';
       return showSide(`<h4>${dev} ${ANA_NAME[dev.slice(0, 2)] || 'transmitter'}</h4><p>Loop powered, 4-20 mA into the analog input card, ${pt('IR:' + ch)} (tag ${esc(tag)}_RAW). Range ${rg[0]} to ${rg[1]} ${esc(rg[2])}: 4 mA is ${rg[0]} ${esc(rg[2])}, 20 mA is ${rg[1]} ${esc(rg[2])}. A broken wire reads 0 mA.</p>
-        <p class="small">The PLC gets only the mA. The program scales it into ${esc(tag)} with a CPT: (${esc(tag)}_RAW - 4.0) * (${rg[1]}.0 - ${rg[0]}.0) / (20.0 - 4.0) + ${rg[0]}.0</p>${!ch && (m.id === 'c4' || m.kind === 'wrapper') ? '<button data-panel="ana">Measure it in the panel</button>' : ''}`);
+        <p class="small">The PLC gets only the mA. The program scales it into ${esc(tag)} with a CPT: (${esc(tag)}_RAW - 4.0) * (${rg[1]}.0 - ${rg[0]}.0) / (20.0 - 4.0) + ${rg[0]}.0</p>${m.kind === 'utility' ? `<button data-panel="ana:${ch}">Measure it in the panel</button>` : !ch && (m.id === 'c4' || m.kind === 'wrapper') ? '<button data-panel="ana">Measure it in the panel</button>' : ''}`);
     }
     if (addr === 'psu') return showSide(`<h4>PS1 24 V DC power supply</h4><p>Feeds every input (through F2) and every output (through F3). If it is low or dead, everything goes strange at once.</p><button data-panel="psu">Measure it in the panel</button>`);
     if (!d) return showSide('');

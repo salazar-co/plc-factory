@@ -269,6 +269,7 @@
     roof.add(body); roof.add(lens);
 
     this.buildMSB();
+    if (this.buildLP1) this.buildLP1(); // Part 4f: the lighting panel left of MSB-1 (utilhall.js)
     this.buildCompressorRoom();
     this.buildBoard();
     // Part 3: your product piping and your compressed air, when they are in service (pipehall.js, airhall.js)

@@ -13,7 +13,9 @@
 // line runs on it, a ball valve shut in the hall starves a machine, the compressor switched off, the air panel, out of service); the safety
 // circuits (the guard doors in the hall, "Make it safe": a failed and a passed bench test, in service with a SensaGuard, its prints and
 // Safety tab, out of service); your Ethernet network ("Network it", the test, in service, a cable pulled at a panel and at NC-1,
-// the HMIs, the prints, out of service). Then the player's technician
+// the HMIs, the prints, out of service); UCP-1, your utilities panel (Wire the machines offers it once the piping is in service,
+// the integrator's drawing and its test, in service, by MSB-1 in the hall with its HUD rows, its HMI with a trip and RESET, its
+// panel, prints and terminal, the central HMI without it, out of service). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -26,7 +28,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -1562,6 +1564,143 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  net        "Network it": empty, the makers' setup, an address typed, set up for an Apprentice, the test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service; VB1 out faulted the filler (the key switch, the HMI, Code 23 going to RUN), back in and RUN; the HMI and central HMI cables; NC-1; the prints; out of service; the safety planner after the sump planner${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // UCP-1, your utilities panel (step 6 Part 4f): with the product piping, the air and the sump in service, Wire the machines
+  // offers it after the seven machines; the integrator's drawing, its test (the I/O checkout and the bench run), in service;
+  // by MSB-1 in the hall (the HUD), its HMI (no START or STOP, a trip, RESET), its panel, prints and terminal; the central HMI
+  // leaves it out; out of service again
+  if (part('util')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    // the product piping, the air and the sump in service, the way the Node checks put them in (the game reloads)
+    await step('utilities in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory;
+        for (const M of [PLCF.PIPE, PLCF.AIR, PLCF.SUMP]) { const c = M.ctxOf(f), s = M.suggest(c); M.setDraft(f, s); M.saveTest(f, M.commission(s, c)); M.install(f, c); }
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+    });
+    const S = () => p.evaluate(() => { const s = PLCF.panelPlan.state(); return { open: PLCF.panelPlan.isOpen(), type: s.type, status: document.querySelector('#cp-status').textContent, opts: [...document.querySelectorAll('#cp-mach option')].map(o => o.textContent),
+      side: document.querySelector('#cp-side').textContent.replace(/\s+/g, ' '), last: s.last ? { pass: s.last.pass, bad: s.last.runs.map(r => r.lines.filter(l => !l.pass).map(l => l.text)).concat(s.last.checkout.rows.filter(x => x.ok === false).map(x => x.text)) } : null }; });
+    let s0 = null, sug = null, passed = null;
+    await step('wire UCP-1', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-wire'); await p.waitForTimeout(500);
+      await p.selectOption('#cp-mach', 'utilities'); await p.waitForTimeout(500);
+      s0 = await S(); await p.screenshot({ path: path.join(OUT, 'util-empty.png') });
+      await p.click('#cp-start'); await p.waitForTimeout(400); sug = await S();
+      await p.click('#cp-test');
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.panelPlan.state().testing)) break; }
+      await p.waitForTimeout(400); passed = await S();
+      await p.screenshot({ path: path.join(OUT, 'util-passed.png') });
+      await p.click('[data-view="table"]'); await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'util-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.click('[data-view="panel"]'); await p.waitForTimeout(300);
+    });
+    if (!s0 || !s0.open || s0.type !== 'utilities' || s0.opts[7] !== '8. Utilities panel UCP-1' || !/the integrator drew it/.test(s0.side) || !/Start from the integrator's drawing/.test(s0.side) || !/checks? to fix/.test(s0.status)) notes.push('the planner on UCP-1: ' + JSON.stringify(s0 && { type: s0.type, opts: s0.opts.slice(6), status: s0.status }));
+    if (!sug || !/Ready to test/.test(sug.status)) notes.push('the integrator\'s drawing: ' + (sug && sug.status));
+    if (!passed || !passed.last || !passed.last.pass || !/Passed its test/.test(passed.status) || !/Bench run with the integrator's program/.test(passed.side) || !/P-101 started/.test(passed.side)) notes.push('the test: ' + JSON.stringify(passed && passed.last));
+    const seen = new Set();
+    await step('put UCP-1 in service', async () => {
+      await p.click('#cp-install');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); try { for (const t of await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent))) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /UCP-1 runs the utilities now/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    if (![...seen].some(t => /UCP-1 runs the utilities now: P-101 starts in Auto with the filler/.test(t))) notes.push('no toast after Put it in service: ' + [...seen].join(' | '));
+    let live = null;
+    await step('UCP-1 on the line', async () => {
+      live = await p.evaluate(() => { const g = PLCF.game, u = g.MACHINES.find(m => m.kind === 'utility'); return { ids: g.MACHINES.map(m => m.id).join(), panel: !!(u && u.panel), view: !!(u && g.scene.views.find(v => v.m === u)), row: (PLCF.FACTORY.readout(g.save.factory).find(r => r[0] === 'Utilities panel UCP-1') || [])[1] }; });
+      // walk up to it by MSB-1: the HUD shows UCP-1
+      await p.evaluate(() => { const g = PLCF.game; g.setMode('walk'); Object.assign(g.scene.player, { x: -0.2, z: -3.4, yaw: 0.3, pitch: -0.12 }); }); await p.waitForTimeout(1500);
+      live.hud = await p.evaluate(() => ({ name: document.querySelector('#ro-name').textContent, ro: document.querySelector('#ro').textContent }));
+      await p.screenshot({ path: path.join(OUT, 'util-hall.png') });
+      // the line from the central HMI (UCP-1 is not one of its tiles); the pump runs on UCP-1
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      live.tiles = await p.evaluate(() => document.querySelectorAll('#hmi .hm-tile').length);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(1000);
+      await p.evaluate(() => PLCF.hmi.close());
+      live.run = await p.evaluate(() => {
+        const g = PLCF.game, u = g.MACHINES.find(m => m.kind === 'utility'), F = PLCF.faults, M = g.MACHINES;
+        for (let i = 0; i < 1500; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(F.elecAI(m, PLCF.lx.ai(m.sim))); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        return { pump: !!u.line.product.st.run['P-101'], start: !!u.plc.out()[0] };
+      });
+      // its HMI: Running, RESET but no START or STOP
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(600);
+      live.hmi = await p.evaluate(() => ({ st: document.querySelector('#hmi .hm-stbig').textContent, start: !!document.querySelector('#hmi [data-soft="start"]'), reset: !!document.querySelector('#hmi [data-soft="reset"]'), text: document.querySelector('#hmi .hm-body').textContent.replace(/\s+/g, ' ') }));
+      await p.screenshot({ path: path.join(OUT, 'util-hmi.png') });
+      // P-101's starter doesn't answer: the alarm on the HMI; fixed, RESET on the HMI runs it again
+      await p.evaluate(() => { PLCF.game.MACHINES.find(m => m.kind === 'utility').line.product.tripped['P-101'] = true; });
+      for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => PLCF.game.MACHINES.find(m => m.kind === 'utility').sim.active.length > 0)) break; }
+      await p.waitForTimeout(600);
+      live.trip = await p.evaluate(() => ({ st: document.querySelector('#hmi .hm-stbig').textContent, al: [...document.querySelectorAll('#hmi .hm-sf.bad')].map(e => e.textContent).join(' | ') }));
+      await p.screenshot({ path: path.join(OUT, 'util-hmi-trip.png') });
+      await p.evaluate(() => { PLCF.game.MACHINES.find(m => m.kind === 'utility').line.product.tripped['P-101'] = false; document.querySelector('#hmi [data-soft="reset"]').click(); });
+      for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !!PLCF.game.MACHINES.find(m => m.kind === 'utility').line.product.st.run['P-101'])) break; }
+      live.reset = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'); return { run: !!u.line.product.st.run['P-101'], fts: !!u.plc.read(u.util.pumps[0].fts.bit) }; });
+      await p.evaluate(() => PLCF.hmi.close());
+      // its panel, its prints, its terminal
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(500);
+      live.cab = await p.evaluate(() => ({ tabs: [...document.querySelectorAll('#cabview [data-a^="view:"]')].map(b => b.dataset.a).join(), art: !!document.querySelector('#cabview .cv-art svg'), if8: /Slot 3 5069-IF8/.test(document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' ')) }));
+      // tap the third transmitter's row on the analog card: the meter side shows its loop current
+      await p.evaluate(() => { const r = document.querySelector('#cabview [data-p="ana:2"]'); if (r) r.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }); await p.waitForTimeout(300);
+      live.cabAna = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'util-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'psu')); await p.waitForTimeout(500);
+      live.sheet1 = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'util-prints.png') });
+      await p.evaluate(() => document.querySelector('#prints [data-sh="3"]').click()); await p.waitForTimeout(300);
+      live.sheet3 = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.prints.close());
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(800);
+      live.term = await p.evaluate(() => !!document.querySelector('[data-wo="WO-U1"]'));
+      await p.screenshot({ path: path.join(OUT, 'util-terminal.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+      // the pipe planner's note names UCP-1
+      await p.evaluate(() => PLCF.pipePlan.open()); await p.waitForTimeout(500);
+      live.pipeHelp = await p.evaluate(() => [...document.querySelectorAll('#ppln .help')].map(e => e.textContent).find(t => /UCP-1/.test(t)) || '');
+      await p.evaluate(() => PLCF.pipePlan.close());
+    });
+    if (!live || !/,u1$/.test(live.ids) || !live.panel || !live.view || live.row !== 'In service: UCP-1 runs the pump and valves') notes.push('in service: ' + JSON.stringify(live && { ids: live.ids, panel: live.panel, view: live.view, row: live.row }));
+    if (live && (!live.hud || live.hud.name !== 'UCP-1 utilities control panel' || !/P-101/.test(live.hud.ro))) notes.push('the HUD by UCP-1: ' + JSON.stringify(live.hud));
+    if (live && live.tiles !== 7) notes.push('the central HMI has ' + live.tiles + ' tiles');
+    if (live && (!live.run || !live.run.pump || !live.run.start)) notes.push('the pump on UCP-1: ' + JSON.stringify(live.run));
+    if (live && (!live.hmi || live.hmi.st !== 'Running' || live.hmi.start || !live.hmi.reset || !/Product system/.test(live.hmi.text) || !/LT-101/.test(live.hmi.text))) notes.push('UCP-1\'s HMI: ' + JSON.stringify(live.hmi && { st: live.hmi.st, start: live.hmi.start, reset: live.hmi.reset }));
+    if (live && (!live.trip || !/Alarm/.test(live.trip.st) || !/P-101 failed to start/.test(live.trip.al))) notes.push('the trip on the HMI: ' + JSON.stringify(live.trip));
+    if (live && (!live.reset || !live.reset.run || live.reset.fts)) notes.push('RESET on the HMI: ' + JSON.stringify(live.reset));
+    if (live && (!live.cab || live.cab.tabs || !live.cab.art || !live.cab.if8)) notes.push('UCP-1\'s panel: ' + JSON.stringify(live.cab));
+    if (live && !(/\d+\.\d\d mA ?Local:3:I\.Ch02 \w+_RAW, analog input/.test(live.cabAna || '') && /Value the program should get/.test(live.cabAna || ''))) notes.push('UCP-1\'s analog card: ' + (live.cabAna || '').slice(0, 300));
+    if (live && (!/FROM LP-1 CIRCUIT 7/.test(live.sheet1 || '') || !/CR-101 11-14/.test(live.sheet1 || '') || !/CR-101/.test(live.sheet3 || ''))) notes.push('the prints: ' + (live.sheet1 || '').slice(0, 200));
+    if (live && !live.term) notes.push('no WO-U1 in UCP-1\'s terminal');
+    if (live && !/UCP-1, the utilities panel by MSB-1, runs the pump/.test(live.pipeHelp || '')) notes.push('the pipe planner\'s note: ' + live.pipeHelp);
+    let after = null;
+    await step('take UCP-1 out of service', async () => {
+      await p.evaluate(() => PLCF.panelPlan.open('utilities')); await p.waitForTimeout(400);
+      await p.evaluate(() => { document.querySelector('#cp-uninst').click(); document.querySelector('#cp-uninst').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && !PLCF.game.MACHINES.some(x => x.kind === 'utility')))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(600);
+      after = await p.evaluate(() => ({ u: PLCF.game.MACHINES.some(x => x.kind === 'utility'), row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Utilities panel UCP-1') || [])[1] }));
+    });
+    if (!after || after.u || !/^Planned, not in service yet/.test(after.row || '')) notes.push('after taking it out of service: ' + JSON.stringify(after));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  util       UCP-1: offered once the piping is in service, the integrator's drawing, the test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service; by MSB-1 with the HUD; not on the central HMI; the pump runs on it; its HMI (no START), a trip and RESET; its panel, prints and terminal; the pipe planner's note; out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

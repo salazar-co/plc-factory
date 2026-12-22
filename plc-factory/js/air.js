@@ -94,7 +94,7 @@
     pi: { tag: 'PI', cat: 'instr', reads: 'p', name: 'Pressure gauge', price: 35,
       teaches: 'Shows the pressure here. A gauge at the far end of the header shows how much the header loses.' },
     pt: { tag: 'PT', cat: 'instr', reads: 'p', name: 'Pressure transmitter, 4-20 mA', price: 420,
-      teaches: 'Sends the header pressure to the PLC (you wire it in Part 4): a low-air alarm on the HMI.' },
+      teaches: 'Sends the header pressure on 4-20 mA to UCP-1, the utilities panel (Wire the machines): a low-air alarm on its HMI before the machines run short.' },
     psl: { tag: 'PSL', cat: 'instr', reads: 'p', name: 'Low-pressure switch', price: 140,
       teaches: 'Opens when the pressure falls below its setting: a machine\'s "air OK" input.' },
     ft: { tag: 'FT', cat: 'inline', meter: true, reads: 'q', name: 'Thermal mass flow meter', dp: 0.02, at: 30, price: 1450,
