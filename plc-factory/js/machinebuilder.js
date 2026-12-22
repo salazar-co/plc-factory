@@ -23,6 +23,11 @@
   const CU = { w: 0.9, y0: -0.44, y1: 0.1 };        // the close-up: 0.9 m wide, from 44 cm above the belt to 10 cm below
   const OV = [-0.3, -1.08, 5.6, 1.45];              // the whole machine: the frame and the lower part of the head
   const apprentice = () => { const p = P.profiles && P.profiles.current(); return !p || p.diff === 'apprentice'; };
+  // (Part 6d) the monoblock has two heads: 1 the fill valve (head.x), 2 the chuck (head.x2, at least gap2 past the valve)
+  const hxOf = h => (h === 2 ? B.head.x2 : B.head.x);
+  const hRange = h => { const H = MK.headOf(B); return h === 2 ? [Math.max(H.min2, B.head.x + H.gap2), H.max2] : [H.min, H.x2 !== undefined ? Math.min(H.max, B.head.x2 - H.gap2) : H.max]; };
+  function setHx(h, v) { const [lo, hi] = hRange(h), x = Math.round(Math.max(lo, Math.min(hi, v)) * 1000) / 1000; if (h === 2) B.head.x2 = x; else B.head.x = x; }
+  const selH = () => (sel && sel.k === 'head' ? sel.h || 1 : 0);
 
   // ---------- Open and close ----------
   function open(type) {
@@ -62,7 +67,21 @@
   // the head, drawn at its working point hx; o: the machine's outputs (and moving parts) during a replay
   function headSVG(hx, o) {
     const on = k => !!(o && o.o & (1 << k)), H = MK.headOf(B), BT = root.PLCF.BOTTLE;
-    let s = `<g class="mb-head${sel && sel.k === 'head' ? ' sel' : ''}"${H.fixed ? '' : ' data-head="1"'}>`;
+    let s = `<g class="mb-head${selH() === 1 ? ' sel' : ''}"${H.fixed ? '' : ' data-head="1"'}>`;
+    if (T === 'fillcap') {
+      // (Part 6d) the monoblock: the fill valve over its scale at hx (output 1), the chuck and cap chute at hx2 (output 2)
+      const cx = B.head.x2;
+      s += R(hx - 0.05, -1.585, 0.1, 1.57, 'mb-hdp') + R(hx - 0.36, -2.24, 0.72, 0.6, 'mb-hd') + R(hx - 0.06, -1.6, 0.12, 0.05, 'mb-hdp');
+      s += `<path d="M${n4(hx - 0.05)} -0.59 L${n4(hx + 0.05)} -0.59 L${n4(hx + 0.03)} -0.34 L${n4(hx - 0.03)} -0.34 z" class="mb-hd"/>`;
+      if (on(1)) s += R(hx - 0.008, -0.34, 0.016, 0.2, 'mb-stream');
+      s += R(hx - 0.15, 0.0, 0.3, 0.02, 'mb-scale') + Ln(hx, -0.7, hx, 0.01, 'mb-hx') + Tx(hx, -0.72, H.point, 'mb-hl', ' text-anchor="middle"') + R(hx - 0.03, -0.006, 0.06, 0.012, 'mb-win') + R(hx - 0.12, -0.95, 0.24, 0.6, 'mb-hit');
+      s += `</g><g class="mb-head${selH() === 2 ? ' sel' : ''}" data-head="2">`;
+      s += R(cx - 0.05, -1.5, 0.1, 1.485, 'mb-hdp') + R(cx - 0.06, -1.53, 0.5, 0.05, 'mb-hdp');
+      const dn = on(2) ? 0.09 : 0; s += R(cx - 0.07, -0.635 + dn, 0.14, 0.2, 'mb-hdc');
+      s += `<path d="M${n4(cx - 1.05)} -1.35 L${n4(cx - 0.55)} -1.35 L${n4(cx - 0.65)} -1.0 L${n4(cx - 0.95)} -1.0 z" class="mb-hd"/>` + Ln(cx - 0.7, -1.0, cx - 0.1, -0.66, 'mb-chute');
+      s += Ln(cx, -0.7, cx, 0.01, 'mb-hx') + Tx(cx, -0.72, H.point2, 'mb-hl', ' text-anchor="middle"') + R(cx - 0.03, -0.006, 0.06, 0.012, 'mb-win') + R(cx - 0.12, -0.95, 0.24, 0.6, 'mb-hit');
+      return s + '</g>';
+    }
     if (T === 'unscrambler') {
       s += R(hx - 0.25, -1.285, 1.3, 0.9, 'mb-hd') + Tx(hx + 0.4, -0.85, 'Bottle hopper', 'mb-hl', ' text-anchor="middle"');
       s += R(hx - 0.45, -0.2, 0.9, 0.1, 'mb-hd2') + `<path d="M${n4(hx)} -0.08 l-0.03 -0.05 h0.06 z" class="mb-mark"/>`;
@@ -217,12 +236,13 @@
     }
     const d = sel && sel.k === 'dev' ? B.dev.find(x => x.id === sel.id) : null;
     if (!d || !MK.DEVS[d.kind].sense) return s;
-    if ((T === 'filler' || T === 'capper') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
+    if ((T === 'filler' || T === 'capper' || T === 'fillcap') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
+      const hx = d.job === 'PE_CAP' && T === 'fillcap' ? B.head.x2 : B.head.x, full = T === 'capper' || d.job === 'PE_CAP';
       sizes.forEach((sz, i) => {
-        const c = MK.stopAt(d, sz), off = c - B.head.x, ok = Math.abs(off) <= 0.025;
-        s += bottleSVG(c, sz, T === 'capper' ? 1 : 0, 0, 'ghost stop' + (ok ? ' ok' : ' no'));
+        const c = MK.stopAt(d, sz), off = c - hx, ok = Math.abs(off) <= 0.025;
+        s += bottleSVG(c, sz, full ? 1 : 0, 0, 'ghost stop' + (ok ? ' ok' : ' no'));
         const y = 0.045 + i * 0.03;
-        s += Ln(B.head.x, y, c, y, 'mb-dim' + (ok ? ' ok' : ' no')) + Tx((B.head.x + c) / 2, y - 0.006, `${MK.SZ[sz]} stops ${MK.cm(off)} ${off < 0 ? 'before' : 'past'}`, 'mb-dimt' + (ok ? ' ok' : ' no'), ' text-anchor="middle"');
+        s += Ln(hx, y, c, y, 'mb-dim' + (ok ? ' ok' : ' no')) + Tx((hx + c) / 2, y - 0.006, `${MK.SZ[sz]} stops ${MK.cm(off)} ${off < 0 ? 'before' : 'past'}`, 'mb-dimt' + (ok ? ' ok' : ' no'), ' text-anchor="middle"');
       });
     } else if (T !== 'casepacker') {
       sizes.forEach((sz, i) => { s += bottleSVG(d.x + (i ? 0.1 : -0.1), sz, T === 'capper' || T === 'blabeler' ? 1 : 0, T === 'blabeler' ? 3 : 0, 'ghost'); });
@@ -247,7 +267,7 @@
   function cuCentre() {
     const d = sel && sel.k === 'dev' ? B.dev.find(x => x.id === sel.id) : null;
     if (drag && drag.cx !== undefined) return drag.cx;  // keep the close-up still while you drag in it
-    return d ? d.x : B.head.x;
+    return d ? d.x : selH() === 2 ? B.head.x2 : B.head.x;
   }
 
   // ---------- The side panel ----------
@@ -281,7 +301,15 @@
   const modelName = h => h.short || (T === 'filler' ? '1 valve' : T === 'capper' ? '1 chuck' : h.name);
   function headCard(open) {
     const H = MK.headOf(B), ML = MK.MODELS[T];
+    if (!open && H.x2 !== undefined) return `<div class="mb-headline"><span><b>Heads:</b> ${esc(H.point)} at ${MK.fmtM(B.head.x)}, ${esc(H.point2)} at ${MK.fmtM(B.head.x2)}</span><button data-sel-head="1">Move them</button></div>`;
     if (!open) return `<div class="mb-headline"><span><b>Head:</b> ${esc(H.name)}, ${esc(H.point)} at ${MK.fmtM(B.head.x)}</span>${H.fixed ? '' : `<button data-sel-head="1">${ML.length > 1 ? 'Move or change it' : 'Move it'}</button>`}</div>`;
+    if (H.x2 !== undefined) {
+      // (Part 6d) the monoblock: each head on its own
+      const one = (h, pnt) => { const [lo, hi] = hRange(h); return `<p>${esc(pnt.replace(/^./, c => c.toUpperCase()))} at <b>${MK.fmtM(hxOf(h))}</b> (it can go from ${MK.fmtM(lo)} to ${MK.fmtM(hi)}).</p>
+        <div class="fp-row"><button data-hmv="-0.05" data-h="${h}" aria-label="Move the ${pnt} back 5 cm">◀ 5 cm</button><button data-hmv="-0.01" data-h="${h}" aria-label="Move the ${pnt} back 1 cm">◀ 1 cm</button><button data-hmv="0.01" data-h="${h}" aria-label="Move the ${pnt} on 1 cm">1 cm ▶</button><button data-hmv="0.05" data-h="${h}" aria-label="Move the ${pnt} on 5 cm">5 cm ▶</button></div>`; };
+      return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p><p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p>
+        ${one(1, H.point)}${one(2, H.point2)}<p class="mb-small">The chuck stays at least ${Math.round(H.gap2 * 100)} cm past the fill valve, so a bottle is never under both. Moving a head does not move your parts with it.</p></div>`;
+    }
     const models = ML.length < 2 ? '' : `<p class="mb-lab">Model</p><div class="fp-row mb-chips">${ML.map(h => `<button data-model="${h.id}" aria-pressed="${h === H}">${esc(modelName(h))} · ${money(h.price)}</button>`).join('')}</div>
       <p class="mb-small">A new model keeps your parts where they are; jobs it doesn't have go spare. "Start from the machine maker's drawing" lays the parts out for it.</p>`;
     return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p>${models}<p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p>
@@ -365,7 +393,7 @@
     });
   }
   function nudge(dx, dh) {
-    if (sel && sel.k === 'head') { const H = MK.headOf(B); if (H.fixed) return; edit(() => { B.head.x = Math.round(Math.max(H.min, Math.min(H.max, B.head.x + dx)) * 1000) / 1000; }); return; }
+    if (sel && sel.k === 'head') { const H = MK.headOf(B); if (H.fixed) return; const h = selH(); edit(() => { setHx(h, hxOf(h) + dx); }); return; }
     const d = dev(); if (!d) return;
     edit(() => { d.x = Math.round(Math.max(MK.X0, Math.min(MK.X1, d.x + dx)) * 1000) / 1000; if (MK.DEVS[d.kind].sense && dh) d.h = Math.round(Math.max(MK.HMIN, Math.min(MK.HMAX, d.h + dh)) * 1000) / 1000; });
   }
@@ -436,7 +464,7 @@
   }
   // the machine maker's program goes into the machine's PLC (what was there is kept in save.m[id].prev)
   function setProgram(prog) {
-    const g = G(), c = cat().find(x => x.type === T), id = 'f' + (c.i + 1), sm = g.save.m = g.save.m || {}, s = sm[id] || (sm[id] = {});
+    const g = G(), c = cat().find(x => x.type === T), id = F.idOf(T), sm = g.save.m = g.save.m || {}, s = sm[id] || (sm[id] = {});
     if (s.plcProg) s.prev = { draft: s.draft, plcProg: s.plcProg };
     s.draft = clone(prog); s.plcProg = clone(prog); s.sfMig = 1; s.lxMig = 1;
   }
@@ -463,7 +491,7 @@
         if (!g) { if (svg.id === 'mb-ov' && sel && !play) { sel = null; update(); } return; }
         if (play) { stopPlay(); }
         const w = toLocal(svg, e);
-        if (g.dataset.head) { sel = { k: 'head' }; drag = { head: true, dx: w[0] - B.head.x, id: e.pointerId, moved: false }; }
+        if (g.dataset.head) { const h = +g.dataset.head || 1; sel = { k: 'head', h }; drag = { head: h, dx: w[0] - hxOf(h), id: e.pointerId, moved: false }; }
         else { const d = B.dev.find(x => x.id === +g.dataset.dev); if (!d) return; sel = { k: 'dev', id: d.id }; drag = { dev: d.id, dx: w[0] - d.x, dh: -w[1] - d.h, id: e.pointerId, moved: false }; }
         if (svg.id === 'mb-cu') drag.cx = cuCentre();
         svg.setPointerCapture(e.pointerId); e.preventDefault(); update();
@@ -471,7 +499,7 @@
       svg.addEventListener('pointermove', e => {
         if (!drag || e.pointerId !== drag.id) return;
         const w = toLocal(svg, e), snap = v => Math.round(v * 200) / 200;
-        if (drag.head) { const H = MK.headOf(B); const nx = Math.max(H.min, Math.min(H.max, snap(w[0] - drag.dx))); if (nx === B.head.x) return; B.head.x = nx; }
+        if (drag.head) { const was = hxOf(drag.head); setHx(drag.head, snap(w[0] - drag.dx)); if (hxOf(drag.head) === was) return; }
         else {
           const d = B.dev.find(x => x.id === drag.dev); if (!d) return;
           const nx = Math.max(MK.X0, Math.min(MK.X1, snap(w[0] - drag.dx))), nh = MK.DEVS[d.kind].sense ? Math.max(MK.HMIN, Math.min(MK.HMAX, snap(-w[1] - drag.dh))) : d.h;
@@ -489,7 +517,7 @@
     s.querySelectorAll('[data-job]').forEach(b => b.onclick = () => setJob(b.dataset.job));
     s.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => nudge(+b.dataset.mv, 0));
     s.querySelectorAll('[data-up]').forEach(b => b.onclick = () => nudge(0, +b.dataset.up));
-    s.querySelectorAll('[data-hmv]').forEach(b => b.onclick = () => nudge(+b.dataset.hmv, 0));
+    s.querySelectorAll('[data-hmv]').forEach(b => b.onclick = () => { if (b.dataset.h) sel = { k: 'head', h: +b.dataset.h }; nudge(+b.dataset.hmv, 0); });
     s.querySelectorAll('[data-sel-head]').forEach(b => b.onclick = () => { if (play) stopPlay(); sel = { k: 'head' }; update(); });
     s.querySelectorAll('[data-swap]').forEach(b => b.onclick = () => { const d = dev(); if (d) edit(() => { d.kind = b.dataset.swap; }); });
     s.querySelectorAll('[data-watch]').forEach(b => b.onclick = () => startPlay(+b.dataset.watch));

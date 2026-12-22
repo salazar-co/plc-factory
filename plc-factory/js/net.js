@@ -103,6 +103,8 @@
 
   // ---------- What is on the network: your machines, their drives, VB1 and RIO1 ----------
   function fillerN(f) { const M = MK(), b = f && f.installed && f.installed.filler, H = M && b ? M.headOf(b) : null; return H && H.n ? H.n : 1; }
+  // (Part 6d) VB1's valves: the filler's (one, or an inline head's), or the filler-capper monoblock's fill valve
+  const vbOf = (f, t) => (t === 'fillcap' ? vbPoints(1) : vbPoints(fillerN(f)));
   function ctxOf(f) {
     const F = FAC(), B = BT(); if (!F || !B || !f || !f.layout) return null;
     const v = F.validate(f, f.layout); if (!v.ok || !v.plan) return null;
@@ -113,7 +115,7 @@
       // your 480 V side's drives, numbered the way it numbers them (pwr.js attach)
       if (pw) for (const ld of ['M1', 'M2']) { const b = pw.sys.br[t + ':' + ld]; if (b && b.st === 'vfd') drives.push({ id: 'VFD' + (drives.length + 1), load: ld, vfd: b.vfd }); }
       mach.push({ t, i, name: c.name, x, z, len: Math.ceil(Math.abs(x - nc.x) + Math.abs(z - nc.z) + SLACK), drives,
-        vb: t === 'filler' ? vbPoints(fillerN(f)) : null, rio: t === 'palletizer' ? RIO_POINTS : null });
+        vb: BT().fills(t) ? vbOf(f, t) : null, rio: t === 'palletizer' ? RIO_POINTS : null });
     });
     // (step 6 Part 6c) UCP-1, the utilities panel, once it is in service (Part 4f): one more controller on the line
     // network, so the central HMI can show it; its door HMI is on its A2, as a machine's is
@@ -138,7 +140,7 @@
   //   { v: 1, line: { sw, hmi: { how, ip, to: { [type]: ip } } },
   //     m: { [type]: { mode: 'dual' | 'linear', a1, a2, sw, hmi: { how, ip, to }, dev: { VFD1: { how, ip, tree }, VB1: { how, ip, tree, sw, mf, fs }, RIO1: { how, ip, tree, sw, mf } } } } }
   const pick = (v, ok, d) => (ok.includes(v) ? v : d === undefined ? null : d);
-  const TYPES = () => (BT() ? BT().TYPES.concat(P.UTIL ? [P.UTIL.TYPE] : []) : []); // (6c) UCP-1 has its own entry
+  const TYPES = () => (BT() ? BT().KINDS.concat(P.UTIL ? [P.UTIL.TYPE] : []) : []); // (6c) UCP-1 has its own entry
   function normHmi(h, line) {
     h = h && typeof h === 'object' ? h : {};
     const o = { how: pick(h.how, ['static', 'dhcp']), ip: normIp(h.ip) };
@@ -427,7 +429,7 @@
   function pullBench(f, t, d) {
     const M = MK(); if (!M || !M.benchRun) return null;
     const b = (f.installed && f.installed[t]) || M.makerBuild(t); if (!b) return null;
-    const vb = t === 'filler' ? vbPoints(fillerN(f)) : null, size = f.size === '500' ? 500 : 1000, mid = vb ? 'VB1' : 'RIO1';
+    const vb = BT().fills(t) ? vbOf(f, t) : null, size = f.size === '500' ? 500 : 1000, mid = vb ? 'VB1' : 'RIO1';
     const PR = P.PROGS, prog = PR && PR.inService && PR.inService(f, t) ? f.progs[t].prog : null;
     const io = M.ioFor(b), redK = Object.keys(io).filter(a => io[a].tag === 'LT_RED').map(a => +a.split('/')[1])[0];
     // (Part 5d) your program in service runs the drives your 480 V side puts on EtherNet/IP: they run on the bench too
@@ -475,9 +477,9 @@
   }
   // What the filler or palletizer did after the pull, in words, from a bench run
   function benchWords(t, r) {
-    if (!r || r.none) return t === 'filler' ? 'it ran on without its valves' : 'it ran on with frozen eyes';
+    if (!r || r.none) return BT().fills(t) ? 'it ran on without its valves' : 'it ran on with frozen eyes';
     const out = [];
-    if (t === 'filler') {
+    if (BT().fills(t)) {
       if (r.over > 50) out.push(`VB1 held a fill valve open and ${kg(r.over)} kg of drink went over the top${r.faulted ? ` of the bottle under it in ${Math.round(r.after)} s (a HOLD output stays as it was, whatever the controller does)` : ''}`);
       if (r.spilled > 50) out.push(`with no bottle under it, ${kg(r.spilled)} kg went on the floor`);
       if (r.overfilled > 0) out.push(`${r.overfilled} bottle${r.overfilled > 1 ? 's' : ''} went out overfilled`);
@@ -495,7 +497,7 @@
     if (!r || r.none || r.faulted || r.conv || !r.red) return false;
     // the palletizer: a pick already under way in the 100 ms before the connection timed out may finish (its eyes were
     // still right then); nothing after that, and nothing on the floor
-    return t === 'filler' ? !r.fill && r.over <= 50 && r.spilled <= 50 && !r.overfilled && !r.short : r.placed <= 1 && r.picks <= 1 && !r.dropped;
+    return BT().fills(t) ? !r.fill && r.over <= 50 && r.spilled <= 50 && !r.overfilled && !r.short : r.placed <= 1 && r.picks <= 1 && !r.dropped;
   }
   const NO_GSV = (r, id) => (r && r.prog ? `. Your own program doesn't stop it either: read ${id} with a GSV in it (its work order, Your own program), or check "Major fault on controller if the connection fails"`
     : '. With the maker\'s program as it is, only "Major fault on controller if the connection fails" stops it');
@@ -669,7 +671,7 @@
     if (line) line.net = live ? { sw: live.sys.line.sw, hmi: live.sys.line.hmi, cut: {} } : null;
     for (const m of M) {
       m.net = null; m.drv = null;
-      if (!live || !BT() || !(BT().TYPES.includes(m.st) || m.kind === 'utility')) { attachLone(m); continue; }
+      if (!live || !BT() || !(BT().KINDS.includes(m.st) || m.kind === 'utility')) { attachLone(m); continue; }
       const cm = machOf(live.ctx, m.st), x = live.sys.m[m.st]; if (!cm || !x) { attachLone(m); continue; }
       const n = m.net = { t: m.st, name: cm.name, mode: x.mode, a1: x.a1, a2: x.mode === 'linear' ? null : x.a2, sw: x.sw, direct: !x.sw || x.sw === 'none', hmi: x.hmi,
         devs: devsOf(cm), dev: {}, cut: {}, conn: {}, held: null, frozen: null, line, len: cm.len };

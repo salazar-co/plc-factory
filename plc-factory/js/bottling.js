@@ -12,7 +12,14 @@
   const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
   const B = { L: 0.09, GAP: 0.03, PITCH: 0.25, TARE: 25, FLOW: 1000, V: 0.8, TOL: 0.03, CASE: 6, IDEAL_S: 11, HOPPER: 600, CAPS: 600, LABELS: 800, CASES: 80 };
   const TYPES = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer'];
-  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer' };
+  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer', fillcap: 'Filler-capper' };
+  // (step 6 Part 6d) your factory can fill and cap on one machine, the filler-capper monoblock: KINDS is every bottling
+  // machine type (the save keys), NUM the number in each machine's id (f1..f7, the monoblock f8: an id never changes type)
+  const KINDS = TYPES.concat(['fillcap']);
+  const NUM = { unscrambler: 1, rinser: 2, filler: 3, capper: 4, blabeler: 5, casepacker: 6, palletizer: 7, fillcap: 8 };
+  const fills = t => t === 'filler' || t === 'fillcap', caps = t => t === 'capper' || t === 'fillcap';
+  // the monoblock's two heads on its 5 m frame: the fill valve and the capping chuck
+  const FC = { F: 1.6, C: 3.3 };
 
   // ---------- I/O maps ----------
   const IO = {
@@ -22,7 +29,13 @@
     capper: { 'I:0/2': { tag: 'PE_CAP', desc: 'Photo-eye under the capping head, ON when a bottle is in place' }, 'I:0/3': { tag: 'CAP_OK', desc: 'Cap chute sensor, ON while there are caps' }, 'I:0/4': { tag: 'TORQUE_OK', desc: 'Chuck clutch switch, ON when the cap is screwed down tight' }, 'O:0/1': { tag: 'CHUCK', desc: 'Capping chuck: picks a cap and screws it on' }, 'B3:0/1': { tag: 'CAPPED', desc: 'This bottle is done' } },
     blabeler: { 'I:0/2': { tag: 'PE_CAM', desc: 'Camera trigger: ON when a bottle is in front of the inspection camera' }, 'I:0/3': { tag: 'BAD', desc: 'Camera result: ON when the bottle in front of it is bad (fill level, cap or label)' }, 'I:0/4': { tag: 'SCREW_PULSE', desc: 'Prox on the timing screw: one pulse per bottle pocket (0.25 m of travel)' }, 'O:0/1': { tag: 'REJECT', desc: 'Reject pusher valve' }, 'B3:1/0': { tag: 'SR0', desc: 'Shift register bit 0: the bottle at the camera' } },
     casepacker: { 'I:0/2': { tag: 'PE_COUNT', desc: 'Photo-eye after the bottle gate: ON while a bottle passes' }, 'I:0/3': { tag: 'PACKED', desc: 'Robot signal: ON for a moment when it has put 6 bottles in a case' }, 'I:0/4': { tag: 'CASES_OK', desc: 'Case magazine sensor, ON while there are cases' }, 'I:0/5': { tag: 'ZONE_FULL', desc: 'Photo-eye in the pick zone, ON when bottles are queued up to it' }, 'O:0/1': { tag: 'PACK', desc: 'Pick request to the packing robot' }, 'O:0/2': { tag: 'GATE', desc: 'Bottle stop gate: ON holds the next bottle back' } },
-    palletizer: PK.IO.palletizer
+    palletizer: PK.IO.palletizer,
+    // the monoblock: the filler's points, then the capper's on the points the filler leaves free
+    fillcap: { 'I:0/2': { tag: 'PE_FILL', desc: 'Photo-eye under the fill valve, ON when a bottle is in place' }, 'I:0/3': { tag: 'SIZE_1L', desc: 'Recipe selector from the HMI: ON = 1 litre bottles, OFF = 500 ml' },
+      'I:0/4': { tag: 'PE_CAP', desc: 'Photo-eye under the capping chuck, ON when a bottle is in place' }, 'I:0/5': { tag: 'CAP_OK', desc: 'Cap chute sensor, ON while there are caps' },
+      'I:0/6': { tag: 'TORQUE_OK', desc: 'Chuck clutch switch, ON when the cap is screwed down tight' }, 'I:1.0': { tag: 'WEIGHT', desc: 'Load cell under the fill valve, grams (bottle plus drink)' },
+      'O:0/1': { tag: 'FILL', desc: 'Fill valve solenoid' }, 'O:0/2': { tag: 'CHUCK', desc: 'Capping chuck: picks a cap and screws it on' },
+      'B3:0/1': { tag: 'FULL', desc: 'The bottle under the valve has reached its fill weight' }, 'B3:0/2': { tag: 'CAPPED', desc: 'The bottle under the chuck is done' } }
   };
   // Faster heads (step 6 Part 4b): an inline filler with n valves or an inline twin capper. The belt keeps running and
   // two pins hold the bottles: the entry gate (a stop gate you place, IN_GATE) and the exit pin (part of the head,
@@ -62,7 +75,7 @@
     if (n > 1 && (t === 'filler' || t === 'capper')) return ioInline(t, Math.min(INLINE.MAX, n));
     const io = Object.assign({}, PK.base, IO[t]);
     if (t === 'unscrambler') delete io['O:0/4'];
-    if (t === 'palletizer') delete io['I:0/7']; else if (t !== 'casepacker') delete io['I:0/5'];
+    if (t === 'palletizer') delete io['I:0/7']; else if (t !== 'casepacker' && t !== 'fillcap') delete io['I:0/5'];
     if (t === 'casepacker') delete io['I:0/5'], io['I:0/5'] = IO.casepacker['I:0/5'];
     return io;
   }
@@ -101,6 +114,46 @@
   const camBad = b => !fillOK(b) || !b.capped || !b.capTight || b.label !== 'good';
   const goodBottle = b => !camBad(b) && b.rinsed;
   const hiss = s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.05 : 0, hiss: s.out[1] ? 0.12 : 0 });
+  // The fill valves (the filler, the monoblock's fill head): heads [{ k, x, out }], valve 1 first (nearest the outfeed, over
+  // its load cell); who: what the messages call the machine
+  function fillStep(s, dt, O, air, L, heads, who) {
+    const n = heads.length, vx = heads[0].x, W = who === 'fillcap' ? { m: 'the monoblock', left: 'went past the fill valve' } : { m: 'the filler', left: 'left the filler' };
+    const valves = heads.map(h => ({ k: h.k, b: atX(s, h.x, 0.03), open: !!O[h.out] && air }));
+    const nOpen = valves.filter(v => v.open).length;
+    // the drink comes from your product piping when it is in service (your factory, step 6 part 3): its pump runs
+    // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet. With
+    // several valves open they share it (the piping sees them in parallel).
+    const total = L.product ? L.product.fill(dt, nOpen, !!s.lights[0]) : B.FLOW * nOpen, flow = nOpen ? total / nOpen : 0;
+    if (L.product && L.product.events.length) for (const e of L.product.events.splice(0)) s.events.push(e);
+    // warm drink (your heat exchanger, step 6 Part 3c): part of the flow foams over the neck while the valve is open, and
+    // some gushes out after it shuts. It all goes down the trench drain (to your floor sump, when it is in service).
+    const T = L.product && L.product.drinkT ? L.product.drinkT() : null, foam = T === null ? 0 : L.product.foam();
+    for (const { k, b, open } of valves) {
+      if (open && b) { b.fill += flow * (1 - foam) * dt; b.filling = true; if (foam > 0) { s.foamed = (s.foamed || 0) + flow * foam * dt; L.toDrain = (L.toDrain || 0) + flow * foam * dt / 1000; } }
+      else if (open && !b) { s.spilled += flow * dt; L.toDrain = (L.toDrain || 0) + flow * dt / 1000; if (flow > 1) s.once('spill', true, n > 1 ? `Fill valve ${k} opened with no bottle under it. Drink all over ${W.m}.` : `The fill valve opened with no bottle under it. Drink all over ${W.m}.`); }
+      if (!open && b && b.filling) {
+        b.filling = false; if (s.flt.drip && k === 1) b.fill += 60; // a sticky valve keeps dripping after it closes
+        if (T !== null) { const gone = b.fill * L.product.gush(); if (gone > 0) { b.fill -= gone; s.foamed = (s.foamed || 0) + gone; L.toDrain = (L.toDrain || 0) + gone / 1000; } }
+      }
+    }
+    if (!nOpen) s._ev.spill = false;
+    if (T !== null) { if (T > 8 && !s.warmSaid) { s.warmSaid = true; s.events.push(`The drink is ${T.toFixed(1)} °C at the filler: it foams out of the bottles. Carbonated drink only keeps its fizz at 6 °C or colder: check the heat exchanger's ice-water valve.`); } else if (T < 7) s.warmSaid = false; }
+    for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle ${W.left} with ${Math.round(x.fill)} g in it.`); }
+  }
+  // The capping chucks (the capper, the monoblock's cap head): heads [{ k, x, out }], chuck 1 first (nearest the outfeed)
+  function capStep(s, dt, O, air, L, heads, who) {
+    const cx = heads[0].x, W = who === 'fillcap' ? 'went past the chuck' : 'left the capper';
+    for (const h of heads) {
+      const b = atX(s, h.x, 0.03);
+      if (!(O[h.out] && air && b && !b.capped)) continue;
+      if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
+      if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !(s.flt.clutch && h.k === 1) && s.airBar() >= 4.5; } } // below 4.5 bar the chuck slips
+    }
+    for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(cx + 0.5)) { x.capChecked = true; if (!x.capped) s.events.push(`A bottle ${W} with no cap on it.`); else if (!x.capTight) s.events.push(`A bottle ${W} with a loose cap.`); }
+    s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
+  }
+  // the monoblock's heads: from your build (hx the valve, hx2 the chuck), else the machine maker's
+  const fcX = s => (s.build ? { f: s.build.hx, c: s.build.hx2 } : { f: FC.F, c: FC.C });
   const DEFS = {
     unscrambler: { first: true, air: true, refill: ['hopper', B.HOPPER, 'Hopper refilled with empty bottles.'],
       init(s) { s.hopper = B.HOPPER; s.feedT = 0; s.spills = 0; s.fed = 0; s.gap = 0; },
@@ -142,28 +195,8 @@
       analog(s) { const out = []; for (let k = 1; k <= nOf(s); k++) { const b = atX(s, headX(s, k), 0.03), d = k === 1 && s.flt.drift ? 40 : 0; out.push(b ? Math.round(B.TARE + b.fill + d) : d); } return out; },
       step(s, dt, O, air, L) {
         inlinePins(s, L);
-        const n = nOf(s), vx = headX(s, 1); // vx: fill valve 1 (an inline head's valve nearest the outfeed), over its load cell
-        const valves = []; for (let k = 1; k <= n; k++) valves.push({ k, b: atX(s, headX(s, k), 0.03), open: !!O[headOut(k)] && air });
-        const nOpen = valves.filter(v => v.open).length;
-        // the drink comes from your product piping when it is in service (your factory, step 6 part 3): its pump runs
-        // while the filler is in run mode (green light), and the flow follows the pressure at the filler inlet. With
-        // several valves open they share it (the piping sees them in parallel).
-        const total = L.product ? L.product.fill(dt, nOpen, !!s.lights[0]) : B.FLOW * nOpen, flow = nOpen ? total / nOpen : 0;
-        if (L.product && L.product.events.length) for (const e of L.product.events.splice(0)) s.events.push(e);
-        // warm drink (your heat exchanger, step 6 Part 3c): part of the flow foams over the neck while the valve is open, and
-        // some gushes out after it shuts. It all goes down the trench drain (to your floor sump, when it is in service).
-        const T = L.product && L.product.drinkT ? L.product.drinkT() : null, foam = T === null ? 0 : L.product.foam();
-        for (const { k, b, open } of valves) {
-          if (open && b) { b.fill += flow * (1 - foam) * dt; b.filling = true; if (foam > 0) { s.foamed = (s.foamed || 0) + flow * foam * dt; L.toDrain = (L.toDrain || 0) + flow * foam * dt / 1000; } }
-          else if (open && !b) { s.spilled += flow * dt; L.toDrain = (L.toDrain || 0) + flow * dt / 1000; if (flow > 1) s.once('spill', true, n > 1 ? `Fill valve ${k} opened with no bottle under it. Drink all over the filler.` : 'The fill valve opened with no bottle under it. Drink all over the filler.'); }
-          if (!open && b && b.filling) {
-            b.filling = false; if (s.flt.drip && k === 1) b.fill += 60; // a sticky valve keeps dripping after it closes
-            if (T !== null) { const gone = b.fill * L.product.gush(); if (gone > 0) { b.fill -= gone; s.foamed = (s.foamed || 0) + gone; L.toDrain = (L.toDrain || 0) + gone / 1000; } }
-          }
-        }
-        if (!nOpen) s._ev.spill = false;
-        if (T !== null) { if (T > 8 && !s.warmSaid) { s.warmSaid = true; s.events.push(`The drink is ${T.toFixed(1)} °C at the filler: it foams out of the bottles. Carbonated drink only keeps its fizz at 6 °C or colder: check the heat exchanger's ice-water valve.`); } else if (T < 7) s.warmSaid = false; }
-        for (const x of bottlesIn(s)) if (!x.checked && x.x > s.lx(vx + 0.5)) { x.checked = true; if (!fillOK(x) && x.size) s.events.push(`A ${x.size === 1000 ? '1 L' : '500 ml'} bottle left the filler with ${Math.round(x.fill)} g in it.`); }
+        const heads = []; for (let k = 1; k <= nOf(s); k++) heads.push({ k, x: headX(s, k), out: headOut(k) });
+        fillStep(s, dt, O, air, L, heads, 'filler');
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0 }) },
     capper: { air: true, refill: ['caps', B.CAPS, 'Cap chute refilled.'],
@@ -177,17 +210,26 @@
       },
       step(s, dt, O, air, L) {
         inlinePins(s, L);
-        const cx = headX(s, 1); // cx: the capping chuck (an inline head's chuck nearest the outfeed)
-        for (let k = 1; k <= nOf(s); k++) {
-          const b = atX(s, headX(s, k), 0.03);
-          if (!(O[headOut(k)] && air && b && !b.capped)) continue;
-          if (!b.capOn) { if (s.caps > 0 && !s.flt.chute) { s.caps--; b.capOn = true; } }
-          if (b.capOn) { b.capT = (b.capT || 0) + dt; if (b.capT >= 0.6) { b.capped = true; b.capTight = !(s.flt.clutch && k === 1) && s.airBar() >= 4.5; } } // below 4.5 bar the chuck slips
-        }
-        for (const x of bottlesIn(s)) if (!x.capChecked && x.x > s.lx(cx + 0.5)) { x.capChecked = true; if (!x.capped) s.events.push('A bottle left the capper with no cap on it.'); else if (!x.capTight) s.events.push('A bottle left the capper with a loose cap.'); }
-        s.once('caps', s.caps === 0, 'The cap chute is empty. Refill it.');
+        const heads = []; for (let k = 1; k <= nOf(s); k++) heads.push({ k, x: headX(s, k), out: headOut(k) });
+        capStep(s, dt, O, air, L, heads, 'capper');
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, whine: s.out[1] ? 0.05 : 0, wfreq: 520 }) },
+    // (step 6 Part 6d) the filler-capper monoblock: a fill valve over its load cell and a capping chuck on one frame and one
+    // belt. Every stop of the belt stops both heads.
+    fillcap: { air: true, refill: ['caps', B.CAPS, 'Cap chute refilled.'],
+      init(s) { s.sizeSel = 1000; s.spilled = 0; s.caps = B.CAPS; s.gap = 0.12; },
+      inputs(s, I) {
+        const X = fcX(s), b = atX(s, X.c, 0.03);
+        I[2] = s.job('PE_FILL', X.f + 0.045); I[3] = s.sizeSel === 1000;
+        I[4] = s.job('PE_CAP', X.c + 0.045); I[5] = s.caps > 0 && !s.flt.chute; I[6] = !!b && b.capped && b.capTight;
+      },
+      analog(s) { const b = atX(s, fcX(s).f, 0.03), d = s.flt.drift ? 40 : 0; return [b ? Math.round(B.TARE + b.fill + d) : d]; },
+      step(s, dt, O, air, L) {
+        const X = fcX(s);
+        fillStep(s, dt, O, air, L, [{ k: 1, x: X.f, out: 1 }], 'fillcap');
+        capStep(s, dt, O, air, L, [{ k: 1, x: X.c, out: 2 }], 'fillcap');
+      },
+      sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0, whine: s.out[2] ? 0.05 : 0, wfreq: 520 }) },
     blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
       hold(s, b) { return b.kind === 'bottle' && !b.pocket && !!b.screwWait && b.x >= s.x0; },
       init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
@@ -339,6 +381,25 @@
       R.push(otu('Bottle gone', [[c('XIO', 'I:0/2')]], 'B3:0/1'));
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/3')]));
     }
+    if (type === 'fillcap') {
+      // (step 6 Part 6d) one belt under both heads: it stops while a bottle waits under the valve or under the chuck
+      R.push(runRung(false));
+      R.push(ote(o.fillOnly ? 'Belt runs unless a bottle is waiting to be filled' : 'Belt runs unless a bottle is waiting to be filled or capped',
+        o.fillOnly ? [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'I:0/2')], [null, null, c('XIC', 'B3:0/1')]]
+          : [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'I:0/2'), c('XIO', 'I:0/4')], [null, null, c('XIC', 'B3:0/1'), c('XIC', 'B3:0/2')]],
+        'O:0/0', o.fillOnly ? [[0, 2], [0, 3]] : [[0, 2], [0, 3], [0, 4]]));
+      R.push(ready());
+      R.push(otl('500 ml recipe: full at 525 g', [[c('XIC', 'I:0/2'), c('XIO', 'I:0/3'), cmp('GEQ', 'I:1.0', 525)], [null, c('XIC', 'I:0/3'), cmp('GEQ', 'I:1.0', 1025)]], 'B3:0/1', [[0, 1], [0, 3]]));
+      R.push(ote('Fill valve open until full', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/2'), c('XIO', 'B3:0/1')]], 'O:0/1'));
+      R.push(otu('Bottle gone from the valve: ready for the next', [[c('XIO', 'I:0/2')]], 'B3:0/1'));
+      R.push(ote('Chuck runs on a bottle with no cap yet', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/4'), c('XIO', 'B3:0/2'), c('XIC', 'I:0/5')]], 'O:0/2'));
+      R.push(ton('Chuck time limit', [[c('XIC', 'O:0/2')]], 'T4:0', 2000));
+      R.push(otl('Capped: tight, or gave up after 2 s', [[c('XIC', 'I:0/6')], [c('XIC', 'T4:0/DN')]], 'B3:0/2', [[0, 0], [0, 1]]));
+      R.push(otu('Bottle gone from the chuck', [[c('XIO', 'I:0/4')]], 'B3:0/2'));
+      const Lt = lights(false);
+      Lt[1] = ote('Amber: waiting for the next machine or for caps', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')], [null, c('XIO', 'I:0/5')]], 'O:0/6', [[0, 1], [0, 2]]);
+      R.push(...Lt);
+    }
     if (type === 'blabeler') {
       R.push(runRung(false));
       R.push(ote('Belt runs while the case packer is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
@@ -380,6 +441,7 @@
     rinser: () => bottle(0, { rinsed: false }),
     filler: () => bottle(),
     capper: () => bottle(0, { fill: 1000 }),
+    fillcap: () => bottle(),
     blabeler: n => bottle(0, { fill: n % 5 === 0 ? 700 : 1000, capped: true, capTight: true }),
     casepacker: () => bottle(0, { fill: 1000, capped: true, capTight: true, label: 'good' })
   });
@@ -423,6 +485,17 @@
       starter: program('capper', { noCapCheck: true }), answer: program('capper'),
       test: { kind: 'run', seconds: 50, script: startOnly.concat([{ t: 12, prop: { caps: 0 } }, { t: 26, prop: { caps: 500 } }]),
         checks: s => { const out = outB(s), un = out.filter(b => !b.capped).length; return [[out.length >= 8, `${out.length} bottles capped`, 'Too few bottles came through.'], [un === 0, 'No bottle left without a cap', `${un} bottles left with no cap.`]]; } } }],
+    // (step 6 Part 6d) the machine maker's monoblock: its program came from a filler, and only stops the belt for the valve
+    fillcap: [{ id: 'b8a', num: 'WO-8801', title: 'One belt, two heads', from: 'Line lead',
+      brief: 'The monoblock fills and caps on one belt. Its program came from a plain filler: the belt only stops for a bottle under the fill valve, so bottles roll straight past the chuck and leave with no cap. Stop the belt for a bottle waiting under the chuck too, the same way as for the valve.',
+      req: ['CONV stays off while PE_FILL is on and FULL is not, or while PE_CAP is on and CAPPED is not.', 'Every bottle filled within 3% and capped tight.'],
+      learn: ['A monoblock puts two machines on one frame and one belt: one panel, one PLC and no conveyor between filling and capping. The price is that nothing buffers between the heads: every stop for one head stops the other.',
+        'Two OR branches in a row (in series) make an AND of two ORs: (not waiting to fill OR full) AND (not waiting to cap OR capped).'],
+      hints: ['Add XIO PE_CAP (I:0/4) to the belt rung after XIO PE_FILL.', 'Put a branch round it with XIC CAPPED (B3:0/2), the same as XIC FULL round XIO PE_FILL.'],
+      starter: program('fillcap', { fillOnly: true }), answer: program('fillcap'),
+      test: { kind: 'run', seconds: 50, script: startOnly,
+        checks: s => { const out = outB(s), bad = out.filter(b => !fillOK(b)).length, un = out.filter(b => !b.capped || !b.capTight).length;
+          return [[out.length >= 8, `${out.length} bottles came through`, `Only ${out.length} bottles came through.`], [bad === 0, 'Every bottle filled within 3%', `${bad} bottles were filled wrong.`], [un === 0, 'Every bottle capped tight', `${un} bottles left with no cap or a loose one.`]]; } } }],
     blabeler: [{ id: 'b5a', num: 'WO-8501', title: 'Reject the right bottle', from: 'Quality',
       brief: 'The camera checks fill level, cap and label. The reject pusher is 1 m further on, 4 timing-screw pockets later, so by the time a bad bottle reaches the pusher the camera is looking at a different bottle. Rejecting "when the camera says bad" pushes off good bottles and lets bad ones through. Track each bottle with a shift register.',
       req: ['BSL B3:1, length 8, source BAD (I:0/3), clocked by SCREW_PULSE.', 'REJECT when B3:1/4 is on, during the pulse.', 'No bad bottle gets past, no good bottle rejected.'],
@@ -446,6 +519,7 @@
   WO.rinser[0].test.Sim = bench('rinser', 0.25);
   WO.filler[0].test.Sim = (() => { const S = bench('filler', 0.3), T = WO.filler[0].test; return class { constructor() { const s = new S(); T.before(s); return s; } }; })();
   WO.capper[0].test.Sim = bench('capper', 0.3);
+  WO.fillcap[0].test.Sim = bench('fillcap', 0.3);
   WO.blabeler[0].test.Sim = bench('blabeler', 0.18);
   WO.casepacker[0].test.Sim = bench('casepacker', 0.2);
 
@@ -540,6 +614,7 @@
       panel: panelPart([['START', 0], ['STOP', 1], ['PE_COUNT', 2], ['PACKED', 3], ['CASES_OK', 4], ['ZONE_FULL', 5], ['DS_READY', 7]]) },
     palletizer: PK.PARTS.k7
   };
+  PARTS_BY_TYPE.fillcap = Object.assign({}, PARTS_BY_TYPE.filler, PARTS_BY_TYPE.capper);
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['b' + (i + 1)] = PARTS_BY_TYPE[t]; });
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);
 
@@ -552,15 +627,16 @@
   function machines(o) {
     o = o || {};
     const plan = o.plan || PLAN;
-    const line = new PK.Line(TYPES, Object.assign({ ext: plan.ext }, LINE, o.plan ? { plan } : {}));
+    const T = o.types || TYPES; // (step 6 Part 6d) your factory's machines, in line order
+    const line = new PK.Line(T, Object.assign({ ext: plan.ext }, LINE, o.plan ? { plan } : {}));
     line.size = o.size || 1000;
-    const M = TYPES.map((t, i) => ({ id: (o.prefix || 'b') + (i + 1), kind: 'station', st: t, mod: 'bottling', lineName: o.lineName || null, name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [plan.place[i][0], plan.place[i][1]], rot: plan.place[i][2], turn: plan.turns[i] || null, link: plan.turns[i] ? 0 : (plan.ext[i] || 0),
+    const M = T.map((t, i) => ({ id: (o.prefix || 'b') + NUM[t], kind: 'station', st: t, mod: 'bottling', lineName: o.lineName || null, name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [plan.place[i][0], plan.place[i][1]], rot: plan.place[i][2], turn: plan.turns[i] || null, link: plan.turns[i] ? 0 : (plan.ext[i] || 0),
       io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' }));
     if (o.size) changeover(line, o.size); // the filler's recipe matches the bottles on the line
     return M;
   }
   // Changeover: the line runs one bottle size at a time (set on the central HMI)
-  function changeover(line, size) { line.size = size; const f = line.stations.find(s => s.type === 'filler'); if (f) f.sizeSel = size; }
+  function changeover(line, size) { line.size = size; const f = line.stations.find(s => fills(s.type)); if (f) f.sizeSel = size; }
   const counters = PK.counters, runningOK = PK.runningOK;
   // HUD / HMI readout rows for each machine
   function readout(m) {
@@ -572,6 +648,8 @@
       if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
     else if (m.st === 'filler') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed']);
       if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
+    if (m.st === 'fillcap') { const w = s.analog()[0]; rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', w + ' g'], ['Fill valve', s.out[1] ? 'Open' : 'Closed'], ['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[2] ? 'Running' : 'Off']);
+      if (L.opts && L.opts.plan) rows.push(['Product', L.product ? L.product.summary() : 'Temporary tote and hose', L.product ? '' : 'warm']); }
     if (m.st === 'capper' && nOf(s) > 1) rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chucks', [1, 2].map(k => s.out[headOut(k)] ? 'running' : 'off').join(', ')], ['Exit pin', s.out[3] ? 'Up' : 'Down']);
     else if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
     if (m.st === 'blabeler') rows.push(['Labels left', s.labels, s.labels < 80 ? 'warm' : ''], ['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 8).map(b => b ? '1' : '0').join('') : '-']);
@@ -579,7 +657,7 @@
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, KINDS, NUM, FC, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }

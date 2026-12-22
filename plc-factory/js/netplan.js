@@ -229,7 +229,7 @@
       const h = $('#nw-results'); if (h) h.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }, 30);
   }
-  const onLine = () => { const g = G(); return !!(g.MACHINES && g.MACHINES.some(m => BT.TYPES.includes(m.st))); };
+  const onLine = () => { const g = G(); return !!(g.MACHINES && g.MACHINES.some(m => BT.KINDS.includes(m.st))); };
   function install() {
     const g = G(), f = job(), e = N.install(f);
     if (e) { g.toast(e, 'bad'); return; }

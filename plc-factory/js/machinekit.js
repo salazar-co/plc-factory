@@ -81,7 +81,13 @@
       comes: ['Robot and gripper (PACK, PACKED)', 'Case magazine and its sensor (CASES_OK)', 'End stop of the pick zone'] },
     palletizer: { name: 'Palletizing robot cell', price: 120000, x: 4.6, min: 4.6, max: 4.6, point: 'pick point', fixed: true,
       does: 'Picks each case at the end of the belt and stacks 8 on a pallet; the pallet conveyor changes full pallets.',
-      comes: ['Robot (PICK, PLACED)', 'Pallet conveyor (PAL_CONV)', 'Pallet eye on the pallet conveyor (PAL_PRESENT)'] }
+      comes: ['Robot (PICK, PLACED)', 'Pallet conveyor (PAL_CONV)', 'Pallet eye on the pallet conveyor (PAL_PRESENT)'] },
+    // (step 6 Part 6d) the filler-capper monoblock: two heads on one frame and one belt. x: the fill valve, x2: the chuck
+    // (at least 60 cm further on, so a bottle is never under both)
+    fillcap: { name: 'Monoblock heads: one fill valve and one capping chuck', price: 39500, x: 1.6, min: 0.6, max: 3.6, point: 'fill valve',
+      x2: 3.3, min2: 1.2, max2: 4.4, point2: 'chuck', gap2: 0.6,
+      does: 'A fill valve over its load cell and a capping chuck with its cap chute, on one frame over one belt. Each only works on a bottle within 3 cm of it, and every stop of the belt stops both.',
+      comes: ['Fill valve (FILL, output Pt01)', 'Load cell and weight transmitter (WEIGHT, 4-20 mA, Ch00)', 'Recipe selector on the HMI (SIZE_1L)', 'Capping chuck (CHUCK, output Pt02)', 'Cap hopper and chute sensor (CAP_OK, input Pt05)', 'Clutch torque switch (TORQUE_OK, input Pt06)'] }
   };
   // The jobs (tags) of the machine maker's program that a device you place does. dev: what kind of device can do it.
   // what: the product the sensor looks at there. need: without it the machine can't do its job.
@@ -105,14 +111,22 @@
     { tag: 'ZONE_FULL', dev: 'sense', what: 'labeled', on: 'the bottles have queued up to it', where: 'over the sixth bottle queued from the end stop', need: true,
       missing: 'the robot is only called when ZONE_FULL sees the queue, so it never packs.' }],
     palletizer: [{ tag: 'PE_PICK', dev: 'sense', what: 'case', on: 'a case is at the pick point', where: 'near the end of the belt', need: true,
-      missing: 'the robot is only asked to pick when PE_PICK sees a case.' }]
+      missing: 'the robot is only asked to pick when PE_PICK sees a case.' }],
+    fillcap: [{ tag: 'PE_FILL', dev: 'sense', what: 'empty', on: 'a bottle is in place under the fill valve', where: 'so a bottle stops centred under the valve', need: true,
+      missing: 'the program never knows a bottle is under the valve, so it never fills.' },
+    { tag: 'PE_CAP', dev: 'sense', what: 'full', on: 'a bottle is in place under the chuck', where: 'so a bottle stops centred under the chuck', need: true,
+      missing: 'the program never knows a bottle is under the chuck, so it never caps.' }]
   };
   // The machine maker's drawing: the stand-in's own devices (a line of these runs exactly like the bottling plant)
   const MAKER = {
     unscrambler: [['pe_clear', 'PE_BACKUP', 4.5]], rinser: [['pe_clear', 'PE_RINSE', 2.5]], filler: [['pe_clear', 'PE_FILL', 2.545]],
     capper: [['pe_clear', 'PE_CAP', 2.545]], blabeler: [['camera', 'CAMERA', 2.0], ['pusher', 'REJECT', 3.0]],
-    casepacker: [['gate', 'GATE', 1.545], ['pe_clear', 'PE_COUNT', 1.7], ['pe_clear', 'ZONE_FULL', 2.48]], palletizer: [['pe_clear', 'PE_PICK', 4.6]]
+    casepacker: [['gate', 'GATE', 1.545], ['pe_clear', 'PE_COUNT', 1.7], ['pe_clear', 'ZONE_FULL', 2.48]], palletizer: [['pe_clear', 'PE_PICK', 4.6]],
+    fillcap: [['pe_clear', 'PE_FILL', 1.645], ['pe_clear', 'PE_CAP', 3.345]]
   };
+  // (Part 6d) the monoblock: which head a job works at (the chuck for PE_CAP), and that head's point on a build
+  const headX = (b, job) => (b.type === 'fillcap' && job === 'PE_CAP' ? b.head.x2 : b.head.x);
+  const pointOf = (H, job) => (H.point2 && job === 'PE_CAP' ? H.point2 : H.point);
   const H0 = 0.125; // where a new sensor goes: 12.5 cm above the belt, on the body of both bottle sizes
   const TYPES = Object.keys(HEADS);
 
@@ -173,6 +187,7 @@
   function startBuild(type, m) {
     const H = modelOf(type, m); if (!H) return null;
     const b = { v: 1, type, head: { x: H.x }, dev: [] }; if (H !== MODELS[type][0]) b.head.m = H.id;
+    if (H.x2 !== undefined) b.head.x2 = H.x2;
     return b;
   }
   function makerBuild(type, m) {
@@ -192,6 +207,8 @@
     const hx = b && b.head ? num(b.head.x) : NaN;
     const out = { v: 1, type, head: { x: r3(clamp(hx, H.min, H.max, H.x)) }, dev: [] };
     if (H !== MODELS[type][0]) out.head.m = H.id;
+    // the monoblock's chuck: inside its range and at least gap2 past the valve (pushed on if the valve moved up to it)
+    if (H.x2 !== undefined) { const lo = Math.max(H.min2, out.head.x + H.gap2); out.head.x2 = r3(clamp(b && b.head ? num(b.head.x2) : NaN, lo, H.max2, Math.max(H.x2, lo))); }
     const used = {}, ids = new Set(), list = b && Array.isArray(b.dev) ? b.dev.slice(0, 16) : [];
     let next = 1; list.forEach(d => { if (d && Number.isInteger(d.id) && d.id > 0) next = Math.max(next, d.id + 1); });
     for (const d of list) {
@@ -235,7 +252,7 @@
     const dev = b.dev.map(d => Object.assign({}, d));
     const H = headOf(b);
     return {
-      type: b.type, hx: b.head.x, n: H.n, inline: !!H.inline, dev, build: b,
+      type: b.type, hx: b.head.x, hx2: b.head.x2, n: H.n, inline: !!H.inline, dev, build: b,
       devOf(job) { return dev.find(d => d.job === job) || null; },
       sense(s, job) { const d = this.devOf(job); return d ? this.state(s, d) : false; },
       // a device's output now: sensors by what they see (late ones lag), the camera while a bottle is in front of it,
@@ -336,10 +353,10 @@
     for (const d of b.dev) {
       if (!d.job) { out[d.id] = { ok: null, text: 'Spare: no job, so it is not wired to the PLC.' }; continue; }
       if (H.inline) out[d.id] = inlineNote(b, d, by);
-      else if ((T === 'filler' || T === 'capper') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
-        const offs = sizes.map(sz => stopAt(d, sz) - b.head.x), worst = offs.reduce((m, o) => (Math.abs(o) > Math.abs(m) ? o : m), 0);
-        const ok = Math.abs(worst) <= 0.025;
-        out[d.id] = { ok, text: `A bottle stops with its centre ${cm(worst)} ${worst < 0 ? 'before' : 'past'} the ${H.point}${sizes.length > 1 ? ' (worst size)' : ''}. The ${H.point} only works within 3 cm.` };
+      else if ((T === 'filler' || T === 'capper' || T === 'fillcap') && (d.job === 'PE_FILL' || d.job === 'PE_CAP')) {
+        const offs = sizes.map(sz => stopAt(d, sz) - headX(b, d.job)), worst = offs.reduce((m, o) => (Math.abs(o) > Math.abs(m) ? o : m), 0);
+        const ok = Math.abs(worst) <= 0.025, pnt = pointOf(H, d.job);
+        out[d.id] = { ok, text: `A bottle stops with its centre ${cm(worst)} ${worst < 0 ? 'before' : 'past'} the ${pnt}${sizes.length > 1 ? ' (worst size)' : ''}. The ${pnt} only works within 3 cm.` };
       } else if (T === 'rinser' && d.job === 'PE_RINSE') {
         const off = d.x - b.head.x; out[d.id] = { ok: Math.abs(off) <= 0.05, text: `It is ${cm(off)} ${off < 0 ? 'before' : 'past'} the air knife. The knife rinses a bottle within 6 cm of it.` };
       } else if (T === 'casepacker' && d.job === 'ZONE_FULL') {
@@ -412,6 +429,7 @@
     rinser: [0.6, sz => () => bottle(sz, { rinsed: false })],
     filler: [0.15, sz => () => bottle(sz)],
     capper: [0.15, sz => () => bottle(sz, { fill: sz })],
+    fillcap: [0.15, sz => () => bottle(sz)],
     blabeler: [0.3, sz => n => bottle(sz, { fill: n % 5 === 0 ? Math.round(sz * 0.7) : sz, capped: true, capTight: true })],
     casepacker: [0.25, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true, label: 'good' })],
     palletizer: [1.3, sz => () => ({ kind: 'case', L: 0.5, n: 6, good: true, size: sz })]
@@ -422,7 +440,7 @@
     line.size = size;
     const s = line.stations[0];
     s.dsHold = false; s.bench = line; s.build = runtime(b); s.outItems = [];
-    if (T === 'filler') s.sizeSel = size;
+    if (T === 'filler' || T === 'fillcap') s.sizeSel = size;
     const mv = line.move.bind(line); let acc = 0, n = 0;
     line.move = dt => {
       // the infeed: the next product once the belt has moved a pitch and the infeed is clear
@@ -464,6 +482,15 @@
       checks: s => { const cs = s.outItems.filter(x => x.kind === 'case'), wrong = cs.filter(x => x.n !== 6);
         return [[cs.length >= 4, `${cs.length} cases packed`, `Only ${cs.length} cases were packed in 60 s.`], [cs.length ? wrong.length === 0 : null, 'Every case has 6 bottles', `Cases went out with ${wrong.slice(0, 6).map(x => x.n).join(', ')} bottles.`, 'No cases to count']]; },
       count: s => s.outItems.filter(x => x.kind === 'case').reduce((a, x) => a + x.n, 0), per: 6 },
+    // (Part 6d) the monoblock: the filler's checks and the capper's on one bench
+    fillcap: { seconds: 60, script: start, unit: 'bottles',
+      checks: s => { const o = outB(s), bad = o.filter(x => !BT().fillOK(x)), un = o.filter(x => !x.capped).length, lo = o.filter(x => x.capped && !x.capTight).length;
+        return [[o.length >= 10, `${o.length} bottles came through`, `Only ${o.length} bottles came through in 60 s.`],
+          [o.length ? bad.length === 0 : null, 'Every bottle within 3% of its size', `${bad.length} of ${o.length} bottles were filled wrong, for example ${bad.slice(0, 3).map(x => Math.round(x.fill) + ' g').join(', ')}.`, 'No bottles to weigh'],
+          [o.length ? un === 0 : null, 'No bottle left without a cap', `${un} of ${o.length} bottles left with no cap.`, 'No bottles to check for caps'],
+          [o.length ? lo === 0 : null, 'Every cap tight', `${lo} of ${o.length} caps went on loose.`, 'No bottles to check for caps'],
+          [s.spilled === 0, 'No drink spilled', `The valve opened with no bottle under it: ${Math.round(s.spilled / 1000 * 10) / 10} kg of drink on the floor.`]]; },
+      count: s => outB(s).length },
     palletizer: { seconds: 100, script: start, unit: 'bottles',
       checks: s => { const st = s.line.stats; return [[st.pallets >= 1, `${st.pallets} full pallet${st.pallets === 1 ? '' : 's'} sent out`, 'No full pallet was sent out in 100 s.'], [st.dropped === 0, 'No cases on the floor', `${st.dropped} cases ended up on the floor.`]]; },
       count: s => s.line.stats.onPallet * 6, outs: s => s.line.stats.onPallet, per: 6 }
@@ -485,7 +512,7 @@
     const mon = { edges: {}, passed: {}, prev: {}, stops: [], frames: opts && opts.record ? [] : null, last: new Map(), outT: [], outN: 0 };
     const outs = test.outs || (x => x.outItems.length);
     const n = Math.round(test.seconds * 100);
-    let o1 = false;
+    let o1 = false, o2 = false;
     for (let i = 0; i < n; i++) {
       const t = i / 100;
       while (si < script.length && script[si].t <= t + 1e-9) { const st = script[si++]; if (st.set) for (const k in st.set) s[keys[k]] = st.set[k]; if (st.prop) Object.assign(s, st.prop); }
@@ -507,13 +534,11 @@
         if (was !== undefined && it.state === 'belt') for (const d of sens) if (was < d.x && lx >= d.x) mon.passed[d.id] = (mon.passed[d.id] || 0) + 1;
         mon.last.set(it.id, lx);
       }
-      // the head: where was the bottle when the valve or chuck came on?
-      if ((T === 'filler' || T === 'capper') && plc.O[1] && !o1) {
-        const hx = s.build.hx; let best = null;
-        for (const it of s.line.items) if (it.kind === 'bottle' && it.state === 'belt') { const off = it.x - s.x0 - hx; if (best === null || Math.abs(off) < Math.abs(best)) best = off; }
-        mon.stops.push(best === null || Math.abs(best) > 0.3 ? null : best);
-      }
-      o1 = !!plc.O[1];
+      // the head: where was the bottle when the valve or chuck came on? (the monoblock: its valve, and its chuck on Pt02)
+      const near = hx => { let best = null; for (const it of s.line.items) if (it.kind === 'bottle' && it.state === 'belt') { const off = it.x - s.x0 - hx; if (best === null || Math.abs(off) < Math.abs(best)) best = off; } return best === null || Math.abs(best) > 0.3 ? null : best; };
+      if ((T === 'filler' || T === 'capper' || T === 'fillcap') && plc.O[1] && !o1) mon.stops.push(near(s.build.hx));
+      if (T === 'fillcap' && plc.O[2] && !o2) (mon.stops2 = mon.stops2 || []).push(near(s.build.hx2));
+      o1 = !!plc.O[1]; o2 = !!plc.O[2];
       // when each product left (for the rate)
       const no = outs(s); while (mon.outN < no) { mon.outN++; mon.outT.push(t); }
       if (mon.frames && i % 5 === 0) mon.frames.push(frame(s, plc));
@@ -566,11 +591,12 @@
     }
     // an inline head: what its gate, eyes and pin did (the same notes as the drawing gives)
     if (H.inline) { const by = tag => b.dev.find(d => d.job === tag); for (const tag of ['IN_GATE', 'ZONE_FULL', 'PE_OUT']) { const d = by(tag); if (d) { const r = inlineNote(b, d, by); if (r.ok === false) add(`${tag}: ${r.text}`); } } }
-    else if ((T === 'filler' || T === 'capper') && mon.stops.length && !blind) {
-      const offs = mon.stops.filter(o => o !== null).sort((a, c) => a - c), none = mon.stops.length - offs.length;
+    else if ((T === 'filler' || T === 'capper' || T === 'fillcap') && !blind) for (const [stops, pnt] of [[mon.stops, H.point], [mon.stops2 || [], H.point2]]) {
+      if (!stops.length) continue;
+      const offs = stops.filter(o => o !== null).sort((a, c) => a - c), none = stops.length - offs.length;
       const med = offs.length ? offs[Math.floor(offs.length / 2)] : null;
-      if (med !== null && Math.abs(med) > 0.03) add(`When the ${H.point} came on, the bottle's centre was ${cm(med)} ${med < 0 ? 'before' : 'past'} it (it only works within 3 cm). The belt stops when the eye sees the bottle's front edge, so the bottle's centre stops about half a bottle (4.5 cm) before the eye: mount the eye about 4.5 cm past the ${H.point}.`);
-      else if (none > offs.length) add(`The ${H.point} came on with no bottle anywhere near it.`);
+      if (med !== null && Math.abs(med) > 0.03) add(`When the ${pnt} came on, the bottle's centre was ${cm(med)} ${med < 0 ? 'before' : 'past'} it (it only works within 3 cm). The belt stops when the eye sees the bottle's front edge, so the bottle's centre stops about half a bottle (4.5 cm) before the eye: mount the eye about 4.5 cm past the ${pnt}.`);
+      else if (none > offs.length) add(`The ${pnt} came on with no bottle anywhere near it.`);
     }
     if (T === 'rinser') { const d = b.dev.find(x => x.job === 'PE_RINSE'); if (d && Math.abs(d.x - b.head.x) > 0.05) add(`PE_RINSE is ${cm(d.x - b.head.x)} ${d.x < b.head.x ? 'before' : 'past'} the air knife. The knife blows while the eye sees a bottle, so it blows while the bottle is ${d.x < b.head.x ? 'still on its way' : 'already gone'}.`); }
     if (T === 'blabeler') {
@@ -606,7 +632,9 @@
   }
 
   // ---------- Your factory's saved builds ----------
+  // the steps a machine type does on your line (the monoblock does two: fill and cap)
   function stepOf(f, type) { const c = P.FACTORY ? P.FACTORY.catalog(f) : []; const m = c.find(x => x.type === type); return m ? m.step.id : null; }
+  const stepsOf = (f, type) => { const c = P.FACTORY ? P.FACTORY.catalog(f) : [], m = c.find(x => x.type === type); return m ? m.step.ids || [m.step.id] : []; };
   const draft = (f, type) => normBuild(f && f.builds && f.builds[type], type) || startBuild(type);
   function setDraft(f, type, b) { f.builds = f.builds || {}; f.builds[type] = normBuild(b, type); }
   // a test counts for the draft it ran on, and for the bottle sizes the job makes (change the job to both sizes: test again)
@@ -615,12 +643,12 @@
   function install(f, type) {
     const t = testOf(f, type); if (!t || !t.pass) return 'Test it first: only a build that passed its commissioning test can go on the line.';
     f.installed = f.installed || {}; f.installed[type] = clone(draft(f, type));
-    const st = stepOf(f, type); if (st) { f.built = f.built || {}; f.built[st] = true; }
+    for (const st of stepsOf(f, type)) { f.built = f.built || {}; f.built[st] = true; }
     return null;
   }
   function uninstall(f, type) {
     if (f.installed) delete f.installed[type];
-    const st = stepOf(f, type); if (st && f.built) delete f.built[st];
+    for (const st of stepsOf(f, type)) if (f.built) delete f.built[st];
   }
   const installed = (f, type) => !!(f && f.installed && f.installed[type]);
   // FACTORY.norm: keep only good builds, installs and tests

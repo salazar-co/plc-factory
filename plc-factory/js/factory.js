@@ -127,8 +127,12 @@
     out.size = q.sizes && q.sizes.some(s => s.id === f.size) ? f.size : (q.sizes ? q.sizes[0].id : null);
     out.rate = q.rates && q.rates.includes(+f.rate) ? +f.rate : (q.rates ? q.rates[Math.min(1, q.rates.length - 1)] : 0);
     // Part 1: the layout being planned and the one that is built (dropped when they don't fit the product's line)
-    const n = catalog(out).length;
-    for (const k of ['plan', 'layout']) { const L = n ? normLayout(f[k], n) : null; if (L) out[k] = L; else delete out[k]; }
+    for (const k of ['plan', 'layout']) {
+      let src = f[k] || null;
+      // (Part 6d) a monoblock layout has one spot fewer than two machines; a save where it doesn't is a two-machine layout
+      if (src && src.mono && Array.isArray(src.m) && src.m.length !== catalog(out, src).length) src = Object.assign({}, src, { mono: false });
+      const n = catalog(out, src).length, L = n ? normLayout(src, n) : null; if (L) out[k] = L; else delete out[k];
+    }
     // Part 2: the machines you build (drafts, the ones installed on the line, their last commissioning tests)
     if (P.MK) P.MK.normSave(out);
     // Part 3: the product piping (the draft, the system in service, its last water test)
@@ -160,8 +164,10 @@
   function steps(f) {
     const p = f && product(f.product);
     if (!p) return [];
-    const built = (f && f.built) || {};
-    return p.steps.map(s => Object.assign({ built: !!built[s.id] }, s));
+    const built = (f && f.built) || {}, cat = f && f.installed ? catalog(f) : null;
+    // (Part 6d) built: the machine doing the step on your line is yours (the monoblock does two)
+    const mine = id => (cat ? cat.some(c => (c.step.ids || [c.step.id]).includes(id) && f.installed[c.type]) : !!built[id]);
+    return p.steps.map(s => Object.assign({ built: mine(s.id) }, s));
   }
   // What the job board in the hall shows
   function board(f) {
@@ -216,26 +222,50 @@
   const DESK_BLOCK = [HALL.desk.x - 0.45, HALL.desk.x + 0.45, HALL.desk.z - 0.95, HALL.desk.z + 0.95];
 
   // The machines a product's line is made of, in the order of its steps
-  function catalog(f) {
+  // (Part 6d) the machines your line is made of, in line order: the seven bottling machines, or six with the filler-capper
+  // monoblock (layout.mono: true), which does the fill and the cap step on one frame. L: the layout (default: the built one,
+  // else the one being planned).
+  function types(f, L) {
     const B = P.BOTTLE, p = product((f && f.product) || 'bottles');
     if (!B || !p || p.id !== 'bottles') return [];
-    return B.TYPES.map((t, i) => ({ i, type: t, name: B.NAMES[t], step: p.steps[i], air: t !== 'palletizer', refill: MACH.refill[t] || null }));
+    if (L === undefined) L = f && (f.layout || f.plan);
+    return L && L.mono ? B.TYPES.filter(t => t !== 'capper').map(t => (t === 'filler' ? 'fillcap' : t)) : B.TYPES.slice();
   }
-  const stepCount = f => catalog(f).length;
+  const MONO_STEP = { id: 'fill', ids: ['fill', 'cap'], name: 'Fill and cap', does: 'Fills each bottle by weight and screws its cap on, on one frame' };
+  function catalog(f, L) {
+    const B = P.BOTTLE, p = product((f && f.product) || 'bottles');
+    if (!B || !p || p.id !== 'bottles') return [];
+    return types(f, L).map((t, i) => ({ i, type: t, num: B.NUM[t], name: B.NAMES[t], step: t === 'fillcap' ? MONO_STEP : p.steps[B.TYPES.indexOf(t)],
+      air: t !== 'palletizer', refill: MACH.refill[t === 'fillcap' ? 'capper' : t] || null }));
+  }
+  const stepCount = (f, L) => catalog(f, L).length;
+  const idOf = t => 'f' + ((P.BOTTLE && P.BOTTLE.NUM[t]) || 0); // your factory's machine ids: f1..f7, the monoblock f8
+  // the built line's machine types (for the HUD rows' counts), and a count in words ("All seven", "All six")
+  const lineTypes = f => (f && f.layout ? types(f, f.layout) : P.BOTTLE ? P.BOTTLE.TYPES.slice() : []);
+  const nWord = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || String(n);
 
   // save.factory.plan (what the planner is working on) and save.factory.layout (the line that is built):
   //   { v: 1, m: [{ x, z, dir } or null, one per step], r: [route pick per link, -1 = the shortest clear one] }
   function normLayout(L, n) {
     if (!L || typeof L !== 'object' || !Array.isArray(L.m) || !n) return null;
+    const mono = !!L.mono && n === 6;
     const m = Array.from({ length: n }, (_, i) => {
       const q = L.m[i]; if (!q || typeof q !== 'object') return null;
       const x = Math.round(+q.x), z = Math.round(+q.z), dir = +q.dir === -1 ? -1 : 1;
       return Number.isFinite(x) && Number.isFinite(z) && Math.abs(x) < 100 && Math.abs(z) < 100 ? { x, z, dir } : null;
     });
     const r = Array.from({ length: n - 1 }, (_, i) => { const v = Math.round(+((L.r || [])[i])); return Number.isFinite(v) && v >= 0 && v < 30 ? v : -1; });
-    return { v: 1, m, r };
+    return mono ? { v: 1, mono: true, m, r } : { v: 1, m, r };
   }
-  const emptyLayout = n => ({ v: 1, m: new Array(n).fill(null), r: new Array(Math.max(0, n - 1)).fill(-1) });
+  const emptyLayout = (n, mono) => (mono ? { v: 1, mono: true, m: new Array(n).fill(null), r: new Array(Math.max(0, n - 1)).fill(-1) } : { v: 1, m: new Array(n).fill(null), r: new Array(Math.max(0, n - 1)).fill(-1) });
+  // (Part 6d) the same layout with the monoblock on or off: on, it takes the filler's spot and the capper's goes; off, the
+  // capper needs placing again (its links' route picks go back to the shortest clear one)
+  function setMono(L, on) {
+    if (!L || !!L.mono === !!on) return L;
+    const m = L.m.slice(), r = L.r.slice();
+    if (on) { m.splice(3, 1); r.splice(2, 2, -1); return { v: 1, mono: true, m, r }; }
+    m.splice(3, 0, null); r.splice(2, 1, -1, -1); return { v: 1, m, r };
+  }
 
   // ---------- Geometry (world metres) ----------
   const toW = (q, lx, lz) => [q.x + q.dir * lx, q.z + q.dir * lz]; // a machine facing west is turned half round
@@ -317,7 +347,7 @@
   // Everything about a layout: each link's route, the checks (all must pass to build it), notes, and the line plan for the
   // line engine (packaging.js Line: place, ext, turns, the same shape as a plant's PLAN)
   function validate(f, layout) {
-    const cat = catalog(f), n = cat.length, L = normLayout(layout || (f && (f.plan || f.layout)), n) || emptyLayout(n);
+    const L0 = layout || (f && (f.plan || f.layout)) || null, cat = catalog(f, L0), n = cat.length, L = normLayout(L0, n) || emptyLayout(n, L0 && L0.mono);
     const m = L.m, Bd = HALL.build, checks = [], notes = [], bad = { m: {}, link: {}, use: {} };
     const placed = m.filter(Boolean).length;
     // the links: the picked route, or the shortest one that runs clear of the machines, the hall and the links before it
@@ -382,7 +412,7 @@
     links.forEach((k, i) => { if (k) k.holds = Math.floor(k.len / pitch); });
     if (m[0]) notes.push(`Forklift from the receiving dock to the ${cat[0].name}: about ${Math.round(Math.abs(m[0].x - HALL.x0) + Math.abs(m[0].z - HALL.recv.z))} m`);
     if (m[n - 1]) { const [ex, ez] = outfeed(m[n - 1]); notes.push(`Forklift from the ${cat[n - 1].name} to the shipping dock: about ${Math.round(Math.abs(HALL.x1 - ex) + Math.abs(HALL.ship.z - ez))} m`); }
-    if (f && f.rate) { const t = lineTop(f); notes.push(t.top < f.rate * 0.95 ? `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, less than your target of ${f.rate}. ${t.next}` : `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, enough for your target of ${f.rate}.`); }
+    if (f && f.rate) { const t = lineTop(f, L); notes.push(t.top < f.rate * 0.95 ? `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, less than your target of ${f.rate}. ${t.next}` : `With ${t.heads}, this line makes about ${t.top} bottles a shift at most, enough for your target of ${f.rate}.`); }
     const conv = links.reduce((s, k) => s + (k ? k.len : 0), 0);
     if (placed > 1) notes.push(`Conveyor between the machines: ${Math.round(conv)} m in all`);
     const ok = checks.every(c => c.ok);
@@ -393,8 +423,13 @@
   // What the line can make in a shift with the filler and capper heads installed (step 6 Part 4b), measured on the line
   // after warm-up, [1 L, 500 mL]: one fill valve and one chuck stop and start the whole line for every bottle; a fast
   // filler alone or a twin capper alone moves the bottleneck next door; with both the case packer sets the pace.
-  const TOPS = { '00': [380, 470], '10': [590, 590], '01': [480, 640], '11': [970, 970] };
-  function lineTop(f) {
+  const TOPS = { '00': [380, 470], '10': [590, 590], '01': [480, 640], '11': [970, 970], mono: [360, 450] };
+  function lineTop(f, L) {
+    // (Part 6d) the monoblock: one valve and one chuck on one belt, a little slower than the two machines on 1 L
+    if ((L === undefined ? f && (f.layout || f.plan) : L || {}).mono) {
+      const r = TOPS.mono, top = f && f.size === '500' ? r[1] : f && f.size === '1000' ? r[0] : Math.min(r[0], r[1]);
+      return { top, heads: 'the filler-capper monoblock', next: 'For more, fill and cap on two machines with faster heads (Plan it: Fill and cap on two machines).', fast: { filler: false, capper: false }, mono: true };
+    }
     const fast = t => (P.MK && f && f.installed && f.installed[t] && P.MK.headOf(f.installed[t]).n > 1) ? 1 : 0;
     const fi = fast('filler'), ca = fast('capper');
     const at = k => { const r = TOPS[k]; return f && f.size === '500' ? r[1] : f && f.size === '1000' ? r[0] : Math.min(r[0], r[1]); };
@@ -410,8 +445,10 @@
   function list(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 
   // A first layout to start from: an S in three rows, like the bottling plant's line, that passes every check
-  function suggest(f) {
-    const n = stepCount(f); if (n !== 7) return emptyLayout(n);
+  function suggest(f, mono) {
+    const n = stepCount(f, mono ? { mono: true } : null);
+    if (mono && n === 6) return { v: 1, mono: true, m: [{ x: -3, z: 5, dir: 1 }, { x: 5, z: 5, dir: 1 }, { x: 13, z: 5, dir: 1 }, { x: 18, z: 12, dir: -1 }, { x: 10, z: 12, dir: -1 }, { x: 5, z: 17, dir: 1 }], r: new Array(n - 1).fill(-1) };
+    if (n !== 7) return emptyLayout(n);
     return { v: 1, m: [{ x: -3, z: 5, dir: 1 }, { x: 5, z: 5, dir: 1 }, { x: 13, z: 5, dir: 1 }, { x: 18, z: 12, dir: -1 }, { x: 10, z: 12, dir: -1 }, { x: 5, z: 17, dir: 1 }, { x: 13, z: 17, dir: 1 }], r: new Array(n - 1).fill(-1) };
   }
 
@@ -419,7 +456,7 @@
   function machines(f) {
     const B = P.BOTTLE; if (!B || !f || !f.layout) return [];
     const v = validate(f, f.layout); if (!v.ok || !v.plan) return [];
-    const M = B.machines({ prefix: 'f', plan: v.plan, size: f.size === '500' ? 500 : 1000, lineName: f.name });
+    const M = B.machines({ prefix: 'f', types: types(f, f.layout), plan: v.plan, size: f.size === '500' ? 500 : 1000, lineName: f.name });
     M.forEach((m, i) => {
       // Part 2: a machine you built and installed takes the stand-in's place (same frame, panel and I/O addresses)
       if (P.MK && f.installed && f.installed[m.st]) P.MK.apply(m, f.installed[m.st]);
@@ -427,7 +464,7 @@
       if (P.PROGS && m.yours) P.PROGS.apply(m, f);
       const k = v.links[i];
       if (k) { let best = 0; segs(k.pts).forEach(([a, b], s) => { if (plen([a, b]) > plen(segs(k.pts)[best])) best = s; }); m.turnLabel = ['Link conveyor', `${fmtM(k.len)}, holds about ${k.holds} bottles`, best]; }
-      if (P.faults && P.faults.PARTS && B.PARTS['b' + (i + 1)]) P.faults.PARTS[m.id] = B.PARTS['b' + (i + 1)];
+      if (P.faults && P.faults.PARTS && B.PARTS_BY_TYPE[m.st]) P.faults.PARTS[m.id] = B.PARTS_BY_TYPE[m.st];
     });
     // Part 3: your product piping in service feeds the filler (until then it fills from a temporary tote and hose)
     if (P.PIPE) P.PIPE.attach(M, f);
@@ -456,7 +493,7 @@
   const built = f => !!(f && f.layout && validate(f, f.layout).ok);
 
   const FACTORY = { SHIFT_S, PRODUCTS, HALL, MSB, meter, product, obstacles, uses, feeders, defaults, norm, takt, perMin, fmtS, sizeOf, sizeLabel, rateText, steps, board, readout,
-    MACH, WALK, DESK_BLOCK, catalog, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
+    MACH, WALK, DESK_BLOCK, types, lineTypes, nWord, catalog, idOf, setMono, MONO_STEP, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
   P.FACTORY = FACTORY;
   if (P.PLANTS) { const pl = P.PLANTS.find(x => x.id === 'factory'); if (pl) pl.built = true; }
   if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY };

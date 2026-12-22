@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2640,6 +2640,120 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  accept     the acceptance run from the central HMI: the shift in ${rep ? Math.round(rep.ms / 100) / 10 : '?'} s, ${rep && rep.acc ? 'OEE ' + Math.round(rep.acc.oee * 100) + '%' : '?'}, passed but not in production (temporary rows listed); a run stopped; UCP-1's tile on the central HMI, its screen and back, its A1 out (No comms) and back; out of production at the boot${ok ? '' : ': ' + notes.join('; ') + (errs.length > e0 ? ' | page errors: ' + errs.slice(e0).join(' | ') : '')}`);
+  }
+  // Part 6d, the filler-capper monoblock: "Fill and cap" on one machine in the planner, the six-machine line built with the
+  // maker's monoblock (f8) in 3D, the line runs and caps, the machine builder's two heads (the chuck moved on its own,
+  // the bench test passes), its HMI, two machines again in the planner, then the job cleared
+  if (part('mono')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    if (await p.evaluate(() => !!PLCF.game.save.factory)) await step('mono: clear the old job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    let pl = null;
+    await step('mono: Fill and cap in the planner', async () => {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('[data-mono="1"]'); await p.waitForTimeout(300);
+      const t = await toasts();
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      pl = await p.evaluate(() => { const f = PLCF.game.save.factory, L = f.plan, v = PLCF.FACTORY.validate(f, L), side = (document.querySelector('#fp-side') || document.body).textContent.replace(/\s+/g, ' ');
+        return { mono: !!(L && L.mono), n: L ? L.m.length : 0, ok: v.ok, on: (document.querySelector('[data-mono="1"]') || {}).className || '', fc: /Fill and cap/.test(side), note: v.notes.find(n => /a shift at most/.test(n)) || '' }; });
+      pl.toast = t;
+      await p.screenshot({ path: path.join(OUT, 'mono-plan.png') });
+      await p.click('#fp-build'); await waitLine();
+    });
+    if (!pl || !pl.mono || pl.n !== 6 || !pl.ok || !/on/.test(pl.on) || !pl.fc || !/monoblock takes the filler's spot/.test(pl.toast)) notes.push('planner: ' + JSON.stringify(pl));
+    const line = await p.evaluate(() => { const G = PLCF.game, M = G.MACHINES.filter(m => m.kind !== 'utility'), m = G.byId('f8'), v = m && G.scene.views.find(x => x.m === m);
+      return { ids: M.map(x => x.id + ':' + x.st).join(' '), mono: v ? v.mono : null, door: !!(v && v.door), name: m ? m.name : '' }; });
+    if (!/f8:fillcap/.test(line.ids) || /f3:|f4:/.test(line.ids) || line.ids.split(' ').length !== 6 || !line.mono || Math.abs(line.mono.f - 1.6) > 0.01 || Math.abs(line.mono.c - 3.3) > 0.01) notes.push('the line: ' + JSON.stringify(line));
+    let made = null;
+    await step('mono: run the line', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.filter(m => m.kind !== 'utility').every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      made = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults;
+        for (let i = 0; i < 18000; i++) for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        for (const m of M) m.sim.events.length = 0;
+        const s = PLCF.game.LINE.stats, it = PLCF.game.LINE.items; return { made: s.made, bad: s.bad, good: s.good, capped: it.filter(b => b.cap === 2 || b.capped).length };
+      });
+      if (!(made.made > 70) || made.bad) notes.push('the line run: ' + JSON.stringify(made));
+      await p.evaluate(() => { const G = PLCF.game, S = G.scene, v = S.views.find(x => x.m.id === 'f8'); G.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.45, 0, 0)); Object.assign(S.orbit, { theta: 0.35 + v.g.rotation.y, phi: 1.2, radius: 5.2 }); S.orbit.target.set(c.x, 1.3, c.z); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'mono-3d.png') });
+    });
+    const S = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { T: s.type, x: s.build.head.x, x2: s.build.head.x2, h2: !!document.querySelector('#mb-ov [data-head="2"], .mb-svg [data-head="2"]'), testing: s.testing, play: !!s.play, dev: s.build.dev.map(d => d.job + '@' + d.x).join(' '),
+      last: s.last ? { pass: s.last.pass, runs: s.last.runs.map(r => r.name + ' ' + (r.pass ? 'pass' : 'fail: ' + r.lines.filter(l => !l.pass).map(l => l.text).join('; '))).join(' / ') } : null, side: (document.querySelector('#mb-side') || {}).textContent || '' }; });
+    let b0 = null, b1 = null, b2 = null;
+    await step('mono: the builder\'s two heads', async () => {
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      await p.click('[data-type=fillcap]'); await p.waitForTimeout(300);
+      b0 = await S();
+      await p.click('[data-sel-head]'); await p.waitForTimeout(150);
+      await p.click('[data-hmv="0.05"][data-h="2"]'); await p.waitForTimeout(150);
+      b1 = await S();
+      await p.screenshot({ path: path.join(OUT, 'mono-builder.png') });
+      await p.click('[data-hmv="-0.05"][data-h="2"]'); await p.waitForTimeout(150);
+      const d0 = (await S()).dev;
+      await p.click('#mb-maker'); await p.waitForTimeout(100);
+      if ((await S()).dev === d0 && d0) await p.click('#mb-maker');
+      await p.waitForTimeout(200);
+      await p.click('#mb-test');
+      for (let k = 0; k < 80; k++) { await p.waitForTimeout(250); b2 = await S(); if (!b2.testing && b2.last) break; }
+      if (b2.play) await p.click('#mb-stopw');
+      await p.click('#mb-close'); await p.waitForTimeout(300);
+    });
+    if (!b0 || b0.T !== 'fillcap' || !b0.h2 || Math.abs(b0.x - 1.6) > 0.001 || Math.abs(b0.x2 - 3.3) > 0.001 || !/Heads:/.test(b0.side)) notes.push('builder: ' + JSON.stringify(b0 && { T: b0.T, x: b0.x, x2: b0.x2, h2: b0.h2 }));
+    if (!b1 || Math.abs(b1.x2 - 3.35) > 0.001 || Math.abs(b1.x - 1.6) > 0.001 || !/Capping chuck at|Chuck at/i.test(b1.side)) notes.push('the chuck moved: ' + JSON.stringify(b1 && { x: b1.x, x2: b1.x2 }));
+    if (!b2 || !b2.last || !b2.last.pass) notes.push('bench test: ' + JSON.stringify(b2 && b2.last));
+    let hm = '';
+    await step('mono: its HMI', async () => {
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.byId('f8'))); await p.waitForTimeout(500);
+      hm = await p.evaluate(() => document.querySelector('#hmi').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!/Filler-capper/.test(hm)) notes.push('HMI: ' + hm.slice(0, 160));
+    let cp = null;
+    await step('mono: its cabinet and prints', async () => {
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('f8'))); await p.waitForTimeout(500);
+      const cab = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'mono-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.byId('f8'))); await p.waitForTimeout(500);
+      const pr = await p.evaluate(() => { const el = document.querySelector('#prints') || document.querySelector('[id*=print]'); return el ? el.textContent.replace(/\s+/g, ' ') : ''; });
+      await p.screenshot({ path: path.join(OUT, 'mono-prints.png') });
+      await p.evaluate(() => PLCF.prints.close && PLCF.prints.close());
+      cp = { cab: ['PE_FILL', 'PE_CAP', 'CAP_OK', 'TORQUE_OK', 'FILL', 'CHUCK'].filter(t => !cab.includes(t)), pr: ['PE_CAP', 'TORQUE_OK', 'WEIGHT'].filter(t => !pr.includes(t)) };
+    });
+    if (!cp || cp.cab.length || cp.pr.length) notes.push('cabinet and prints miss: ' + JSON.stringify(cp));
+    let two = null;
+    await step('mono: two machines again in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.click('[data-mono="0"]'); await p.waitForTimeout(300);
+      two = await p.evaluate(() => { const L = PLCF.game.save.factory.plan; return { mono: !!L.mono, n: L.m.length, empty: L.m[3] === null, built: !!PLCF.game.save.factory.layout.mono }; });
+      two.toast = await toasts();
+      await p.evaluate(() => { const b = document.querySelector('#fp-close'); if (b) b.click(); });
+      await p.waitForTimeout(300);
+    });
+    if (!two || two.mono || two.n !== 7 || !two.empty || !two.built || !/place the capper/.test(two.toast)) notes.push('two machines again: ' + JSON.stringify(two));
+    await step('mono: clear the job', async () => {
+      await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  mono       the monoblock line (${line.ids}): ${made ? made.made : '?'} bottles in 180 s, the builder's chuck moved alone, bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' / ') + (errs.length > e0 ? ' / errors: ' + errs.slice(e0).join(' | ') : '')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

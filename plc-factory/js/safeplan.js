@@ -20,7 +20,7 @@
   document.body.appendChild(el);
   let S = null, type = null, sel = null, armed = {}, last = null, testing = false, walkBack = false, zoom = 1;
   const job = () => G().save.factory;
-  const T = () => BT.TYPES;
+  const T = () => (P.FACTORY ? P.FACTORY.lineTypes(job()) : BT.TYPES); // (Part 6d) your line's machines
   const nameOf = t => BT.NAMES[t] || t;
 
   // ---------- The parts, as chips ----------
@@ -77,7 +77,7 @@
   // a stand-in for the machine, to draw sheet 4 with your circuit (the prints follow m.sfCfg when m.sfDraft is set)
   function stub() {
     const i = T().indexOf(type), M = (G().MACHINES || []).find(m => m.st === type && m.kind === 'station');
-    return { id: M ? M.id : 'f' + (i + 1), st: type, name: M ? M.name : `${i + 1}: ${nameOf(type)}`, short: nameOf(type), mod: 'bottling', kind: 'station',
+    return { id: M ? M.id : P.FACTORY.idOf(type), st: type, name: M ? M.name : `${i + 1}: ${nameOf(type)}`, short: nameOf(type), mod: 'bottling', kind: 'station',
       air: type !== 'palletizer', io: M ? M.io : {}, sfGuard: SA.isGuarded(type), sfCfg: SA.cfgOf(filled(), type), sfDraft: true };
   }
   function mapHTML() {

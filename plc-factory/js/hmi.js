@@ -199,15 +199,15 @@
       const n = A.now(R), stop = R.cur ? R.cur.now : '';
       return `<h3>Acceptance run</h3><div class="hm-oee hm-acc"><div><small>Time</small><b>${A.mmss(n.t)} / ${A.mmss(n.T)}</b></div><div><small>Filled</small><b>${n.filled}</b></div><div><small>Target pace</small><b>${Math.floor(n.pace)}</b></div>
         <div><small>Availability</small><b>${pc(n.a)}</b></div><div><small>Performance</small><b>${pc(n.p)}</b></div><div><small>Quality</small><b>${pc(n.q)}</b></div><div><small>OEE so far</small><b class="${n.oee >= A.PASS ? 'ok' : 'bad'}">${pc(n.oee)}</b></div></div>
-        <p class="hm-note">${stop ? `<b>The filler is standing:</b> ${esc(stop)}. ` : ''}Counted at the filler, the key machine. A stop of ${A.STOP_S} s or more is lost time (availability); shorter waits and a slow line show in performance; bad bottles in quality. OEE ${pc(A.PASS)} passes.</p>`;
+        <p class="hm-note">${stop ? `<b>The ${A.keyName(R.kt)} is standing:</b> ${esc(stop)}. ` : ''}Counted at the ${A.keyName(R.kt)}, the key machine. A stop of ${A.STOP_S} s or more is lost time (availability); shorter waits and a slow line show in performance; bad bottles in quality. OEE ${pc(A.PASS)} passes.</p>`;
     }
     const L = G().accept.last(), a = L ? L.res : f.accept;
-    if (!a) return `<h3>Acceptance run</h3><p class="hm-note">Before your factory goes into production it runs one shift (${A.mmss(P.FACTORY ? P.FACTORY.SHIFT_S : 900)}) at your target of ${f.rate} a shift, counted at the filler and scored on OEE: availability x performance x quality. ${pc(A.PASS)} passes. Start it with Acceptance run above.</p>`;
+    if (!a) return `<h3>Acceptance run</h3><p class="hm-note">Before your factory goes into production it runs one shift (${A.mmss(P.FACTORY ? P.FACTORY.SHIFT_S : 900)}) at your target of ${f.rate} a shift, counted at the ${A.keyOf(f)} and scored on OEE: availability x performance x quality. ${pc(A.PASS)} passes. Start it with Acceptance run above.</p>`;
     // what is still temporary now (the job board), not when the run ended
     const left = f.prod ? [] : A.blockers(f);
     return `<h3>Acceptance run: ${a.pass ? 'passed' : 'failed'}</h3><ul class="hm-rep">${A.lines(a).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
       <p class="hm-note ${f.prod ? 'ok' : ''}">${f.prod ? 'Your factory is in production.' : a.pass ? (left.length ? `Not in production yet: still temporary: ${left.map(esc).join('; ')}.` : 'Not in production: the line changed since this run. Run it again.') : 'Fix what held it up, then run it again.'}</p>
-      <p class="hm-note">The acceptance run counts bottles at the filler. Line performance below counts good cases at the palletizer, so it trails by the time a bottle takes to get down the line.</p>`;
+      <p class="hm-note">The acceptance run counts bottles at the ${A.keyName(a.kt)}. Line performance below counts good cases at the palletizer, so it trails by the time a bottle takes to get down the line.</p>`;
   }
   // Line performance (plants with a linked line)
   function oeePanel() {

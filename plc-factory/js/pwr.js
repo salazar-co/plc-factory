@@ -543,7 +543,7 @@
     const live = inService(f);
     for (const m of M) {
       m.mcc = null; m.mccFeed = null;
-      if (!live || !BT() || !BT().TYPES.includes(m.st)) continue;
+      if (!live || !BT() || !BT().KINDS.includes(m.st)) continue;
       const o = {};
       for (const t of ['M1', 'M2']) {
         const id = m.st + ':' + t, mo = motorOf(live.ctx, id), b = live.sys.br[id]; if (!mo || !b) continue;

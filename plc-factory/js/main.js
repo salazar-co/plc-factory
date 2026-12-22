@@ -815,7 +815,7 @@
     if (!FAC || SHIFT || !save.factory || !LINE || ACC || !P.ACCEPT) return false;
     ACC = P.ACCEPT.start(save.factory, MACHINES); if (!ACC) return false;
     accLast = null;
-    toast(`Acceptance run: ${P.ACCEPT.mmss(ACC.T)} at your target of ${save.factory.rate} a shift, counted at the filler. The line is stocked; keep it running, and refill it if it runs short. OEE ${P.ACCEPT.pct(P.ACCEPT.PASS)} or more passes.`, 'ok');
+    toast(`Acceptance run: ${P.ACCEPT.mmss(ACC.T)} at your target of ${save.factory.rate} a shift, counted at the ${P.ACCEPT.keyName(ACC.kt)}. The line is stocked; keep it running, and refill it if it runs short. OEE ${P.ACCEPT.pct(P.ACCEPT.PASS)} or more passes.`, 'ok');
     return true;
   }
   // out of production: on the central HMI's alarm list too (a toast is gone in 4 s)

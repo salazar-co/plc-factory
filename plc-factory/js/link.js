@@ -45,7 +45,7 @@
   // machine that produces it; its data type: the UDT HANDSHAKE (ConnectionStatus : CONNECTION_STATUS first, then
   // Ready : BOOL) or a plain DINT (bit 0 is Ready, and nothing says whether the data is fresh)
   const VIAS = ['cable', 'net'];
-  const HS_NAME = { rinser: 'Rinser_HS', filler: 'Filler_HS', capper: 'Capper_HS', blabeler: 'Labeler_HS', casepacker: 'CasePacker_HS', palletizer: 'Palletizer_HS' };
+  const HS_NAME = { rinser: 'Rinser_HS', filler: 'Filler_HS', capper: 'Capper_HS', blabeler: 'Labeler_HS', casepacker: 'CasePacker_HS', palletizer: 'Palletizer_HS', fillcap: 'FillerCapper_HS' };
   const HS_TYPES = {
     hs: { name: 'HANDSHAKE', short: 'HANDSHAKE (UDT)', what: 'a UDT: ConnectionStatus (CONNECTION_STATUS) first, then Ready (BOOL)' },
     dint: { name: 'DINT', short: 'DINT', what: 'a plain DINT: bit 0 is Ready, and nothing else' }
@@ -75,7 +75,7 @@
   // a device of a machine's panel by its point: wiring.js names it the way the prints and the meter do
   function devOf(f, t, i, addr) {
     const W = WR(); if (!W || !W.devices) return null;
-    const D = W.devices({ id: 'f' + (i + 1), io: ioOf(f, t), loads: BT() && BT().LOADS ? BT().LOADS(t) : [] });
+    const D = W.devices({ id: FAC() ? FAC().idOf(t) : 'f' + (i + 1), io: ioOf(f, t), loads: BT() && BT().LOADS ? BT().LOADS(t) : [] });
     const d = D.I.concat(D.O).find(x => x.addr === addr);
     return d ? { dev: d.dev, term: d.term, line: d.line, tag: d.tag } : null;
   }

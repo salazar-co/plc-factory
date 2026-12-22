@@ -1341,6 +1341,35 @@
         this.hit(hg, m.id, 'inspect:chuck', 0.3, 2.5, 1.5, 0, 'Inspect the capping chuck');
         if (!BLD) eyes.push(pe(2.545, 'I:0/2', 'PE_CAP'));
       }
+      if (T === 'fillcap') {
+        // (Part 6d) the filler-capper monoblock: the filler's valve over its scale and the capper's chuck, cap bowl and chute
+        // on one frame over one belt, run by one PLC. Each head is drawn in its own group moved to where it sits on the belt.
+        const FC = BTL.FC, fx = BLD ? BLD.head.x : FC.F, cx = BLD ? BLD.head.x2 : FC.C;
+        const hf = at(new THREE.Group(), fx - 2.5, 0, 0), hc = at(new THREE.Group(), cx - 2.5, 0, 0); g.add(hf); g.add(hc);
+        hf.add(at(box(0.12, 1.6, 0.12, steel), 2.5, 1.7, -0.6)); hf.add(at(box(0.12, 0.1, 0.62, steel), 2.5, 2.45, -0.3));
+        hf.add(at(cyl(0.35, 0.35, 0.6, mat(0xd8dee4, { metalness: 0.7, roughness: 0.25 })), 2.5, 2.85, -0.3));
+        hf.add(at(cyl(0.05, 0.03, 0.25, mat(0xb9c2c9, { metalness: 0.6 })), 2.5, 1.38, 0));
+        v.stream = cyl(0.012, 0.012, 0.18, new THREE.MeshBasicMaterial({ color: 0xf4a259, transparent: true, opacity: 0.8 })); hf.add(at(v.stream, 2.5, 1.2, 0));
+        hf.add(at(box(0.3, 0.03, 0.3, mat(0x9aa4ad, { metalness: 0.7 })), 2.5, 0.905, 0));
+        hf.add(at(box(0.3, 0.2, 0.06, dark), 2.5, 1.3, 0.65)); hf.add(at(box(0.04, 0.5, 0.04, steel), 2.5, 1.0, 0.65));
+        this.label(hf, 'Fill valve', 'FILL O:0/1, WEIGHT I:1.0', 2.5, 3.35, -0.3);
+        this.hit(hf, m.id, 'inspect:valve', 0.3, 2.5, 1.45, 0, 'Inspect the fill valve');
+        this.hit(hf, m.id, 'inspect:loadcell', 0.35, 2.5, 1.3, 0.65, 'Inspect the load cell and scale display');
+        hc.add(at(box(0.12, 1.6, 0.12, steel), 2.5, 1.7, -0.6)); hc.add(at(box(0.12, 0.1, 0.62, steel), 2.5, 2.35, -0.3));
+        v.chuck = new THREE.Group(); at(v.chuck, 2.5, 1.45, 0); hc.add(v.chuck); v.chuck.add(cyl(0.07, 0.06, 0.2, mat(0xe0a800, { metalness: 0.4 }))); v.chuck.add(at(box(0.16, 0.03, 0.03, dark), 0, -0.05, 0));
+        hc.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.2, 0.35, 18, 1, true), mat(0x6c757d, { metalness: 0.4, side: THREE.DoubleSide })), 1.7, 2.1, -0.75));
+        const chute = box(0.08, 0.06, 0.9, steel); chute.rotation.x = -0.5; hc.add(at(chute, 2.1, 1.75, -0.4)); chute.rotation.y = 0.5;
+        this.label(hc, 'Capping chuck', 'CHUCK O:0/2, TORQUE_OK I:0/6; caps: refill with E', 2.5, 2.75, -0.3);
+        this.hit(hc, m.id, 'refill', 0.45, 1.7, 2.1, -0.75, 'Refill the cap hopper');
+        this.hit(hc, m.id, 'inspect:capchute', 0.3, 2.1, 1.75, -0.4, 'Inspect the cap chute');
+        this.hit(hc, m.id, 'inspect:chuck', 0.3, 2.5, 1.5, 0, 'Inspect the capping chuck');
+        // the frame that carries both heads: one top beam joins their columns
+        g.add(at(box(cx - fx + 0.12, 0.1, 0.12, steel), (fx + cx) / 2, 2.55, -0.6));
+        g.add(at(box(cx - fx - 0.1, 0.06, 0.12, steel), (fx + cx) / 2, 2.5, -0.6));
+        this.label(g, 'Filler-capper monoblock', 'one PLC, one belt, two heads', (fx + cx) / 2, 3.75, -0.6);
+        if (!BLD) eyes.push(pe(FC.F + 0.045, 'I:0/2', 'PE_FILL'), pe(FC.C + 0.045, 'I:0/4', 'PE_CAP'));
+        v.hc = hc; v.hf = hf;
+      }
       if (T === 'blabeler') {
         v.screw = new THREE.Group(); at(v.screw, 0.2, 1.0, 0.11); g.add(v.screw);
         const sc = cyl(0.04, 0.04, 0.6, mat(0x2ecc71)); sc.rotation.z = Math.PI / 2; v.screw.add(at(sc, 0.3, 0, 0));
@@ -1508,9 +1537,10 @@
       // Step 6 Part 4d: in your factory the capper, case packer and palletizer have a guard door with its interlock
       // switch GS1 (the safety relay's input 2). See-through polycarbonate in a yellow frame; it swings out on its hinge.
       // The palletizer's gate is on the pallet side (behind the line), so it swings the other way.
-      if (m.sfGuard && root.PLCF.safety && ['capper', 'casepacker', 'palletizer'].includes(T)) {
+      if (m.sfGuard && root.PLCF.safety && ['capper', 'casepacker', 'palletizer', 'fillcap'].includes(T)) {
         const gst = root.PLCF.safety.layout(m).gst || '440K', n = NV || 1;
         const D = T === 'capper' ? { p: hg, x0: 2.08 - (n - 1) * 0.21, x1: 2.92, y0: 0.95, y1: 1.85, z: 0.56, s: 1 }
+          : T === 'fillcap' ? { p: v.hc, x0: 2.08, x1: 2.92, y0: 0.95, y1: 1.85, z: 0.56, s: 1 }
           : T === 'casepacker' ? { p: hg, x0: 2.26, x1: 3.54, y0: 0.95, y1: 2.35, z: 0.68, s: 1 }
           : { p: g, x0: 2.2, x1: 3.8, y0: 0.1, y1: 1.6, z: -2.1, s: -1 };
         const w = D.x1 - D.x0, h = D.y1 - D.y0, ym = (D.y0 + D.y1) / 2, fy = mat(0xf2c200, { metalness: 0.3 });
@@ -1542,9 +1572,10 @@
       // filler's back column; the palletizer's eyes on RIO1, an ArmorBlock on the front of its frame. Their MS and NS
       // lights follow the connection (NET.nsLed): green, flashing green while it connects, flashing red once it timed out.
       const NETD = m.net && root.PLCF.NET ? m.net.dev : null;
+      const hg0 = hg;
       const netLed = (p, x, y, z) => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshBasicMaterial({ color: 0x1d2a22 })); p.add(at(l, x, y, z)); return l; };
-      if (NETD && NETD.VB1 && T === 'filler') {
-        const d = NETD.VB1, x = NV ? 2.64 : 2.5, y = 1.8, z = -0.5, n = Math.max(1, d.pts.length);
+      if (NETD && NETD.VB1 && (T === 'filler' || T === 'fillcap')) {
+        const d = NETD.VB1, x = NV ? 2.64 : 2.5, y = 1.8, z = -0.5, n = Math.max(1, d.pts.length), hg = T === 'fillcap' ? v.hf : hg0;
         hg.add(at(box(0.05 * n + 0.06, 0.05, 0.09, mat(0x9aa4ad, { metalness: 0.6 })), x - 0.02, y - 0.06, z));
         for (let k = 0; k < n; k++) hg.add(at(box(0.04, 0.1, 0.07, mat(0x1f5fa8)), x - 0.02 - (n - 1) * 0.025 + k * 0.05, y + 0.02, z + 0.005));
         const nx = x + 0.025 * n + 0.07; hg.add(at(box(0.07, 0.14, 0.09, mat(0x2a2f35)), nx, y - 0.01, z));
@@ -1585,6 +1616,7 @@
         m, g, kit, // kit: the devices of a machine you built (step 6 Part 2), drawn where you put them
         heads: v.heads ? v.heads.length : 0, // an inline head's valves or chucks (Part 4b)
         door: v.door || null, // the guard door on the capper, case packer and palletizer of your factory (Part 4d)
+        mono: v.hf ? { f: v.hf.position.x + 2.5, c: v.hc.position.x + 2.5 } : null, // where the monoblock's two heads sit (Part 6d)
         update: (dt, t) => {
           fr.tex.offset.x = -cell.beltPos / (5 / 10); turnTex.forEach(tx => tx.offset.x = -cell.beltPos * 2); fr.rollers.forEach(r => r.rotation.y = -cell.beltPos / 0.07); fan.rotation.z = -cell.beltPos * 40;
           for (const e of eyes) e.v.update(cell.pe(e.x) ? 0.2 : null);
@@ -1607,6 +1639,7 @@
           } else {
             if (T === 'filler') { v.stream.visible = !!cell.out[1]; }
             if (T === 'capper') { v.chuck.position.y = cell.out[1] ? 1.36 : 1.45; if (cell.out[1]) v.chuck.rotation.y += dt * 25; }
+            if (T === 'fillcap') { v.stream.visible = !!cell.out[1]; v.chuck.position.y = cell.out[2] ? 1.36 : 1.45; if (cell.out[2]) v.chuck.rotation.y += dt * 25; }
           }
           if (T === 'blabeler') { v.screw.children.forEach((c, i) => { if (i) c.position.x = 0.06 + ((i - 1) * 0.12 + cell.beltPos * 0.48) % 0.6; }); if (v.rod) v.rod.position.set(3.0, 1.02, 0.5 - cell.pusher * 0.6); if (v.camLed) v.camLed.material.color.setHex(cell.inputs()[3] ? 0xff2a2a : cell.inputs()[2] ? 0x22dd55 : 0x333333); v.roll.scale.set(1, Math.max(0.3, cell.labels / 800), Math.max(0.3, cell.labels / 800)); }
           if (T === 'casepacker') { if (v.gate) v.gate.position.set(1.52, cell.out[2] ? 1.0 : 1.25, 0.15); const r = cell.robot || 0, ph = r < 0.5 ? r * 2 : 1, lift = r < 0.5 ? 0 : (r - 0.5) * 2; v.head.position.set(2.9 + ph * (1.35 * lift), 1.45 - 0.2 * Math.sin(Math.min(1, ph) * Math.PI) + 0.3 * lift, 0); }

@@ -25,7 +25,7 @@
   // follows what you piped, and the integrator (not a machine maker) drew it and wrote its program
   const UT = () => P.UTIL;
   const utilOK = () => !!(UT() && job() && UT().plan(job()));
-  const T = () => BT.TYPES.concat(utilOK() ? [UT().TYPE] : []);
+  const T = () => (P.FACTORY ? P.FACTORY.lineTypes(job()) : BT.TYPES).concat(utilOK() ? [UT().TYPE] : []); // (Part 6d) your line's machines
   const isU = t => !!(UT() && t === UT().TYPE);
   const nameOf = t => (isU(t) ? 'Utilities panel UCP-1' : BT.NAMES[t] || t);
   const maker = () => (isU(type) ? 'the integrator\'s' : 'the machine maker\'s');

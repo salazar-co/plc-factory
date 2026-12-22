@@ -211,7 +211,7 @@ module.exports = function factoryChecks(P, check) {
   const jobBad = MK.TYPES.flatMap(t => MK.JOBS[t].filter(j => !dKinds.some(k => (j.dev === 'sense' ? K[k].sense : j.dev === k))).map(j => t + ' ' + j.tag));
   const makerBad = MK.TYPES.filter(t => !eq(MK.normBuild(MK.makerBuild(t)), MK.makerBuild(t)));
   const pr = MK.price(MK.makerBuild('filler'));
-  check(G, 'Part 2: parts catalog', MK.TYPES.join() === BT2.TYPES.join() && !headBad.length && dKinds.length === 9 && dKinds.every(k => K[k].price > 0 && K[k].blurb && K[k].sees) && !jobBad.length && !makerBad.length
+  check(G, 'Part 2: parts catalog', MK.TYPES.join() === (BT2.KINDS || BT2.TYPES).join() && !headBad.length && dKinds.length === 9 && dKinds.every(k => K[k].price > 0 && K[k].blurb && K[k].sees) && !jobBad.length && !makerBad.length
     && pr.total === MK.FRAME.price + MK.HEADS.filler.price + K.pe_clear.price,
     `${MK.TYPES.length} heads, ${dKinds.length} device kinds; maker's filler ${MK.money ? MK.money(pr.total) : pr.total}${headBad.length ? '; bad heads ' + headBad : ''}${jobBad.length ? '; no device for ' + jobBad : ''}${makerBad.length ? '; maker builds not clean ' + makerBad : ''}`);
   // a saved build is cleaned up: numbers clamped, unknown parts dropped, a job only on a device that can do it, one device per job
@@ -226,7 +226,8 @@ module.exports = function factoryChecks(P, check) {
   // the machine maker's drawing of each machine passes its commissioning test, for both bottle sizes, at least as fast as the line needs
   const fb = F.norm({ product: 'bottles', size: 'both', rate: 480 });
   const mk = MK.TYPES.map(t => ({ t, r: MK.commission(MK.makerBuild(t), fb, {}) }));
-  const mkBad = mk.filter(x => !x.r.pass || !(x.r.perMin >= x.r.need) || x.r.runs.length !== (x.t === 'palletizer' ? 1 : 2));
+  // (Part 6d) the monoblock is the one slower than a 480 line at 1 L (one valve and one chuck on one belt): the planner says so
+  const mkBad = mk.filter(x => !x.r.pass || !(x.r.perMin >= x.r.need * (x.t === 'fillcap' ? 0.9 : 1)) || x.r.runs.length !== (x.t === 'palletizer' ? 1 : 2));
   check(G, 'Part 2: maker\'s builds pass', !mkBad.length, mkBad.length ? mkBad.map(x => x.t + ': ' + x.r.runs.map(r => r.name + ' ' + (r.pass ? 'pass' : 'fail')).join(', ')).join('; ')
     : mk.map(x => `${x.t} ${x.r.perMin.toFixed(0)}/min`).join(', ') + ` (the line needs ${mk[0].r.need.toFixed(0)}/min)`);
 
@@ -325,7 +326,7 @@ module.exports = function factoryChecks(P, check) {
   };
   const lf = F.norm({ product: 'bottles', size: '1000', rate: 480, layout: sug });
   const a1 = runLine(lf, 300);
-  const lm = JSON.parse(JSON.stringify(lf)); lm.installed = {}; for (const t of MK.TYPES) lm.installed[t] = MK.makerBuild(t);
+  const lm = JSON.parse(JSON.stringify(lf)); lm.installed = {}; for (const t of BT2.TYPES) lm.installed[t] = MK.makerBuild(t);
   const a2 = runLine(F.norm(lm), 300);
   check(G, 'Part 2: maker\'s builds = stand-ins', a1.stats === a2.stats && a2.M.every(m => m.yours) && !a1.M.some(m => m.yours), `the same ${a2.cnt.a} good cases, ${JSON.parse(a2.stats).made} bottles made, all 7 yours`);
   const lc = JSON.parse(JSON.stringify(lf)); lc.installed = {
@@ -337,7 +338,7 @@ module.exports = function factoryChecks(P, check) {
     casepacker: BB('casepacker', b => { b.head.x = 3.0; dv(b, 'GATE').x = 1.145; dv(b, 'PE_COUNT').x = 1.3; dv(b, 'ZONE_FULL').x = 2.08; }),
     palletizer: BB('palletizer', b => { dv(b, 'PE_PICK').kind = 'pe_diffuse'; })
   };
-  const passAll = MK.TYPES.every(t => MK.commission(lc.installed[t], lc, {}).pass);
+  const passAll = BT2.TYPES.every(t => MK.commission(lc.installed[t], lc, {}).pass);
   const a3 = runLine(F.norm(lc), 300);
   check(G, 'Part 2: a line of your builds runs', passAll && a3.cnt.a >= 8 && !a3.cnt.bad && !a3.inc,
     `heads moved, an ultrasonic, a capacitive prox, a diffuse eye, the pusher 5 pockets on: ${passAll ? 'each passes its test' : 'NOT all pass their tests'}; ${a3.cnt.a} good cases in 300 s, ${a3.cnt.bad} bad, ${a3.inc} incidents`);

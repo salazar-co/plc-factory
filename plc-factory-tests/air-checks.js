@@ -41,9 +41,9 @@ module.exports = function airChecks(P, check) {
   const sizesUp = A.SIZE_IDS.every((s, i) => !i || (A.SIZES[s].id > A.SIZES[A.SIZE_IDS[i - 1]].id && A.SIZES[s].m > A.SIZES[A.SIZE_IDS[i - 1]].m));
   const oilFree = Object.keys(A.COMPS).filter(k => !A.COMPS[k].oil).join(), duty = Object.keys(A.COMPS).filter(k => A.COMPS[k].duty).map(k => k + ' ' + A.COMPS[k].duty).join();
   check(G, 'parts catalog', !bad.length && Object.keys(A.COMPS).length === 5 && RV.length === 4 && recvUp && Object.keys(A.DRAINS).length === 3 && Object.keys(A.DRYERS).length === 3
-    && Object.keys(A.RFILT).length === 2 && Object.keys(A.PARTS).length === 11 && Object.keys(A.USE).sort().join() === 'blabeler,capper,casepacker,filler,rinser,unscrambler'
+    && Object.keys(A.RFILT).length === 2 && Object.keys(A.PARTS).length === 11 && Object.keys(A.USE).sort().join() === 'blabeler,capper,casepacker,fillcap,filler,rinser,unscrambler'
     && sizesUp && oilFree === 'scroll' && duty === 'piston 0.5' && A.DRYERS.des30.purge > 0 && A.MIN_OK === 5 && A.SET_FR === 5.5,
-  bad.length ? 'bad: ' + bad.join(', ') : `5 compressors (oil-free: ${oilFree}; ${duty} duty), 4 receivers, 3 drains, 3 dryers, 2 room filters, ${Object.keys(A.PARTS).length} parts, the air of 6 machines, 4 pipe sizes`);
+  bad.length ? 'bad: ' + bad.join(', ') : `5 compressors (oil-free: ${oilFree}; ${duty} duty), 4 receivers, 3 drains, 3 dryers, 2 room filters, ${Object.keys(A.PARTS).length} parts, the air of ${Object.keys(A.USE).length} machine types (the monoblock too), 4 pipe sizes`);
 
   // ---------- A saved system is cleaned up ----------
   const junk = { v: 9, pads: {

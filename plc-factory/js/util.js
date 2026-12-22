@@ -659,7 +659,7 @@
       };
     }
     pipe() { return this.line ? this.line.product : null; }
-    fillerSt() { return this.line ? this.line.stations.find(s => s.type === 'filler') : null; }
+    fillerSt() { return this.line ? this.line.stations.find(s => s.type === 'filler' || s.type === 'fillcap') : null; } // (Part 6d) or the monoblock
     airP() { const A = this.line && this.line.air; return A && A.pl ? A.pl.p : 6.5; }
     inputs() { return readIns(this.pl, this.W); }
     analog() { return readAI(this.pl, this.W); }

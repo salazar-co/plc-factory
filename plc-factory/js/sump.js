@@ -102,8 +102,10 @@
     const F = FAC(); if (!F || !f) return null;
     const L = layout || f.layout; if (!L) return null;
     const v = F.validate(f, L); if (!v.plan) return null;
-    const i = v.cat.findIndex(c => c.type === 'filler'); if (i < 0) return null;
-    const q = L.m[i], b = f.installed && f.installed.filler, hx = b && b.head && Number.isFinite(b.head.x) ? b.head.x : 2.5;
+    // (Part 6d) the machine that fills: the filler, or the filler-capper monoblock (its fill valve sits further in)
+    const i = v.cat.findIndex(c => c.type === 'filler' || c.type === 'fillcap'); if (i < 0) return null;
+    const ft = v.cat[i].type, BT = P.BOTTLE || (root.PLCF && root.PLCF.BOTTLE);
+    const q = L.m[i], b = f.installed && f.installed[ft], hx = b && b.head && Number.isFinite(b.head.x) ? b.head.x : ft === 'fillcap' && BT ? BT.FC.F : 2.5;
     const [sx, sz] = F.toW(q, hx, 0), start = [r3(sx), r3(sz)];
     return { f, v, L, start, filler: { i, q, hx, name: v.cat[i].name }, key: start.join(',') };
   }
@@ -430,7 +432,7 @@
     const rt = {
       sys, g, pl, st, events, ctx, hose: false, horn: false, quiet: false, acc: 0, inQ: 0, line: null, tripSaid: [false, false],
       // a message: to the filler (where the trench starts), so the game shows it, and kept here
-      say(msg) { const L = rt.line, s0 = L && (L.stations.find(x => x.type === 'filler') || L.stations[0]); if (s0) s0.events.push(msg); events.push(msg); if (events.length > 50) events.shift(); },
+      say(msg) { const L = rt.line, s0 = L && (L.stations.find(x => x.type === 'filler' || x.type === 'fillcap') || L.stations[0]); if (s0) s0.events.push(msg); events.push(msg); if (events.length > 50) events.shift(); },
       // every scan from the line: the water that came down the trench since the last step
       step(dt, L) {
         if (L) rt.line = L;

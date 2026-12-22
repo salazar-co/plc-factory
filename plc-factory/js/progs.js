@@ -22,9 +22,10 @@
   const P = root.PLCF || {};
   const MK = () => P.MK, PK = () => P.PACK, LX = () => P.lx, TR = () => P.trace;
   const clone = o => JSON.parse(JSON.stringify(o));
-  const ORDER = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer'];
-  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'labeler', casepacker: 'case packer', palletizer: 'palletizer' };
-  const NEXT = { unscrambler: 'rinser', rinser: 'filler', filler: 'capper', capper: 'labeler', blabeler: 'case packer', casepacker: 'palletizer' };
+  // (Part 6d) the filler-capper monoblock last: its work order is WO-9181
+  const ORDER = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer', 'fillcap'];
+  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper' };
+  const NEXT = { unscrambler: 'rinser', rinser: 'filler', filler: 'capper', capper: 'labeler', blabeler: 'case packer', casepacker: 'palletizer', fillcap: 'labeler' };
   const woId = type => 'own-' + type;
   const woNum = type => 'WO-91' + (ORDER.indexOf(type) + 1) + '1';
   const addrOf = (io, tag) => Object.keys(io || {}).find(a => io[a] && io[a].tag === tag) || null;
@@ -497,6 +498,11 @@
     filler: { job: 'stops each bottle under the valve (PE_FILL), fills it by weight (WEIGHT, scaled from 4-20 mA) to 525 g for 500 mL or 1025 g for 1 L (SIZE_1L), then lets it go',
       req: 'At least 12 bottles filled in 60 s for each bottle size you make, every one within 3% of its size, and no drink spilled',
       hints: ['Start with the starter rungs: they scale WEIGHT_RAW into WEIGHT with a CPT, and seal in RUN.', 'The belt stops while a bottle is under the valve and not full: XIC RUN, XIC DS_READY, then a branch: XIO PE_FILL, or XIC FULL.', 'FULL (a BOOL you latch): XIC PE_FILL, XIO SIZE_1L, GEQ WEIGHT 525, or XIC SIZE_1L, GEQ WEIGHT 1025, then OTL FULL. XIO PE_FILL unlatches it (OTU) when the bottle has gone.', 'FILL: XIC RUN, XIC PE_FILL, XIO FULL.'] },
+    fillcap: { job: 'fills and caps on one belt: it stops for each bottle under the valve (PE_FILL) and fills it by weight (WEIGHT, scaled from 4-20 mA) to 525 g for 500 mL or 1025 g for 1 L (SIZE_1L), and stops for each bottle under the chuck (PE_CAP) and screws a cap on (CHUCK) while there are caps (CAP_OK) until the clutch says tight (TORQUE_OK)',
+      req: 'At least 10 bottles filled and capped in 50 s for each bottle size you make, every one within 3% of its size, none without a cap, every cap tight, and no drink spilled',
+      hints: ['Start with the starter rungs: they scale WEIGHT_RAW into WEIGHT with a CPT, and seal in RUN.', 'One belt for both heads: it stops while a bottle waits under the valve or under the chuck. XIC RUN, XIC DS_READY, then a branch (XIO PE_FILL, or XIC FULL), then a second branch (XIO PE_CAP, or XIC CAPPED).',
+        'FULL (a BOOL you latch): PE_FILL and WEIGHT at its target (GEQ, per recipe). FILL: XIC RUN, XIC PE_FILL, XIO FULL. Unlatch FULL when PE_FILL goes off.',
+        'CHUCK: XIC RUN, XIC PE_CAP, XIO CAPPED, XIC CAP_OK. CAPPED (a BOOL you latch) on TORQUE_OK, or a TON on CHUCK (2000 ms) as a back-stop. Unlatch CAPPED when PE_CAP goes off.'] },
     capper: { job: 'stops each bottle under the chuck (PE_CAP), screws a cap on (CHUCK) while there are caps (CAP_OK) until the clutch says tight (TORQUE_OK), then lets it go',
       req: 'At least 10 bottles capped in 40 s, none left without a cap and every cap tight',
       hints: ['Start with the starter rungs.', 'The belt stops while a bottle is under the chuck and not capped: XIC RUN, XIC DS_READY, then XIO PE_CAP, or XIC CAPPED.', 'CHUCK: XIC RUN, XIC PE_CAP, XIO CAPPED, XIC CAP_OK. A TON on CHUCK (2000 ms) gives up on a cap that never gets tight.', 'CAPPED: TORQUE_OK, or the timer done, OTL; XIO PE_CAP unlatches it.'] },
@@ -642,7 +648,7 @@
     if (Object.keys(o).length) out.progsOld = o; else delete out.progsOld;
   }
   function row(f) {
-    const inst = ORDER.filter(t => f && f.installed && f.installed[t]); if (!inst.length) return null;
+    const inst = (P.FACTORY ? P.FACTORY.lineTypes(f) : ORDER).filter(t => f && f.installed && f.installed[t]); if (!inst.length) return null; // (Part 6d) on your line
     const k = inst.filter(t => inService(f, t)).length;
     return ['Programs', k ? `Yours on ${k} of the ${inst.length} machine${inst.length > 1 ? 's' : ''} you built` : 'The makers\' programs (write your own: "Your own program" in each machine\'s terminal)'];
   }

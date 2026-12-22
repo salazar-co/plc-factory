@@ -266,12 +266,14 @@
     const F = FAC(); if (!F || !f) return null;
     const L = layout || f.layout; if (!L) return null;
     const v = F.validate(f, L); if (!v.plan) return null;
-    const i = v.cat.findIndex(c => c.type === 'filler'); if (i < 0) return null;
-    const q = L.m[i], b = f.installed && f.installed.filler, hx = b && b.head && Number.isFinite(b.head.x) ? b.head.x : 2.5;
+    // (Part 6d) the machine that fills: the filler, or the filler-capper monoblock (its fill valve sits further in)
+    const i = v.cat.findIndex(c => c.type === 'filler' || c.type === 'fillcap'); if (i < 0) return null;
+    const ft = v.cat[i].type, BT = P.BOTTLE || (root.PLCF && root.PLCF.BOTTLE);
+    const q = L.m[i], b = f.installed && f.installed[ft], hx = b && b.head && Number.isFinite(b.head.x) ? b.head.x : ft === 'fillcap' && BT ? BT.FC.F : 2.5;
     const [x, z] = F.toW(q, hx, FILL.back);
     const sizes = !f.size || f.size === 'both' ? [1000, 500] : [f.size === '500' ? 500 : 1000];
     // (Part 4b) an inline filler fills 2 or 4 bottles at once off one inlet manifold: the water test opens them all
-    const valves = b && P.MK ? P.MK.headOf(b).n || 1 : 1;
+    const valves = b && P.MK && ft === 'filler' ? P.MK.headOf(b).n || 1 : 1;
     return { f, v, L, filler: { x, z, y: FILL.inY, q, hx, i, name: v.cat[i].name }, sizes, valves, rate: f.rate || 480, key: [r3(x), r3(z), sizes.join()].concat(valves > 1 ? ['v' + valves] : []).join(',') };
   }
   function portAt(sys, ctx, end) {
@@ -1323,7 +1325,7 @@
   // factory.js machines(): put the product system on the line, for the filler to draw from
   function attach(M, f) {
     const ok = inService(f); if (!ok) return null;
-    const m = M.find(x => x.st === 'filler'); if (!m || !m.sim || !m.sim.line) return null;
+    const m = M.find(x => x.st === 'filler' || x.st === 'fillcap'); if (!m || !m.sim || !m.sim.line) return null;
     const rt = runtime(ok.sys, ok.ctx); if (!rt) return null;
     m.sim.line.product = rt; rt.filler = m;
     return rt;

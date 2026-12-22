@@ -1120,6 +1120,46 @@ through each module's API) and the browser part `accept`.
 Not in 6c: the run's speed losses split by machine, a quality hold on the bottles of a stop, DIN 8782's own terms and
 limits for a line acceptance (the standard is not public).
 
+### The filler-capper monoblock (Part 6d)
+
+Plan it can put the filler and the capper on one frame over one belt, run by one PLC: "Fill and cap" in the planner's
+side panel (`data-mono`). The line is then a list of six machines instead of seven.
+
+- Type `fillcap` (`BOTTLE.NAMES.fillcap` "Filler-capper"). Machine ids are fixed per type (`BOTTLE.NUM`: unscrambler 1 to
+  palletizer 7, fillcap 8), so `f8` is always the monoblock and no id ever changes type. `BOTTLE.KINDS` = the seven
+  `TYPES` + `fillcap` (save keys, membership); `BOTTLE.fills(t)` / `caps(t)` say which types fill or cap.
+- `save.factory.layout.mono` (and `plan.mono`): `FACTORY.types(f, L)` lists the line's types in order (with mono the
+  filler becomes `fillcap` and the capper drops out); `lineTypes(f)` for counts, `nWord(n)` for "All six". `catalog(f,
+  L)` entries carry `num`; the monoblock's step is `MONO_STEP` (`id 'fill'`, `ids ['fill', 'cap']`, "Fill and cap").
+  `setMono(L, on)` takes the capper's spot out of the layout (or puts an empty one back); `normLayout` keeps mono only
+  for a six-machine layout. `emptyLayout(n, mono)`, `suggest(f, mono)`, `idOf(type)`.
+- Heads (`BOTTLE.FC = { F: 1.6, C: 3.3 }`): the fill valve over its scale at F and the capping chuck with its cap bowl
+  at C, on one belt section. Both index: PE_FILL stops a bottle under the valve, PE_CAP under the chuck.
+- I/O (`BOTTLE.IO.fillcap`): I:0/2 PE_FILL, I:0/3 SIZE_1L, I:0/4 PE_CAP, I:0/5 CAP_OK, I:0/6 TORQUE_OK, I:1.0 WEIGHT; O:0/1
+  FILL, O:0/2 CHUCK; B3:0/1 FULL, B3:0/2 CAPPED. `logix.js RANGES.fillcap` scales WEIGHT 0-2000 g.
+- Engine: the filler and capper steps are `fillStep(s, dt, O, air, L, heads, who)` and `capStep(...)`, with heads
+  `[{ k, x, out }]`; the monoblock calls both (out 1 at F, out 2 at C, or the build's `hx` / `hx2`). `util.js fillerSt`
+  and every "the filler" lookup (piping, sump, air, net VB1, accept) take the filler or the monoblock.
+- Program (`BOTTLE.program('fillcap')`): the belt runs unless a bottle waits under a head that is still working (two
+  series branches); FULL latches at WEIGHT >= 525 g (1025 g for 1 L) and FILL runs until it; CHUCK needs CAP_OK and runs
+  until TORQUE_OK or T4:0 (2 s); amber while running with DS_READY or CAP_OK off.
+- Work order WO-8801 "One belt, two heads" (`BOTTLE.WO.fillcap`, starter fills only): 50 s bench, at least 8 through,
+  fill within 3%, capped tight.
+- Machine builder: `MK.HEADS.fillcap` (fill valve x 1.6 in 0.6-3.6, chuck x2 3.3 in 1.2-4.4, x2 >= x + `gap2` 0.6);
+  `build.head.x2`; jobs PE_FILL (empty bottle) and PE_CAP (full bottle); `MK.headX(b, job)` and `pointOf(H, job)` measure
+  each eye against its own head; the bench test (60 s, five checks) records stops for out 1 and out 2 apart. The builder
+  draws both heads with their own handles (`data-head="1"`, `"2"`).
+- Rates (Node, measured after 120 s of line): two machines 453 a shift at 500 mL, 378 at 1 L; the monoblock 450 and 360
+  (`FACTORY.lineTop`, `TOPS.mono`). Where the chuck sits does not change the rate.
+- Everything per machine follows `lineTypes`: panels, power, safety (`safe.js GUARDED` + a guard door at the chuck),
+  network ("Filler-capper controller", VB1 on its fill column), links (`FillerCapper_HS`), programs (`progs.js`, WO-9181)
+  and the acceptance run's key machine (`ACCEPT.keyName(kt)`, `keyOf(f)`; `accept.kt`).
+
+Tests: run-all group `mono6d` (`plc-factory-tests/mono-checks.js`) and the browser part `mono`.
+
+Not in 6d: rotary monoblocks (many valves on a turret), a rinser in the same frame (a "tribloc"), the custom transfer,
+diverter and sorter machines (Part 6e).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

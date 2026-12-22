@@ -17,14 +17,16 @@
   const clone = o => JSON.parse(JSON.stringify(o));
 
   // ---------- The machines ----------
-  // In your factory these three have a guard door (opened to clear a jam), the others bolted covers
-  const GUARDED = ['capper', 'casepacker', 'palletizer'];
+  // In your factory these have a guard door (opened to clear a jam), the others bolted covers (the filler-capper monoblock,
+  // step 6 Part 6d, has one over its capping chuck, like the capper)
+  const GUARDED = ['capper', 'casepacker', 'palletizer', 'fillcap'];
   const isGuarded = t => GUARDED.includes(t);
   // The machine makers' risk assessments (ISO 12100, PLr by the ISO 13849-1 risk graph): given, not yours to do
   const DOOR = {
     capper: 'The capping chucks spin at hand height. The guard door opens to clear a jammed cap.',
     casepacker: 'The robot head comes down into the case. The guard door opens to clear a fallen bottle.',
-    palletizer: 'The layer pusher and the pallet hoist can reach a whole body. The gate by the pallet stand opens to square a case.'
+    palletizer: 'The layer pusher and the pallet hoist can reach a whole body. The gate by the pallet stand opens to square a case.',
+    fillcap: 'The capping chuck spins at hand height, next to the fill valve. The guard door over both heads opens to clear a jammed cap or a fallen bottle.'
   };
   const COVER = {
     unscrambler: 'The sorting disc is under bolted covers: nobody reaches in while it runs.',
@@ -184,7 +186,7 @@
     const src = out && out.safety;
     if (!src || typeof src !== 'object') { if (out) delete out.safety; return out; }
     const o = {}, ok = v => v && typeof v === 'object' && !Array.isArray(v);
-    for (const t of (BT() ? BT().TYPES : [])) {
+    for (const t of (BT() ? BT().KINDS : [])) {
       const s = src[t]; if (!ok(s)) continue;
       const x = {};
       if (ok(s.draft)) x.draft = normSys(s.draft, t);
@@ -215,9 +217,9 @@
   // The HUD row
   function row(f) {
     if (!f || !f.layout || !BT()) return null;
-    const T = BT().TYPES, mine = T.filter(t => inService(f, t)).length, plans = T.filter(t => hasDraft(f, t) && !installed(f, t)).length;
-    if (mine === T.length) return ['Safety circuits', 'All seven yours, validated'];
-    if (mine) return ['Safety circuits', `${mine} of 7 yours, the rest the machine makers'`];
+    const F = P.FACTORY, T = F ? F.lineTypes(f) : BT().TYPES, mine = T.filter(t => inService(f, t)).length, plans = T.filter(t => hasDraft(f, t) && !installed(f, t)).length;
+    if (mine === T.length) return ['Safety circuits', `All ${F ? F.nWord(T.length) : T.length} yours, validated`];
+    if (mine) return ['Safety circuits', `${mine} of ${T.length} yours, the rest the machine makers'`];
     return ['Safety circuits', plans ? `The machine makers' (${plans} of yours planned)` : 'The machine makers\'', 'warm'];
   }
   // A machine with a guard door: the door opens and closes in the hall (E / Use), closed to start with
@@ -233,7 +235,7 @@
   function attach(M, f) {
     for (const m of M) {
       const t = m.st;
-      if (!BT() || !BT().TYPES.includes(t)) continue;
+      if (!BT() || !BT().KINDS.includes(t)) continue;
       if (isGuarded(t)) { m.sfGuard = true; doorOn(m); }
       const sys = inService(f, t) ? normSys(f.safety[t].installed, t) : null;
       m.sfCfg = sys ? cfgOf(sys, t) : null; m.sfMine = !!sys;

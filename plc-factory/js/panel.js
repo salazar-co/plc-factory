@@ -18,7 +18,7 @@
   const W = () => P.wiring, BT = () => P.BOTTLE, MK = () => P.MK, UT = () => P.UTIL;
   // (Part 4f) the panels you can build: one per machine type, and UCP-1 for the utilities
   const isUtil = t => !!UT() && t === UT().TYPE;
-  const TYPES = () => (BT() ? BT().TYPES : []).concat(UT() ? [UT().TYPE] : []);
+  const TYPES = () => (BT() ? BT().KINDS : []).concat(UT() ? [UT().TYPE] : []); // (Part 6d) every kind, the monoblock too
   const V_NOM = 24.1, PULL_IN = 16;
 
   // ---------- The catalog ----------
@@ -742,11 +742,11 @@
   // The HUD row
   function row(f) {
     if (!f || !BT()) return null;
-    const T = BT().TYPES, mine = T.filter(t => inService(f, t)).length, stale = T.filter(t => installed(f, t) && !inService(f, t)).length;
+    const F = P.FACTORY, T = F ? F.lineTypes(f) : BT().TYPES, mine = T.filter(t => inService(f, t)).length, stale = T.filter(t => installed(f, t) && !inService(f, t)).length;
     const plans = T.filter(t => hasDraft(f, t) && !installed(f, t)).length;
     if (stale) return ['Machine panels', `${stale} of yours out of service: its machine changed, so test it again`, 'warm'];
-    if (mine === T.length) return ['Machine panels', 'All seven wired by you'];
-    if (mine) return ['Machine panels', `${mine} of 7 wired by you, the rest by the machine maker`];
+    if (mine === T.length) return ['Machine panels', `All ${F ? F.nWord(T.length) : T.length} wired by you`];
+    if (mine) return ['Machine panels', `${mine} of ${T.length} wired by you, the rest by the machine maker`];
     return ['Machine panels', plans ? `The machine maker's (${plans} of yours planned)` : 'The machine maker\'s', 'warm'];
   }
   // Put your panels in service on the line's machines (factory.js machines(), after the builds are applied)

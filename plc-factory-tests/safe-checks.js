@@ -26,14 +26,14 @@ module.exports = function safeChecks(P, check) {
   if (Object.keys(S.GSWS).join() !== '440K,440N,802T' || !S.GSWS['440K'].ok || !S.GSWS['440N'].ok || !S.GSWS['440N'].ossd || S.GSWS['802T'].ok) cat.push('guard switches ' + Object.keys(S.GSWS).join());
   if (Object.keys(S.KSTS).join() !== '100S,100C' || !S.KSTS['100S'].ok || S.KSTS['100C'].ok) cat.push('contactors ' + Object.keys(S.KSTS).join());
   if (S.ROWS.map(r => r[0]).join() !== 'es2,in2a,in2b,mirror,ks,aux,logic,reset') cat.push('rows ' + S.ROWS.map(r => r[0]).join());
-  if (S.GUARDED.join() !== 'capper,casepacker,palletizer') cat.push('guarded ' + S.GUARDED.join());
+  if (S.GUARDED.join() !== 'capper,casepacker,palletizer,fillcap') cat.push('guarded ' + S.GUARDED.join()); // (Part 6d) the monoblock's chuck too
   for (const t of T) {
     const H = S.hazards(t), g = S.isGuarded(t);
     if (H[0].id !== 'estop' || H[0].plr !== 'd' || (g ? H[1].id !== 'guard' || H[1].plr !== 'd' || H[1].dev !== 'GS1' : H[1].id !== 'cover' || H[1].plr !== null)) cat.push('hazards ' + t);
     if (S.rowsFor(S.makers(t), t).length !== (g ? 8 : 5)) cat.push(`${t}: ${S.rowsFor(S.makers(t), t).length} wiring rows`);
   }
   if (S.rowLabel(S.ROWS[1], { gst: '440N' }) !== 'GS1 OSSD1 (black) goes to') cat.push('440N row label');
-  check(G, 'catalog', !cat.length, cat.length ? cat.join('; ') : 'GSR SI / DI, E-stop with one or two NC blocks, 440K / 440N / 802T, 100S / 100-C; E-stop PLr d on all seven, guard door PLr d on 3');
+  check(G, 'catalog', !cat.length, cat.length ? cat.join('; ') : 'GSR SI / DI, E-stop with one or two NC blocks, 440K / 440N / 802T, 100S / 100-C; E-stop PLr d on all seven, guard door PLr d on 3 (and the monoblock)');
 
   // ---------- The machine makers' circuits ----------
   const mk = [], steps = {};

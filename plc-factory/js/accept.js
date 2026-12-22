@@ -24,7 +24,10 @@
   const PASS = 0.85;              // OEE: "world class" for discrete manufacturing
   const QA = { lo: 2.0, hi: 6.0 }; // the drink at the filler, degrees C (the same band as UCP-1's TIC-101, Part 5b)
   const shiftS = () => (FAC() ? FAC().SHIFT_S : 900);
-  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'bottle labeler', casepacker: 'case packer', palletizer: 'palletizer' };
+  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'bottle labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper' };
+  // (Part 6d) the key machine is the one that fills: the filler, or the filler-capper monoblock
+  const isKey = m => m.st === 'filler' || m.st === 'fillcap';
+  const keyName = kt => (kt === 'fillcap' ? 'filler-capper' : 'filler');
   const nameOf = m => NAME[m.st] || (m.short || m.name || 'machine').toLowerCase();
   const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
   const SUPPLY = { hopper: 'its bottle hopper is empty', caps: 'its cap chute is empty', labels: 'it is out of labels', cases: 'its case magazine is empty' };
@@ -99,11 +102,11 @@
     for (const m of lineOf(M)) { const d = D[m.st]; if (d && d.refill) m.sim[d.refill[0]] = d.refill[1]; }
   }
   function start(f, M, opts) {
-    const L = lineOf(M), key = L.find(m => m.st === 'filler'); if (!f || !key || !f.rate) return null;
+    const L = lineOf(M), key = L.find(isKey); if (!f || !key || !f.rate) return null;
     const line = key.sim.line, o = opts || {}, cold = !line.items.some(b => b.kind === 'bottle');
     for (const b of line.items) if (b.kind === 'bottle' && b.checked) b.accRun = 0; // filled before the run: not counted
     if (o.stock !== false) stock(M);
-    return { id: ++seq, at: Date.now(), key: prodKey(f), cold, T: o.T || shiftS(), t: 0, rate: f.rate, takt: shiftS() / f.rate, filled: 0,
+    return { id: ++seq, at: Date.now(), key: prodKey(f), kt: key.st, cold, T: o.T || shiftS(), t: 0, rate: f.rate, takt: shiftS() / f.rate, filled: 0,
       bad: { weight: 0, temp: 0, rej: 0, drop: 0, crush: 0 }, stops: [], cur: null, stopT: 0, shortT: 0, done: false };
   }
   function close(R) {
@@ -120,7 +123,7 @@
   }
   function tick(R, M, dt) {
     if (!R || R.done) return R;
-    const L = lineOf(M), i = L.findIndex(m => m.st === 'filler'); if (i < 0) return R;
+    const L = lineOf(M), i = L.findIndex(isKey); if (i < 0) return R;
     const s = L[i].sim, line = s.line, B = BT();
     R.t = Math.min(R.T, R.t + dt);
     const st = keyState(L[i]);
@@ -158,14 +161,15 @@
     const causes = Object.values(by).sort((a, b) => b.d - a.d).slice(0, 4).map(c => ({ why: c.why, d: Math.round(c.d), n: c.n }));
     const bad = {}; for (const k in R.bad) if (R.bad[k]) bad[k] = R.bad[k];
     return { pass: n.oee >= PASS, oee: n.oee, a: n.a, p: n.p, q: n.q, filled: n.filled, good: n.good, target: Math.round(R.T / R.takt), rate: R.rate,
-      stopT: Math.round(n.stopT), shortT: Math.round(n.shortT), causes, bad, T: R.T };
+      stopT: Math.round(n.stopT), shortT: Math.round(n.shortT), causes, bad, T: R.T, kt: R.kt === 'fillcap' ? 'fillcap' : 'filler' };
   }
   // What the report says, line by line
   function lines(res) {
     const out = [];
     out.push(`${res.pass ? 'Passed' : 'Failed'}: OEE ${pct(res.oee)} (${pct(PASS)} needed) = availability ${pct(res.a)} x performance ${pct(res.p)} x quality ${pct(res.q)}.`);
-    out.push(`The filler filled ${res.filled} bottles in ${mmss(res.T)}; your target is ${res.target} (${res.rate} a shift), and ${res.good} of them were good.`);
-    out.push(res.stopT ? `Availability: the filler stood ${mmss(res.stopT)} in stops of ${STOP_S} s or more. ${res.causes.map(c => `${c.why} (${mmss(c.d)}${c.n > 1 ? `, ${c.n} times` : ''})`).join('; ')}.`
+    const K = keyName(res.kt);
+    out.push(`The ${K} filled ${res.filled} bottles in ${mmss(res.T)}; your target is ${res.target} (${res.rate} a shift), and ${res.good} of them were good.`);
+    out.push(res.stopT ? `Availability: the ${K} stood ${mmss(res.stopT)} in stops of ${STOP_S} s or more. ${res.causes.map(c => `${c.why} (${mmss(c.d)}${c.n > 1 ? `, ${c.n} times` : ''})`).join('; ')}.`
       : `Availability: no stop of ${STOP_S} s or more.`);
     out.push(res.p >= 0.995 ? 'Performance: it kept up with your target pace while it ran.'
       : `Performance: while it ran it filled at ${pct(res.p)} of your target pace${res.shortT ? `, with ${mmss(res.shortT)} of short waits` : ''}. A line slower than its target shows here: faster heads (Plan it) or a lower target (the job board).`);
@@ -234,7 +238,7 @@
       rate: a.rate | 0, T: a.T > 0 ? Math.min(a.T | 0, 3600) : T, stopT: Math.max(0, a.stopT | 0), shortT: Math.max(0, a.shortT | 0),
       causes: Array.isArray(a.causes) ? a.causes.slice(0, 4).filter(c => c && typeof c.why === 'string').map(c => ({ why: c.why, d: c.d | 0, n: c.n | 0 })) : [],
       bad: a.bad && typeof a.bad === 'object' ? Object.fromEntries(Object.keys(BAD).filter(k => a.bad[k] > 0).map(k => [k, a.bad[k] | 0])) : {},
-      left: Array.isArray(a.left) ? a.left.filter(x => typeof x === 'string').slice(0, 12) : [] };
+      left: Array.isArray(a.left) ? a.left.filter(x => typeof x === 'string').slice(0, 12) : [], kt: a.kt === 'fillcap' ? 'fillcap' : 'filler' };
     else delete out.accept;
     const p = out.prod;
     if (p && typeof p === 'object' && typeof p.key === 'string' && typeof p.at === 'number') out.prod = { at: p.at, key: p.key, oee: n(p.oee) };
@@ -242,7 +246,9 @@
     return out;
   }
 
-  const ACCEPT = { STOP_S, PASS, QA, BAD, ROW, start, tick, now, result, lines, stateOf, keyState, causeOf, downWhy, stock, blockers, prodKey, pass, boot, row, normSave, mmss, pct };
+  // (Part 6d) the key machine of a layout: the filler, or the filler-capper of a monoblock line
+  const keyOf = f => { const L = f && (f.layout || f.plan); return L && L.mono ? 'filler-capper' : 'filler'; };
+  const ACCEPT = { STOP_S, PASS, QA, BAD, ROW, keyName, keyOf, start, tick, now, result, lines, stateOf, keyState, causeOf, downWhy, stock, blockers, prodKey, pass, boot, row, normSave, mmss, pct };
   P.ACCEPT = ACCEPT;
   if (typeof module !== 'undefined' && module.exports) module.exports = { ACCEPT };
 })(typeof window !== 'undefined' ? window : globalThis);

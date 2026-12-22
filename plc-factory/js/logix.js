@@ -17,6 +17,7 @@
     weigher: [[0, 10000, 'g']],                 // L1 checkweigher load cells
     wrapper: [[0, 250, '°C']],                  // L1 shrink tunnel
     filler: [[0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g']], // L2 filler scale (an inline filler has one per valve)
+    fillcap: [[0, 2000, 'g']],                  // the filler-capper monoblock's scale under its fill valve (step 6 Part 6d)
     mixer: [[0, 50, 'kg']],                     // L3 mixing bowl load cells
     proofer: [[0, 60, '°C']],                   // L3 proofer air
     oven: [[0, 400, '°C']],                     // L3 oven thermocouple transmitter

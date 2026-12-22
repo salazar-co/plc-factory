@@ -108,6 +108,8 @@
     rinser: { out: { 1: 16 }, bleed: 0.4, what: 'the ionised air knife', pulses: [[1, 16, 0.15, 1]] },
     filler: { out: { 1: 2.8 }, bleed: 0.3, what: 'the fill valve actuator', pulses: [[1, 2.8, sz => (sz === 500 ? 0.42 : 0.81), 1]] },
     capper: { out: { 1: 6.0 }, bleed: 0.3, what: 'the capping chuck and its air motor', pulses: [[1, 6.0, 0.43, 1]] },
+    // (Part 6d) the filler-capper monoblock: its fill valve actuator (O:0/1) and its capping chuck (O:0/2) on one drop
+    fillcap: { out: { 1: 2.8, 2: 6.0 }, bleed: 0.4, what: 'the fill valve actuator and the capping chuck', pulses: [[1, 2.8, sz => (sz === 500 ? 0.42 : 0.81), 1], [2, 6.0, 0.43, 1]] },
     blabeler: { out: { 1: 2.0 }, bleed: 0.3, what: 'the reject pusher', pulses: [[1, 2.0, 0.16, 25]] },
     casepacker: { out: { 1: 12, 2: 1.0 }, bleed: 0.4, what: 'the vacuum gripper and the bottle gate', pulses: [[1, 12, 1.5, 6], [2, 1.0, 1.8, 6]] }
   };
@@ -818,7 +820,7 @@
             if (runs && s.p < 1 && !plantLow) { m.bad += dt; m.good = 0; } else { m.good += dt; if (m.good > 10) { m.said = false; m.bad = 0; } }
             if (m.bad >= 0.5 && !m.said) {
               m.said = true;
-              rt.say(line.stations.find(x => x.type === 'filler') || null, `No air at ${s.u.id}, the air-operated pump: ${s.pin <= 0.01 ? 'a valve on its drop is shut' : `only ${fbar(s.pin)} reaches it`}. It stops pumping, and the filler gets no drink.`);
+              rt.say(line.stations.find(x => x.type === 'filler' || x.type === 'fillcap') || null, `No air at ${s.u.id}, the air-operated pump: ${s.pin <= 0.01 ? 'a valve on its drop is shut' : `only ${fbar(s.pin)} reaches it`}. It stops pumping, and the filler gets no drink.`);
             }
             continue;
           }
@@ -826,7 +828,7 @@
           if (wants && s.p < MIN_OK - 0.3 && !plantLow) { m.bad += dt; m.good = 0; } else { m.good += dt; if (m.good > 10) { m.said = false; m.bad = 0; } }
           if (m.bad >= 0.5 && !m.said) {
             m.said = true;
-            const fx = s.u.id === 'rinser' ? ' AIR_OK goes off below 4 bar.' : s.u.id === 'capper' ? ' Below 4.5 bar the chuck slips and the caps go on loose.' : s.u.id === 'casepacker' ? ' Below 4 bar the gripper\'s vacuum is too weak to hold the bottles.' : '';
+            const fx = s.u.id === 'rinser' ? ' AIR_OK goes off below 4 bar.' : s.u.id === 'capper' || s.u.id === 'fillcap' ? ' Below 4.5 bar the chuck slips and the caps go on loose.' : s.u.id === 'casepacker' ? ' Below 4 bar the gripper\'s vacuum is too weak to hold the bottles.' : '';
             if (s.p <= 0.01 && s.pin <= 0.01) rt.say(st, `No air at the ${s.u.name}: a valve on its drop is shut.${fx}`);
             else rt.say(st, `Low air: ${fbar(s.p)} at the ${s.u.name} (${s.pin < SET_FR ? `only ${fbar(s.pin)} reaches its regulator` : 'its regulator is turned down'}).${fx}`);
           }
