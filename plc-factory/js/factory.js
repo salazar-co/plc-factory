@@ -141,6 +141,7 @@
     if (P.NET) P.NET.normSave(out); // Part 4e: your Ethernet network
     if (P.PROGS) P.PROGS.normSave(out); // Part 5a: your own programs that passed their commissioning test
     if (P.LINK) P.LINK.normSave(out); // Part 6a: your handshake links between the machines
+    if (P.ACCEPT) P.ACCEPT.normSave(out); // Part 6c: the acceptance run's report, and production
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -182,7 +183,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.UTIL && f.layout ? P.UTIL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, P.PROGS && f.layout ? P.PROGS.row(f) : null, P.LINK && f.layout ? P.LINK.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.UTIL && f.layout ? P.UTIL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, P.PROGS && f.layout ? P.PROGS.row(f) : null, P.LINK && f.layout ? P.LINK.row(f) : null, P.ACCEPT && f.layout ? P.ACCEPT.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)

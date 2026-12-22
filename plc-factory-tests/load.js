@@ -32,6 +32,7 @@ Object.assign(P, r('net.js')); // step 6 part 4e: your Ethernet network (switche
 Object.assign(P, r('vfd.js')); // step 6 part 5d: a PowerFlex 525 run over EtherNet/IP (start, stop, speed, its fault actions)
 Object.assign(P, r('util.js')); // step 6 part 4f: the utilities control panel UCP-1 (its I/O list, the integrator's program, the bench)
 Object.assign(P, r('link.js')); // step 6 part 6a: your handshake links between the machines (the relay contact, the cable, the loop check)
+Object.assign(P, r('accept.js')); // step 6 part 6c: the acceptance run (one shift at the target rate, OEE at the filler) and production
 // factory.js looks the plant modules up at run time on PLCF, as in the browser (its stand-in machines are the bottling plant's)
 Object.assign(globalThis.PLCF, P);
 

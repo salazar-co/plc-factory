@@ -1076,6 +1076,50 @@ produced/consumed tags are controller scope with matching data types, the consum
 be bridged over two networks, the connection status is a CONNECTION_STATUS first member (RunMode, ConnectionFaulted).
 Not verified: what RunMode does once the connection is lost (the game holds it with the data).
 
+### UCP-1 on your network (Part 6c)
+
+Once UCP-1's panel is in service it joins your network like a machine: `NET.ctxOf` adds `{ t: 'utilities', name:
+'UCP-1', util: true }` (the plan's row, the switch ports, the cables, the commissioning test), `NET.suggest` gives its
+A1 the line network's `.30` (10.10.20.30), its A2 the usual machine network with its door HMI. In play (`NET.attach`,
+`m.kind === 'utility'` too) it has the `hmi` and `tile` connections: the central HMI shows a UCP-1 tile after the line
+(`hmi.js utilTile`, the first rows of its own screen, a back button on its screen), and its alarms join the central list
+while the tile is connected. Not on your network: a note says the central HMI can't show it. Its A1 out: the tile says
+No comms, its door HMI still talks.
+
+### The acceptance run and production (Part 6c)
+
+One shift (`FACTORY.SHIFT_S`, 15 min of play) at your target rate, started from the central HMI ("Acceptance run": it
+stocks every machine's supply and presses Start line), measured at the filler, the key machine (`js/accept.js`,
+`PLCF.ACCEPT`, DOM-free; `main.js` ticks it every scan, `P.game.scanFor(secs)` runs scans without frames for the tests).
+
+- The filler's state (`keyState`): running while a valve fills or an empty bottle is on its way to one; starved once it
+  has no empty bottle (the filled ones queued on its outfeed don't count); blocked when it holds them because the next
+  machine is not ready; down for a reason at the machine (`downWhy`: locked out, disconnect off, faulted, PROG, safety
+  open or waiting for RESET, jammed, a supply empty, the red light). Any other machine: `stateOf`.
+- A wait of `STOP_S` (10 s) or more is a stop. Its cause follows the line from the filler (upstream when starved,
+  downstream when blocked) to the first machine that is down or stopped (`causeOf`); a stop that had such a machine is
+  named after it even when the refill after it took longer ("running, but not feeding fast enough" names a stop only
+  when nothing was down). Before the first bottle on a cold line: "Start-up: the first bottles on their way".
+- Counting: a bottle counts when the filler checks it (valve 1 + 0.5 m); bad when filled outside `BOTTLE.TOL`, filled
+  with the drink outside QA's 2-6 °C (with your product piping), or later rejected by the camera, dropped or crushed.
+  Bottles filled before the run (`accRun 0`) don't count.
+- OEE = A x P x Q: A = run / planned (planned = the time so far), P = takt x filled / run (at most 1), Q = good / filled.
+  Pass at `PASS` (85%).
+- Save: `save.factory.accept = { at, pass, oee, a, p, q, filled, good, target, rate, T, stopT, shortT, causes: [{ why, d,
+  n }] (top 4), bad: { weight, temp, rej, drop, crush }, left: [...] }` (`ACCEPT.lines` rebuilds the report) and, when it
+  passed with no `blockers` (the job board's `warm` rows, a layout change only planned aside), `save.factory.prod =
+  { at, key, oee }`. `prodKey` hashes the layout, the builds, the rate and size, and every system's installed plan and
+  test stamp (pipes, panels, power, safety, network, links, programs). `boot(f)` at the boot and every 2 s in play: a
+  key that changed or a blocker takes the factory out of production (a toast and the central HMI's alarm list say
+  why); a change during a run stops it. The job board's row "Production" (`ACCEPT.row`) and the report count what is
+  still temporary now, not when the run ended.
+
+Tests: run-all group `accept6c` (`plc-factory-tests/accept-checks.js`, with `yours.js`: a factory with everything yours
+through each module's API) and the browser part `accept`.
+
+Not in 6c: the run's speed losses split by machine, a quality hold on the bottles of a stop, DIN 8782's own terms and
+limits for a line acceptance (the standard is not public).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

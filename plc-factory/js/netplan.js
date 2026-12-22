@@ -21,7 +21,7 @@
   const cache = {}; // the bench runs of the cable pulls, kept while the page is open (the same setup pulls the same way)
   const job = () => G().save.factory;
   const diff = () => (P.profiles && P.profiles.current() ? P.profiles.current().diff : 'technician');
-  const nameOf = t => BT.NAMES[t] || t;
+  const nameOf = t => BT.NAMES[t] || (P.UTIL && t === P.UTIL.TYPE ? P.UTIL.SHORT : t); // (Part 6c) UCP-1 on your network
   const cmOf = t => (ctx ? ctx.mach.find(c => c.t === t) : null);
 
   // ---------- Open, close ----------

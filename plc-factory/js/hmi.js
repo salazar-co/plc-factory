@@ -16,9 +16,10 @@
   const SF_WORDS = { 'NO 24 V': 'No 24 V', 'E-STOP': 'E-stop', 'GUARD OPEN': 'Guard open', CURTAIN: 'Curtain broken', 'SAFETY FAULT': 'Safety fault', 'TEST E-STOP': 'Test the E-stop',
     'TEST CURTAIN': 'Test the curtain', 'E-STOP CIRCUIT': 'E-stop circuit open', 'CURTAIN CIRCUIT': 'Curtain circuit open', 'SR1 IN1': 'Safety circuit open', 'SR1 IN2': 'Safety circuit open', RESET: 'Needs RESET' };
   const sfOf = m => (P.safety && P.safety.has(m) ? P.safety.status(m) : null);
-  // (step 6 Part 4f) UCP-1, the utilities panel, is not on the line: it is not on your network yet (Part 6), so the
-  // central HMI doesn't show it, and Start line / Stop line don't press anything on it
+  // (step 6 Part 4f) UCP-1, the utilities panel, is not on the line: Start line / Stop line don't press anything on it.
+  // (Part 6c) Once it is on your network the central HMI shows it in its own tile after the line, over the line network
   const onLine = m => m.kind !== 'utility';
+  const utilOn = m => m.kind === 'utility' && !!m.net; // UCP-1 on your network: the central HMI reaches it
   function state(m) {
     const s = m.sim, plc = m.plc;
     if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
@@ -65,12 +66,12 @@
   function frame() {
     const plant = P.plant ? P.plant.current() : { name: 'Plant' };
     if (!view) {
-      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(G().FAC && G().save.factory ? G().save.factory.name : plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(G().FAC && G().save.factory ? G().save.factory.name : plant.name)}: plant overview</span><span class="sp"></span>${G().LINE ? '<button id="hm-lstart">Start line</button><button id="hm-lstop">Stop line</button>' : ''}${accOk() ? (G().accept.run() ? '<button id="hm-accx">Stop the acceptance run</button>' : '<button id="hm-acc">Acceptance run</button>') : ''}<button id="hm-ack">Acknowledge all</button><button id="hm-close" class="primary">Close</button></div>
         <div class="hm-body"><div id="hm-live"></div></div>`;
     } else if (!onLine(view)) {
       // UCP-1's screen: no START or STOP (the filler's run signal starts the utilities), RESET clears a latched trip
       const m = view;
-      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span><button id="hm-close" class="primary">Close</button></div>
+      el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span>${fromCentral ? '<button id="hm-back">← Plant overview</button>' : ''}<button id="hm-close" class="primary">Close</button></div>
         <div class="hm-body"><div id="hm-live"></div>
         <div class="hm-soft"><button class="hm-reset" data-soft="reset">RESET</button>
           <span class="sp"></span><button id="hm-ackm">Acknowledge</button><button id="hm-term">Terminal</button><button id="hm-panel">Control panel</button><button id="hm-prints">Prints</button></div>
@@ -91,11 +92,15 @@
     const box = $('#hm-live'); if (!box) return;
     let html;
     if (!view) {
-      const M = G().MACHINES.filter(onLine), off = new Set(G().MACHINES.filter(m => !onLine(m)).map(m => m.id)), A = alarms().filter(a => !off.has(a.m));
+      // (Part 6c) the bar's acceptance run button follows the run (it ends by itself after a shift)
+      const ab = !!$('#hm-accx'), ar = !!(accOk() && G().accept.run());
+      if (ab !== ar && ($('#hm-acc') || ab)) { frame(); return live(); }
+      const M = G().MACHINES.filter(onLine), U = G().MACHINES.filter(utilOn);
+      const off = new Set(G().MACHINES.filter(m => !onLine(m) && !(utilOn(m) && linkOk(m, true))).map(m => m.id)), A = alarms().filter(a => !off.has(a.m));
       html = `<div class="hm-line">${M.map((m, i) => { const ok = linkOk(m, true), st = ok ? state(m) : { k: 'comms', t: 'No comms' }, rows = ok ? G().readout(m).slice(0, 3) : [['Link', 'No comms']], n = A.filter(a => a.m === m.id && !a.ack).length;
         return `${i ? '<span class="hm-arrow">→</span>' : ''}<button class="hm-tile ${st.k}" data-mach="${m.id}"><span class="hm-st">${st.t}</span><b>${esc(m.short)}</b><small>${esc(m.name.replace(/^[^:]*:\s*/, ''))}</small>
           <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${n ? `<span class="hm-badge">${n} alarm${n > 1 ? 's' : ''}</span>` : ''}</button>`; }).join('')}</div>
-        ${oeePanel()}<h3>Alarms</h3>${alarmTable(A)}`;
+        ${U.map(m => utilTile(m, A)).join('')}${noUtil()}${accPanel()}${oeePanel()}<h3>Alarms</h3>${alarmTable(A)}`;
     } else if (!linkOk(view, fromCentral)) {
       html = noComms(view, fromCentral);
     } else if (!onLine(view) && P.UTIL) {
@@ -174,6 +179,36 @@
     return `<h3>Trend: ${esc(name)} (${esc(unit)}), last 4 minutes</h3><svg class="hm-trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${grid}<polyline points="${pts}" fill="none" stroke="#ffd23f" stroke-width="2"/></svg>
       <p class="hm-note">Top of the chart ${hi} ${esc(unit)}, bottom ${lo}. Now ${(+d[d.length - 1]).toFixed(2)} ${esc(unit)}.</p>`;
   }
+  // (step 6 Part 6c) UCP-1's tile, after the line: what its own screen leads with, over the line network
+  function utilTile(m, A) {
+    const ok = linkOk(m, true), st = ok ? state(m) : { k: 'comms', t: 'No comms' }, n = ok ? A.filter(a => a.m === m.id && !a.ack).length : 0;
+    const rows = ok && P.UTIL && m.plc.mode === 'RUN' ? P.UTIL.hmiRows(m).reduce((a, g) => a.concat(g[1]), []).slice(0, 3) : [['Link', ok ? 'PLC not in RUN' : 'No comms']];
+    return `<div class="hm-line hm-util"><button class="hm-tile ${st.k}" data-mach="${m.id}"><span class="hm-st">${st.t}</span><b>${esc(m.short)}</b><small>Utilities</small>
+      <dl>${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${n ? `<span class="hm-badge">${n} alarm${n > 1 ? 's' : ''}</span>` : ''}</button></div>`;
+  }
+  function noUtil() {
+    const u = G().MACHINES.find(m => m.kind === 'utility' && !m.net);
+    return u && G().FAC ? `<p class="hm-note">${esc(u.short)} is not on your network, so this HMI can't show it: its alarms show only on its own door. Network it puts its A1 on the line switch.</p>` : '';
+  }
+  // (step 6 Part 6c) The acceptance run: the clock and the numbers so far while it runs, then its report
+  const accOk = () => !!(G().FAC && G().LINE && G().accept && P.ACCEPT && G().save.factory && !G().SHIFT);
+  function accPanel() {
+    if (!accOk()) return '';
+    const A = P.ACCEPT, R = G().accept.run(), f = G().save.factory, pc = A.pct;
+    if (R) {
+      const n = A.now(R), stop = R.cur ? R.cur.now : '';
+      return `<h3>Acceptance run</h3><div class="hm-oee hm-acc"><div><small>Time</small><b>${A.mmss(n.t)} / ${A.mmss(n.T)}</b></div><div><small>Filled</small><b>${n.filled}</b></div><div><small>Target pace</small><b>${Math.floor(n.pace)}</b></div>
+        <div><small>Availability</small><b>${pc(n.a)}</b></div><div><small>Performance</small><b>${pc(n.p)}</b></div><div><small>Quality</small><b>${pc(n.q)}</b></div><div><small>OEE so far</small><b class="${n.oee >= A.PASS ? 'ok' : 'bad'}">${pc(n.oee)}</b></div></div>
+        <p class="hm-note">${stop ? `<b>The filler is standing:</b> ${esc(stop)}. ` : ''}Counted at the filler, the key machine. A stop of ${A.STOP_S} s or more is lost time (availability); shorter waits and a slow line show in performance; bad bottles in quality. OEE ${pc(A.PASS)} passes.</p>`;
+    }
+    const L = G().accept.last(), a = L ? L.res : f.accept;
+    if (!a) return `<h3>Acceptance run</h3><p class="hm-note">Before your factory goes into production it runs one shift (${A.mmss(P.FACTORY ? P.FACTORY.SHIFT_S : 900)}) at your target of ${f.rate} a shift, counted at the filler and scored on OEE: availability x performance x quality. ${pc(A.PASS)} passes. Start it with Acceptance run above.</p>`;
+    // what is still temporary now (the job board), not when the run ended
+    const left = f.prod ? [] : A.blockers(f);
+    return `<h3>Acceptance run: ${a.pass ? 'passed' : 'failed'}</h3><ul class="hm-rep">${A.lines(a).map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <p class="hm-note ${f.prod ? 'ok' : ''}">${f.prod ? 'Your factory is in production.' : a.pass ? (left.length ? `Not in production yet: still temporary: ${left.map(esc).join('; ')}.` : 'Not in production: the line changed since this run. Run it again.') : 'Fix what held it up, then run it again.'}</p>
+      <p class="hm-note">The acceptance run counts bottles at the filler. Line performance below counts good cases at the palletizer, so it trails by the time a bottle takes to get down the line.</p>`;
+  }
   // Line performance (plants with a linked line)
   function oeePanel() {
     const L = G().LINE; if (!L) return '';
@@ -206,6 +241,9 @@
     const ls = $('#hm-lstart'); if (ls) ls.onclick = () => lineCmd('start');
     const lp = $('#hm-lstop'); if (lp) lp.onclick = () => lineCmd('stop');
     const ack = $('#hm-ack'); if (ack) ack.onclick = () => { alarms().forEach(a => a.ack = true); live(); };
+    // (Part 6c) the acceptance run starts the line itself (from the end back, as Start line does)
+    const ac = $('#hm-acc'); if (ac) ac.onclick = () => { if (G().accept.start()) lineCmd('start'); frame(); live(); };
+    const ax = $('#hm-accx'); if (ax) ax.onclick = () => { G().accept.abort(); frame(); live(); };
     if (!view) return;
     const m = view;
     el.querySelectorAll('[data-soft]').forEach(b => b.onclick = () => {

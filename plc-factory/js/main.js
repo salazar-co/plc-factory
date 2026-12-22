@@ -789,8 +789,46 @@
   }
 
   // ---------- Main loop ----------
+  // One scan of every controller and its machine (SCAN_MS of line). The frame loop runs as many as real time asks
+  // for; the browser tests run more to get through a long run quickly (P.game.scanFor)
+  function scanOnce() {
+    // (step 6 Part 6b) your links over EtherNet/IP: each consumed handshake gets what its producer sends this scan
+    if (P.LINK && P.LINK.tick && MACHINES.some(m => m.hsIn && m.hsIn.via === 'net')) P.LINK.tick(MACHINES, SCAN_MS / 1000);
+    for (const m of MACHINES) {
+      if (m === stepping) continue;
+      m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.faults && P.faults.elecAI ? P.faults.elecAI(m, P.lx.ai(m.sim)) : P.lx.ai(m.sim));
+      m.plc.scan(SCAN_MS);
+      if (m === active && P.trendUI) P.trendUI.sample(m);
+      drive(m);
+      m.sim.step(SCAN_MS / 1000);
+    }
+    // (step 6 Part 6c) the acceptance run counts at the filler every scan
+    if (ACC) P.ACCEPT.tick(ACC, MACHINES, SCAN_MS / 1000);
+  }
+  function scanFor(secs) { for (let i = 0, n = Math.round(secs * 1000 / SCAN_MS); i < n; i++) scanOnce(); if (ACC && ACC.done) accDone(); }
+
+  // ---------- (step 6 Part 6c) The acceptance run ----------
+  // One shift at your target rate, from Start line on the central HMI, measured at the filler (accept.js). A reload
+  // ends it with no result.
+  let ACC = null, accLast = null;
+  function accStart() {
+    if (!FAC || SHIFT || !save.factory || !LINE || ACC || !P.ACCEPT) return false;
+    ACC = P.ACCEPT.start(save.factory, MACHINES); if (!ACC) return false;
+    accLast = null;
+    toast(`Acceptance run: ${P.ACCEPT.mmss(ACC.T)} at your target of ${save.factory.rate} a shift, counted at the filler. The line is stocked; keep it running, and refill it if it runs short. OEE ${P.ACCEPT.pct(P.ACCEPT.PASS)} or more passes.`, 'ok');
+    return true;
+  }
+  // out of production: on the central HMI's alarm list too (a toast is gone in 4 s)
+  function prodNote(text) { alarms.push({ t: Date.now(), m: 'production', short: 'Production', text, ack: false }); if (alarms.length > 200) alarms.shift(); }
+  function accAbort() { if (!ACC) return false; ACC = null; toast('Acceptance run stopped: no result. Start it again from the central HMI.', 'warn'); return true; }
+  function accDone() {
+    const A = P.ACCEPT, res = ACC.res, out = A.pass(save.factory, res); ACC = null; accLast = { res, prod: out.prod, left: out.left }; persist();
+    toast(res.pass ? (out.prod ? `Acceptance run passed: OEE ${A.pct(res.oee)}. Your factory is in production.`
+      : `Acceptance run passed: OEE ${A.pct(res.oee)}. It is not in production yet: ${out.left.length === 1 ? 'one thing is' : out.left.length + ' things are'} still temporary (the central HMI lists them).`)
+      : `Acceptance run failed: OEE ${A.pct(res.oee)} (${A.pct(A.PASS)} needed). The central HMI has the report.`, res.pass ? 'ok' : 'warn');
+  }
   const alarms = [];
-  let last = performance.now(), acc = 0, uiT = 0, scanPhase = 0;
+  let last = performance.now(), acc = 0, uiT = 0, scanPhase = 0, prodT = 0;
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     acc += dt * 1000;
@@ -802,18 +840,14 @@
       m.sim.person = !!pl && pl.x - m.origin[0] > Z[0] && pl.x - m.origin[0] < Z[1] && pl.z - m.origin[1] > Z[2] && pl.z - m.origin[1] < Z[3];
       if (m.sim.person && !was) toast(m.short + ': light curtain broken.', 'warn');
     }
-    while (acc >= SCAN_MS) {
-      // (step 6 Part 6b) your links over EtherNet/IP: each consumed handshake gets what its producer sends this scan
-      if (P.LINK && P.LINK.tick && MACHINES.some(m => m.hsIn && m.hsIn.via === 'net')) P.LINK.tick(MACHINES, SCAN_MS / 1000);
-      for (const m of MACHINES) {
-        if (m === stepping) continue;
-        m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.faults && P.faults.elecAI ? P.faults.elecAI(m, P.lx.ai(m.sim)) : P.lx.ai(m.sim));
-        m.plc.scan(SCAN_MS);
-        if (m === active && P.trendUI) P.trendUI.sample(m);
-        drive(m);
-        m.sim.step(SCAN_MS / 1000);
-      }
-      acc -= SCAN_MS;
+    while (acc >= SCAN_MS) { scanOnce(); acc -= SCAN_MS; }
+    if (ACC && ACC.done) accDone();
+    // (Part 6c) a change on the line takes a factory out of production, and ends an acceptance run that is going
+    // (every 2 s: the key hashes the plans in service)
+    if (FAC && save.factory && P.ACCEPT && (save.factory.prod || ACC) && (prodT += dt) > 2) {
+      prodT = 0;
+      if (ACC && P.ACCEPT.prodKey(save.factory) !== ACC.key) { ACC = null; toast('Acceptance run stopped: the line changed while it ran. Start it again from the central HMI.', 'warn'); }
+      const out = P.ACCEPT.boot(save.factory); if (out) { persist(); toast(out, 'warn'); prodNote(out); }
     }
     if (MOD && MOD.trendTick) MOD.trendTick(MACHINES);
     for (const m of MACHINES) while (m.sim.events.length) {
@@ -861,7 +895,8 @@
   if ($('#build-mach')) $('#build-mach').onclick = () => { if (P.machineBuilder) P.machineBuilder.open(); };
   if ($('#pipe-it')) $('#pipe-it').onclick = () => { if (P.pipePlan) P.pipePlan.open(); };
   if (active) connect(active);
-  P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC, status };
+  P.game = { scene, MACHINES, openTerm, closeTerm, editor, setMode, clearKeys, intro, persist, save, SHIFT, toast, byId, connect, active: () => active, near, renderForces, press, bayApply, bayJob, jobOf, online, download, readout, alarms, PLANT, LINE, MOD, FAC, status,
+    scanFor, accept: { start: accStart, abort: accAbort, run: () => ACC, last: () => accLast } };
   requestAnimationFrame(frame);
   // What UCP-1 does now that it is in service (Part 4f)
   function utilToast(m) {
@@ -879,6 +914,9 @@
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
       if (progsOut.length || ofNew) persist();
+      // (Part 6c) a factory in production whose line changed since its acceptance run goes out of production
+      const outProd = P.ACCEPT && save.factory ? P.ACCEPT.boot(save.factory) : null;
+      if (outProd) { persist(); prodNote(outProd); setTimeout(() => toast(outProd, 'warn'), 5200); }
       let built = false; try { built = sessionStorage.getItem('plcfactory.facbuilt') === '1'; sessionStorage.removeItem('plcfactory.facbuilt'); } catch (e) { /* ignore */ }
       let inst = null; try { inst = sessionStorage.getItem('plcfactory.facinst'); sessionStorage.removeItem('plcfactory.facinst'); } catch (e) { /* ignore */ }
       const mine = inst && MACHINES.find(m => m.st === inst && m.yours);

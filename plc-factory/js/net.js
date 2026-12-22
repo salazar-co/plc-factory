@@ -26,7 +26,8 @@
   const clone = o => JSON.parse(JSON.stringify(o));
   const hex = c => (typeof c === 'number' ? '16#' + c.toString(16).padStart(4, '0') : String(c || ''));
   const kg = g => (Math.round(g / 100) / 10).toString();
-  const lc = s => s.charAt(0).toLowerCase() + s.slice(1), cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  // (a tag like UCP-1 keeps its capitals)
+  const lc = s => (/^[A-Z][A-Z0-9]/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1)), cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
   // ---------- The catalog ----------
   const SWITCHES = {
@@ -114,6 +115,13 @@
       mach.push({ t, i, name: c.name, x, z, len: Math.ceil(Math.abs(x - nc.x) + Math.abs(z - nc.z) + SLACK), drives,
         vb: t === 'filler' ? vbPoints(fillerN(f)) : null, rio: t === 'palletizer' ? RIO_POINTS : null });
     });
+    // (step 6 Part 6c) UCP-1, the utilities panel, once it is in service (Part 4f): one more controller on the line
+    // network, so the central HMI can show it; its door HMI is on its A2, as a machine's is
+    const U = P.UTIL, PN = P.PANEL;
+    if (U && PN && PN.inService(f, U.TYPE) && U.plan(f)) {
+      const x = U.SPOT.cx, z = U.SPOT.z1;
+      mach.push({ t: U.TYPE, i: mach.length, name: U.SHORT, x, z, len: Math.ceil(Math.abs(x - nc.x) + Math.abs(z - nc.z) + SLACK), drives: [], vb: null, rio: null, util: true });
+    }
     const key = mach.map(m => m.t + '@' + m.len + (m.drives.length ? ':' + m.drives.map(d => d.id + '=' + d.load).join(',') : '') + (m.vb ? ':vb' + m.vb.length : '') + (m.rio ? ':rio' : '')).join(';');
     return { f, v, mach, nc, key };
   }
@@ -130,7 +138,7 @@
   //   { v: 1, line: { sw, hmi: { how, ip, to: { [type]: ip } } },
   //     m: { [type]: { mode: 'dual' | 'linear', a1, a2, sw, hmi: { how, ip, to }, dev: { VFD1: { how, ip, tree }, VB1: { how, ip, tree, sw, mf, fs }, RIO1: { how, ip, tree, sw, mf } } } } }
   const pick = (v, ok, d) => (ok.includes(v) ? v : d === undefined ? null : d);
-  const TYPES = () => (BT() ? BT().TYPES : []);
+  const TYPES = () => (BT() ? BT().TYPES.concat(P.UTIL ? [P.UTIL.TYPE] : []) : []); // (6c) UCP-1 has its own entry
   function normHmi(h, line) {
     h = h && typeof h === 'object' ? h : {};
     const o = { how: pick(h.how, ['static', 'dhcp']), ip: normIp(h.ip) };
@@ -191,7 +199,7 @@
   function suggest(f) {
     const ctx = ctxOf(f), s = empty(); if (!ctx) return s;
     s.line = { sw: 'bms10', hmi: { how: 'static', ip: LINE_NET + 10, to: {} } };
-    ctx.mach.forEach((cm, i) => { const m = makerMach(cm); m.a1 = LINE_NET + (11 + i); s.m[cm.t] = m; s.line.hmi.to[cm.t] = m.a1; });
+    ctx.mach.forEach((cm, i) => { const m = makerMach(cm); m.a1 = LINE_NET + (cm.util ? 30 : 11 + i); s.m[cm.t] = m; s.line.hmi.to[cm.t] = m.a1; });
     return normSys(s);
   }
 
@@ -661,7 +669,7 @@
     if (line) line.net = live ? { sw: live.sys.line.sw, hmi: live.sys.line.hmi, cut: {} } : null;
     for (const m of M) {
       m.net = null; m.drv = null;
-      if (!live || !BT() || !BT().TYPES.includes(m.st)) { attachLone(m); continue; }
+      if (!live || !BT() || !(BT().TYPES.includes(m.st) || m.kind === 'utility')) { attachLone(m); continue; }
       const cm = machOf(live.ctx, m.st), x = live.sys.m[m.st]; if (!cm || !x) { attachLone(m); continue; }
       const n = m.net = { t: m.st, name: cm.name, mode: x.mode, a1: x.a1, a2: x.mode === 'linear' ? null : x.a2, sw: x.sw, direct: !x.sw || x.sw === 'none', hmi: x.hmi,
         devs: devsOf(cm), dev: {}, cut: {}, conn: {}, held: null, frozen: null, line, len: cm.len };

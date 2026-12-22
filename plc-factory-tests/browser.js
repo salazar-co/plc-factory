@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2513,6 +2513,133 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  link6b     the filler's link over EtherNet/IP: "How it goes", a DINT failed PROG, locked out and unplugged, HANDSHAKE at the capper's address passed, in service (the toast says why the makers' programs wait); the I/O tree, Controller Tags, the HUD, the prints; your own programs run the line, the capper's A1 out stopped the filler (Ready held at 1) and it ran again once plugged back${notes.length ? '\n        ' + notes.join('\n        ') : ''}${errs.length > e0 ? '\n        page errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (Part 6c) the acceptance run and production: the run from the central HMI (the job panel opens it), a shift run
+  // through quickly (P.game.scanFor), the report and the job board's row, a run stopped; then UCP-1 on your network:
+  // its tile on the central HMI, its screen and back, its A1 out (No comms) and back; out of production at the boot
+  if (part('accept')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    const H = () => p.evaluate(() => { const el = document.querySelector('#hmi'), tx = q => ((el.querySelector(q) || {}).textContent || '').replace(/\s+/g, ' ').trim();
+      return { open: !el.hidden, bar: [...el.querySelectorAll('.hm-bar button')].map(b => b.id).join(), live: tx('#hm-live'), util: tx('.hm-util'), utilK: (el.querySelector('.hm-util .hm-tile') || {}).className || '' }; });
+    // the run's button presses START on each machine on timers (as Start line does): wait for every press
+    const accStart = async () => {
+      // (the toasts right after the click: a toast lasts 4 s and only 3 show at once)
+      const t = await p.evaluate(() => { const g = PLCF.game, op = g.press; window.__lsN = 0; g.press = function (id, a, down) { if (a === 'start' && down) window.__lsN++; return op.apply(this, arguments); }; document.querySelector('#hm-acc').click();
+        return [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | '); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(150); if (await p.evaluate(() => window.__lsN >= PLCF.game.MACHINES.filter(m => m.kind !== 'utility').length)) break; }
+      await p.waitForTimeout(500);
+      return t;
+    };
+    let h0 = null, h1 = null, h2 = null, h3 = null, rep = null;
+    await step('accept: the central HMI from the job panel', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-acc'); await p.waitForTimeout(600);
+      h0 = await H(); await p.screenshot({ path: path.join(OUT, 'accept-hmi.png') });
+    });
+    if (!h0 || !h0.open || !/hm-acc(,|$)/.test(h0.bar) || !/Before your factory goes into production it runs one shift \(15:00\) at your target of 480 a shift, counted at the filler and scored on OEE: availability x performance x quality\. 85% passes\./.test(h0.live)) notes.push('before the run: ' + JSON.stringify(h0));
+    await step('accept: the run started', async () => {
+      const t = await accStart();
+      h1 = await H(); h1.toasts = t; h1.run = await p.evaluate(() => !!PLCF.game.accept.run());
+      await p.screenshot({ path: path.join(OUT, 'accept-live.png') });
+    });
+    if (!h1 || !h1.run || !/hm-accx/.test(h1.bar) || !/Acceptance run: 15:00 at your target of 480 a shift, counted at the filler\. The line is stocked/.test(h1.toasts) || !/Time\s*0:0\d \/ 15:00/.test(h1.live) || !/OEE so far/.test(h1.live)) notes.push('the run: ' + JSON.stringify(h1));
+    await step('accept: through the shift', async () => {
+      // the line's messages from the whole shift come out as toasts in the next frame: read the result's toast first
+      rep = await p.evaluate(() => { const t0 = Date.now(); PLCF.game.scanFor(905); return { ms: Date.now() - t0, toast: [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | ') }; });
+      await p.waitForTimeout(1200);
+      h2 = await H(); h2.toasts = rep.toast;
+      Object.assign(rep, await p.evaluate(() => { const f = PLCF.game.save.factory; return { acc: f.accept, prod: !!f.prod, row: PLCF.FACTORY.readout(f).find(r => r[0] === 'Production'), run: !!PLCF.game.accept.run() }; }));
+      await p.screenshot({ path: path.join(OUT, 'accept-report.png') });
+    });
+    if (!rep || !rep.acc || !rep.acc.pass || rep.prod || rep.run || !rep.row || !/^Acceptance run passed \(OEE \d+%\), but not in production: \d+ still temporary$/.test(rep.row[1]) || rep.row[2] !== 'warm') notes.push('the result: ' + JSON.stringify(rep));
+    if (!h2 || !/hm-acc(,|$)/.test(h2.bar) || /hm-accx/.test(h2.bar) || !/Acceptance run: passed/.test(h2.live) || !/Passed: OEE \d+% \(85% needed\) = availability/.test(h2.live) || !/The filler filled \d+ bottles in 15:00; your target is 480/.test(h2.live)
+      || !/Not in production yet: still temporary: /.test(h2.live) || !/Acceptance run passed: OEE \d+%\. It is not in production yet: \d+ things are still temporary \(the central HMI lists them\)\./.test(h2.toasts)) notes.push('the report: ' + JSON.stringify(h2));
+    await step('accept: a run stopped', async () => {
+      await accStart();
+      const t = await p.evaluate(() => { document.querySelector('#hm-accx').click(); return [...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | '); });
+      await p.waitForTimeout(500);
+      h3 = await H(); h3.toasts = t; h3.run = await p.evaluate(() => !!PLCF.game.accept.run());
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!h3 || h3.run || !/hm-acc(,|$)/.test(h3.bar) || !/Acceptance run stopped: no result\. Start it again from the central HMI\./.test(h3.toasts)) notes.push('a run stopped: ' + JSON.stringify(h3));
+    // UCP-1 on your network (its panel, the piping it runs, the network), and a stale production key
+    let u0 = null, u1 = null, u2 = null;
+    await step('accept: UCP-1 on your network', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, MK = PLCF.MK, N = PLCF.NET, PN = PLCF.PANEL, T = PLCF.UTIL.TYPE;
+        f.installed = f.installed || {}; for (const t of PLCF.PROGS.ORDER) f.installed[t] = MK.makerBuild(t);
+        for (const M of [PLCF.PIPE, PLCF.AIR, PLCF.SUMP]) { const c = M.ctxOf(f), s = M.suggest(c); M.setDraft(f, s); M.saveTest(f, M.commission(s, c)); M.install(f, c); }
+        { const s = PN.suggest(f, T), r = PN.commission(f, T, s); PN.setDraft(f, T, s); PN.saveTest(f, T, r); PN.install(f, T); }
+        const ns = N.suggest(f); N.setDraft(f, ns); N.saveTest(f, N.commission(f, N.draft(f))); N.install(f);
+        PLCF.game.persist();
+        // a factory in production whose key no longer matches: written into the saved game only (set on the page, its
+        // own check every 2 s could take it out before the reload)
+        const K = PLCF.profiles ? PLCF.profiles.saveKey() : 'plcfactory.v1', sv = JSON.parse(localStorage.getItem(K));
+        sv.factory.prod = { at: Date.now() - 60000, key: 'stale', oee: 0.9 }; localStorage.setItem(K, JSON.stringify(sv));
+        sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+      // the boot's note: on the central HMI's alarm list (its toast comes 5 s after the boot, among the others)
+      let bt = '';
+      for (let k = 0; k < 30 && !bt; k++) { bt = await p.evaluate(() => PLCF.game.alarms.filter(a => a.short === 'Production').map(a => a.text).join(' | ')); if (!bt) await p.waitForTimeout(200); }
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(600);
+      u0 = await H(); u0.boot = bt; u0.prod = await p.evaluate(() => !!PLCF.game.save.factory.prod); u0.net = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'); return u && u.net ? u.net.a1 : null; });
+      await p.screenshot({ path: path.join(OUT, 'accept-ucp1.png') });
+      await p.click('.hm-util [data-mach]'); await p.waitForTimeout(500);
+      u0.screen = await H();
+      await p.click('#hm-back'); await p.waitForTimeout(500);
+      u0.back = await H();
+      await p.evaluate(() => PLCF.hmi.close());
+      // UCP-1 in the prints' network sheet and in the network planner
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'net:')); await p.waitForTimeout(500);
+      u0.sheet = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'accept-ucp1-prints.png') });
+      await p.evaluate(() => PLCF.prints.close());
+      await p.evaluate(() => PLCF.netPlan.open()); await p.waitForTimeout(500);
+      u0.plan = await p.evaluate(() => { const el = document.querySelector('#nwln'); return { status: document.querySelector('#nw-status').textContent, opts: [...el.querySelectorAll('#nw-mach option')].map(o => o.textContent).join('|'), draw: el.textContent.replace(/\s+/g, ' ').slice(0, 3000) }; });
+      await p.screenshot({ path: path.join(OUT, 'accept-netplan.png') });
+      await p.evaluate(() => PLCF.netPlan.close());
+    });
+    if (u0 && (!/UCP-1/.test(u0.sheet || '') || !/10\.10\.20\.30/.test(u0.sheet || ''))) notes.push('UCP-1 in the network sheet: ' + (u0.sheet || '').slice(0, 500));
+    if (u0 && (!u0.plan || !/In service/.test(u0.plan.status) || !/UCP-1/.test(u0.plan.opts))) notes.push('UCP-1 in the network planner: ' + JSON.stringify(u0.plan && { status: u0.plan.status, opts: u0.plan.opts }));
+    if (!u0 || u0.net !== '10.10.20.30' || u0.prod || !/Your factory is out of production: [^.]+\. Fix it, then run the acceptance run again \(central HMI\)\./.test(u0.boot)) notes.push('the set-up and the boot: ' + JSON.stringify(u0 && { net: u0.net, prod: u0.prod, boot: u0.boot }));
+    if (u0 && (!/^(Running|Standing by)\s*UCP-1\s*Utilities/.test(u0.util) || /comms/.test(u0.utilK) || /is not on your network/.test(u0.live) || !/Acceptance run: passed/.test(u0.live))) notes.push('UCP-1\'s tile: ' + JSON.stringify({ util: u0.util, k: u0.utilK, live: u0.live.slice(0, 400) }));
+    if (u0 && (!u0.screen || !/hm-back/.test(u0.screen.bar) || !u0.back || !/hm-acc/.test(u0.back.bar))) notes.push('UCP-1\'s screen and back: ' + JSON.stringify({ screen: u0.screen && u0.screen.bar, back: u0.back && u0.back.bar }));
+    await step('accept: UCP-1\'s A1 out and back', async () => {
+      const cab = async () => { await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'net:')); await p.waitForTimeout(500); await p.click('#cabview .cv-acts [data-a="net:a1"]'); await p.waitForTimeout(300); await p.evaluate(() => PLCF.cabinet.close()); };
+      await cab(); await p.waitForTimeout(2500);
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(600);
+      u1 = await H(); u1.toasts = await toasts();
+      await p.screenshot({ path: path.join(OUT, 'accept-ucp1-out.png') });
+      await p.evaluate(() => PLCF.hmi.close());
+      // plugged back: the connection runs again about 3 s of line time later (headless frames are slow: run the scans)
+      await cab(); await p.evaluate(() => PLCF.game.scanFor(4));
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(600);
+      u2 = await H();
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!u1 || !/comms/.test(u1.utilK) || !/No comms/.test(u1.util) || !/UCP-1: No comms with the central HMI: A1 is out\./.test(u1.toasts)) notes.push('UCP-1\'s A1 out: ' + JSON.stringify(u1 && { util: u1.util, k: u1.utilK, toasts: u1.toasts }));
+    if (!u2 || /comms/.test(u2.utilK)) notes.push('UCP-1\'s A1 back: ' + JSON.stringify(u2 && { util: u2.util, k: u2.utilK }));
+    await step('accept: clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  accept     the acceptance run from the central HMI: the shift in ${rep ? Math.round(rep.ms / 100) / 10 : '?'} s, ${rep && rep.acc ? 'OEE ' + Math.round(rep.acc.oee * 100) + '%' : '?'}, passed but not in production (temporary rows listed); a run stopped; UCP-1's tile on the central HMI, its screen and back, its A1 out (No comms) and back; out of production at the boot${ok ? '' : ': ' + notes.join('; ') + (errs.length > e0 ? ' | page errors: ' + errs.slice(e0).join(' | ') : '')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {
