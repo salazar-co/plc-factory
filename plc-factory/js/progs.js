@@ -59,12 +59,25 @@
     return out;
   }
   const drvWhat = d => (d.load === 'M2' ? 'pallet conveyor' : 'belt');
+  // (Part 6b) The handshakes over EtherNet/IP in service on a machine (link.js): { cons, prod }, each { name, ... } or null
+  const NO_HS = { cons: null, prod: null };
+  const hsOf = (f, t) => (P.LINK && P.LINK.hsOf && f ? P.LINK.hsOf(f, t) : NO_HS);
+  const hasHs = hs => !!(hs && (hs.cons || hs.prod));
+  const isHs = a => !!(P.isHsBit && P.isHsBit(a));
   // The I/O list on a bench: the build's, plus the drives' tags (and without a drive's terminal 02 output when it starts
-  // over the network), as the machine's is once your network is in service
-  function benchIo(io, drives) {
-    const V = P.VFD; if (!V || !drives || !drives.length) return io;
+  // over the network), as the machine's is once your network is in service; (Part 6b) plus the handshake tags of its
+  // links over EtherNet/IP (and DS_READY with no wire on it)
+  function benchIo(io, drives, hs) {
+    const V = P.VFD, L = P.LINK, nd = V && drives && drives.length;
+    if (!nd && !(L && hasHs(hs))) return io;
     const o = Object.assign({}, io);
-    for (const d of drives) { Object.assign(o, V.io(d, drvWhat(d) + ', ' + d.load)); if (d.p[46] === 5) delete o[d.out]; }
+    if (nd) for (const d of drives) { Object.assign(o, V.io(d, drvWhat(d) + ', ' + d.load)); if (d.p[46] === 5) delete o[d.out]; }
+    if (L && hs && hs.cons) {
+      Object.assign(o, L.hsIo(hs.cons.name, 'cons', NAME[hs.cons.from] || hs.cons.from));
+      const ds = addrOf(o, 'DS_READY');
+      if (ds) o[ds] = Object.assign({}, o[ds], { unwired: `the ${NAME[hs.cons.from] || 'next machine'} says it is ready over EtherNet/IP now (${hs.cons.name}), so this terminal has no wire on it. Read ${hs.cons.name}.Ready with its connection status instead.` });
+    }
+    if (L && hs && hs.prod) Object.assign(o, L.hsIo(hs.prod.name, 'prod', NAME[hs.prod.to] || hs.prod.to));
     return o;
   }
   // The drives on a bench, between the PLC and the station as on the line: each scan, the controller's commands while the
@@ -131,26 +144,49 @@
 
   // ---------- Run 1: start, stop and the safety circuit ----------
   // The script (buttons by key, props on the bench station) and the checks: at t, each [address, ON?, what is wrong]
-  function basics(io, type, mods) {
-    const A = tag => addrOf(io, tag), conv = A('CONV'), ready = A('READY'), green = A('LT_GREEN'), red = A('LT_RED');
+  function basics(io, type, mods, hs) {
+    // (Part 6b) a link over EtherNet/IP: the machine before's READY is the tag this one produces; DS_READY is the tag it
+    // consumes, with its connection status
+    const hsC = hs && hs.cons, hsP = hs && hs.prod;
+    const A = tag => addrOf(io, tag), conv = A('CONV'), relay = A('READY'), ready = hsP ? hsP.name + '.Ready' : relay, green = A('LT_GREEN'), red = A('LT_RED');
     const ds = A('DS_READY'), jam = A('JAM_OK'), next = NEXT[type] || 'next machine';
+    const rdy = hsP ? `${hsP.name}.Ready (to the ${NAME[hsP.to] || 'machine before'} over EtherNet/IP)` : 'READY to the machine before';
     // (Part 5d) the drives run over EtherNet/IP. A check on '@VFD1' reads the drive: running at its speed, or not running;
     // on '!VFD1': no fault. A belt whose drive starts over the network (P046 5) has no CONV any more: its drive is the belt.
     const drives = (mods || []).filter(x => x.drv).map(x => x.drv), d1 = drives.find(d => d.load === 'M1'), d2 = drives.find(d => d.load === 'M2');
     const belt = d1 && d1.p[46] === 5 ? '@' + d1.id : conv, bn = d1 && d1.p[46] === 5 ? d1.id : 'CONV';
     const pal = d2 && d2.p[46] === 5 ? '@' + d2.id : null;
-    const procs = Object.keys(io).filter(a => /^O:0\/\d+$/.test(a) && a !== conv && a !== ready && a !== green && !MAY_STAY.includes(io[a].tag)).sort((a, b) => pt(a) - pt(b));
+    const procs = Object.keys(io).filter(a => /^O:0\/\d+$/.test(a) && a !== conv && a !== relay && a !== green && !MAY_STAY.includes(io[a].tag)).sort((a, b) => pt(a) - pt(b));
     const S = [], C = [];
     const press = (t, k) => S.push({ t, set: { [k]: true } }, { t: t + 0.3, set: { [k]: false } });
     const at = (t, say, want) => C.push({ t, say, want: want.filter(w => w[0]) });
     const running = (why) => [[belt, true, `${why}, the belt (${bn}) should run.`]].concat(d1 && belt === conv ? [['@' + d1.id, true, `${why}, ${d1.id} should run the belt at its speed.`]] : [])
-      .concat([[ready, true, 'READY to the machine before should be ON while your belt runs: that is how it knows it may send product.'], [green, true, 'The green light should be ON while the machine runs.']]);
-    const stopped = (why, tip) => [[belt, false, `${why}, the belt (${bn}) should be off.${tip ? ' ' + tip : ''}`], [ready, false, 'READY to the machine before should be OFF while your belt is stopped.'], [green, false, `The green light should be OFF while the machine is stopped.${tip ? ' ' + tip : ''}`]]
+      .concat([[ready, true, `${rdy} should be ON while your belt runs: that is how it knows it may send product.`], [green, true, 'The green light should be ON while the machine runs.']]);
+    const stopped = (why, tip) => [[belt, false, `${why}, the belt (${bn}) should be off.${tip ? ' ' + tip : ''}`], [ready, false, `${rdy} should be OFF while your belt is stopped.`], [green, false, `The green light should be OFF while the machine is stopped.${tip ? ' ' + tip : ''}`]]
       .concat(pal ? [[pal, false, `${why}, the pallet conveyor (${d2.id}) should be off: nothing on a stopped machine moves.`]] : [])
       .concat(procs.map(a => [a, false, `${why}, ${io[a].tag} should be off: nothing on a stopped machine moves.`]));
     let t = 0.5;
     press(t, 0); at(t + 1, 'START: the machine runs', running('After START'));
-    if (ds) {
+    if (hsC) {
+      // (Part 6b) the handshake over EtherNet/IP: the next machine not ready, its controller in PROG (RunMode 0, Ready
+      // still 1), the connection lost (ConnectionFaulted 1, Ready and RunMode held): the belt waits each time, and runs
+      // again on its own once it is back (a handshake is not a stop)
+      const N = hsC.name, rd = N + '.Ready', rm = N + '.ConnectionStatus.RunMode', cf = N + '.ConnectionStatus.ConnectionFaulted';
+      const wait = why => [[belt, false, why], [ready, false, `${rdy} should follow your belt: OFF while it waits.`]];
+      const again = why => [[belt, true, `${why}, so the belt (${bn}) should run again with no new START: a handshake is not a stop.`]];
+      S.push({ t: t + 2, hs: { ready: false } }, { t: t + 3.5, hs: { ready: true } });
+      at(t + 2.7, `The ${next} is not ready (${rd} 0): the belt waits`, wait(`The ${next} is not ready (${rd} is 0), so the belt (${bn}) has to stop. Over EtherNet/IP DS_READY has no wire on it: read ${rd} where you had DS_READY.`));
+      at(t + 4.2, `The ${next} is ready again: the belt runs on its own`, again(`${rd} is 1 again`));
+      t += 5;
+      S.push({ t, hs: { run: false } }, { t: t + 1.5, hs: { run: true } });
+      at(t + 0.7, `The ${next}'s controller goes to PROG (RunMode 0, Ready still 1): the belt waits`, wait(`The ${next}'s controller is in PROG: ${rd} still reads 1 (in PROG it keeps sending its last value), but ${rm} is 0. The belt has to wait: XIC ${rm} next to ${rd}.`));
+      at(t + 2.2, `The ${next} is back in RUN: the belt runs on its own`, again(`The ${next} is back in RUN`));
+      t += 3;
+      S.push({ t, hs: { faulted: true } }, { t: t + 1.5, hs: { faulted: false } });
+      at(t + 0.7, `The connection to the ${next} is lost (ConnectionFaulted 1): the belt waits`, wait(`The connection to the ${next} is lost: ${cf} is 1, and ${rd} and RunMode hold what it last sent (1). The belt has to wait: XIO ${cf} next to ${rd}.`));
+      at(t + 2.2, `The connection is back: the belt runs on its own`, again(`The connection to the ${next} is back`));
+      t += 3;
+    } else if (ds) {
       S.push({ t: t + 2, prop: { dsHold: true } }, { t: t + 3.5, prop: { dsHold: false } });
       at(t + 2.7, `The ${next} is not ready: the belt waits`, [[belt, false, `The ${next} is not ready (DS_READY off), so the belt (${bn}) has to stop: the bottles would pile up against it.`], [ready, false, 'READY to the machine before should follow your belt: OFF while it waits.']]);
       at(t + 4.2, `The ${next} is ready again: the belt runs on its own`, [[belt, true, `The ${next} is ready again (DS_READY back on), so the belt (${bn}) should run again with no new START: a handshake is not a stop.`]]);
@@ -176,7 +212,7 @@
     for (const d of drives) {
       S.push({ t, drv: { trip: d.id, code: 7 } });
       at(t + 0.6, `${d.id} trips (F007 Motor Overload): the ${nm} stops, red light`, [[green, false, `The green light should be off while ${d.id} is faulted: the ${nm} is not running. Put XIO ${d.id}:I.Faulted in the seal-in, so RUN drops.`, true],
-        [ready, false, `READY to the machine before should be OFF while ${d.id} is faulted: your belt is stopped.`, true],
+        [ready, false, `${rdy} should be OFF while ${d.id} is faulted: your belt is stopped.`, true],
         [red, true, `The red light should be ON while ${d.id} is faulted: XIC ${d.id}:I.Faulted on a branch of the red light tells the operator why the ${nm} stopped.`, true]]
         .concat(procs.map(a => [a, false, `With ${d.id} faulted the ${nm} is stopped, so ${io[a].tag} should be off.`, true])));
       press(t + 2, 1); press(t + 2.8, 0);
@@ -187,7 +223,7 @@
     for (const x of mods || []) {
       const id = x.id, d = x.drv, gsv = `Read ${id}'s connection with a GSV (Module ${id} FaultCode into a DINT: 0 while it runs) and break the seal-in while it is not 0.`;
       S.push({ t, net: { cut: id } }, { t: t + 1.5, net: { plug: id } });
-      const lost = [[ready, false, `READY to the machine before should be OFF while ${id} is lost: your belt is stopped.`], [green, false, `The green light should be off while ${id} is lost: the ${nm} is not running.${d ? ' ' + gsv : ''}`],
+      const lost = [[ready, false, `${rdy} should be OFF while ${id} is lost: your belt is stopped.`], [green, false, `The green light should be off while ${id} is lost: the ${nm} is not running.${d ? ' ' + gsv : ''}`],
         [red, true, `The red light should be ON while ${id} is lost: it tells the operator why the ${nm} stopped. Put the lost connection on the red light too.`]]
         .concat(procs.map(a => [a, false, `With ${id} lost the ${nm} is stopped, so ${io[a].tag} should be off.`]));
       const back = t + 1.5 + NT.retry + 0.6;
@@ -211,16 +247,19 @@
       press(back + 0.4, 0); at(back + 1.4, `START after ${id} came back`, running('After START'));
       t = back + 2;
     }
-    return { script: S.sort((a, b) => a.t - b.t), checks: C, seconds: Math.round(t * 10) / 10, drives };
+    return { script: S.sort((a, b) => a.t - b.t), checks: C, seconds: Math.round(t * 10) / 10, drives, hs: { cons: hsC || null, prod: hsP || null } };
   }
   const NAME1 = 'Start, stop and the safety circuit';
   // "The safety circuit opens" -> "the safety circuit opens"; "START again" and tag names stay as they are
   const low = t => { const w = t.split(/[\s:('’]/)[0]; return w.length > 1 && w === w.toUpperCase() ? t : t[0].toLowerCase() + t.slice(1); };
   // One run of the basics on the bench (no product), through your panel's wiring when opts.panel is given
   function basicsRun(prog, b, size, opts) {
-    const mods = (opts && opts.net) || [], drives = mods.filter(x => x.drv).map(x => x.drv);
-    const M = MK(), io = benchIo(M.ioFor(b), drives), st = basics(io, b.type, mods), s = M.bench(b, size), plc = new P.PLC(), PN = P.PANEL;
+    const mods = (opts && opts.net) || [], drives = mods.filter(x => x.drv).map(x => x.drv), hs = (opts && opts.hs) || NO_HS;
+    const M = MK(), io = benchIo(M.ioFor(b), drives, hs), st = basics(io, b.type, mods, hs), s = M.bench(b, size), plc = new P.PLC(), PN = P.PANEL;
     s.noFeed = true;
+    // (Part 6b) a handshake consumed over EtherNet/IP: nothing on DS_READY's terminal; the script sets what the tag brings
+    const hst = { ready: true, run: true, faulted: false };
+    if (hs.cons) s.dsNet = true;
     // (Part 5c) the bench's network: each module's connection clock, as on the line (100 ms to time out, about 3 s to
     // connect again once the cable is back). Not set to fault the controller here: your program has to stop the machine.
     const NT = NET_T(), conn = {};
@@ -239,6 +278,7 @@
     // (Part 5d) the drives run over EtherNet/IP, between the PLC and the station
     const bd = benchDrives(drives, conn);
     const okAt = (a, on) => {
+      if (isHs(a)) return !!plc.read(a) === on; // (Part 6b) the produced handshake
       if (a[0] === '@') { const d = bd.dv[a.slice(1)]; return !d || (on ? atSpeed(d) : !P.VFD.running(d)); }
       if (a[0] === '!') { const d = bd.dv[a.slice(1)]; return !d || !d.fault === on; }
       return !!plc.O[pt(a)] === on;
@@ -254,8 +294,10 @@
       const t = i / 100;
       while (si < st.script.length && st.script[si].t <= t + 1e-9) { const x = st.script[si++]; if (x.set) for (const k in x.set) s[keys[k]] = x.set[k]; if (x.prop) Object.assign(s, x.prop);
         if (x.net) { const c = conn[x.net.cut || x.net.plug]; if (c) c.cut = !!x.net.cut; }
-        if (x.drv && bd.dv[x.drv.trip]) P.VFD.trip(bd.dv[x.drv.trip], x.drv.code); }
+        if (x.drv && bd.dv[x.drv.trip]) P.VFD.trip(bd.dv[x.drv.trip], x.drv.code);
+        if (x.hs) Object.assign(hst, x.hs); }
       clock(0.01);
+      if (hs.cons) plc.consume(hs.cons.name, hst);
       const raw = netIn(P.sfPad(s.inputs(), s)), ma = LX().ai(s);
       plc.setInputs(pm ? PN.inputs(pm, raw, 0.01) : raw); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
       if (rec) rec.before(plc);
@@ -273,7 +315,7 @@
         if (fail) break;
       }
     }
-    const lines = fail ? [fail] : [{ pass: true, text: `${NAME1}: START, ${io && addrOf(io, 'DS_READY') ? 'the handshake, ' : addrOf(io, 'JAM_OK') ? 'a jam, ' : ''}STOP${drives.length ? ', ' + list(drives.map(d => d.id + ' tripping')) : ''}${mods.length ? ', an E-stop and ' + list(mods.map(x => x.id + '\'s cable pulled')) : ' and an E-stop'} all behave` }];
+    const lines = fail ? [fail] : [{ pass: true, text: `${NAME1}: START, ${hs.cons ? `the handshake over EtherNet/IP (not ready, PROG, the connection lost), ` : io && addrOf(io, 'DS_READY') ? 'the handshake, ' : addrOf(io, 'JAM_OK') ? 'a jam, ' : ''}STOP${drives.length ? ', ' + list(drives.map(d => d.id + ' tripping')) : ''}${mods.length ? ', an E-stop and ' + list(mods.map(x => x.id + '\'s cable pulled')) : ' and an E-stop'} all behave` }];
     const run = { name: NAME1, pass: !fail, lines };
     if (rec) run.trace = rec.end(-1, '');
     return run;
@@ -290,6 +332,8 @@
     const o = { panel: opts && opts.panel, trace: !!T };
     const sizes = b.type === 'palletizer' ? M.sizesOf(f).slice(0, 1) : M.sizesOf(f);
     const net = opts && opts.net !== undefined ? opts.net : netOf(f, b.type);
+    // (Part 6b) its links over EtherNet/IP in service: the handshake it consumes, the one it produces
+    const hs = opts && opts.hs !== undefined ? opts.hs || NO_HS : hsOf(f, b.type);
     // (Part 5d) a drive run over EtherNet/IP needs your network in service with the drive on it: no other way to reach it
     if (!(opts && opts.net !== undefined)) {
       const miss = netDrives(f, b.type).filter(d => !net.some(x => x.id === d.id));
@@ -300,13 +344,18 @@
         return done(false);
       }
     }
-    const r1 = basicsRun(prog, b, sizes[0], Object.assign({ net }, o));
+    const r1 = basicsRun(prog, b, sizes[0], Object.assign({ net, hs }, o));
     lines.push(...r1.lines); if (T && r1.trace) T.runs.push(r1.trace);
     if (!r1.pass) return done(false);
     const drives = net.filter(x => x.drv).map(x => x.drv);
+    // (Part 6b) a consumed handshake on the job runs: the next machine ready unless the run holds it (the unscrambler's
+    // 20 s with the rinser stopped), in RUN, connected; DS_READY's terminal has no wire on it
+    const dsK = hs.cons ? pt(addrOf(M.ioFor(b), 'DS_READY') || '') : NaN;
+    const hsIn = hs.cons ? (rin, t, plc, s) => { plc.consume(hs.cons.name, { ready: !s.dsHold, run: true, faulted: false }); if (!(dsK >= 0)) return rin; const r = rin.slice(); r[dsK] = false; return r; } : null;
     for (const sz of sizes) {
       const bd = drives.length ? benchDrives(drives, null) : null;
-      const r = M.benchRun(b, sz, { program: prog, panel: o.panel, trace: o.trace, tap: bd ? { outputs: (out, t, plc, s) => bd.out(out, plc, s) } : undefined });
+      const tap = bd || hsIn ? { inputs: hsIn || undefined, outputs: bd ? (out, t, plc, s) => bd.out(out, plc, s) : undefined } : undefined;
+      const r = M.benchRun(b, sz, { program: prog, panel: o.panel, trace: o.trace, tap });
       if (T && r.trace) T.runs.push(r.trace);
       runs.push({ name: r.name, pass: r.pass, perMin: r.perMin });
       for (const l of r.lines) if (l.pass !== null) lines.push({ pass: !!l.pass, text: `${r.name}: ${l.text}` });
@@ -413,6 +462,30 @@
     return p;
   }
 
+  // ---------- (Part 6b) A program whose handshakes go over EtherNet/IP ----------
+  // For the answer: the handshake it consumes becomes DS_OK (Ready with RunMode on and ConnectionFaulted off) wherever
+  // the program read DS_READY; the one it produces is a rung of its own after READY's: <Name>_HS.Ready the same as READY.
+  function linkAware(prog, io, hs) {
+    const p = clone(prog); if (!hasHs(hs)) return p;
+    const A = tag => addrOf(io, tag);
+    p.tags = Object.assign({}, p.tags || {});
+    const free = freeIn(p, io);
+    if (hs.cons) {
+      const N = hs.cons.name, ds = A('DS_READY'), ok = free('B3:0/', 16), who = NAME[hs.cons.from] || 'next machine';
+      p.tags[ok] = { tag: 'DS_OK', desc: `The ${who} is ready: ${N}.Ready, with its controller in RUN and the connection running` };
+      for (const r of p.rungs) for (const rw of r.rows) rw.forEach((c, i) => { if (c && ds && c.addr === ds) rw[i] = Object.assign({}, c, { addr: ok }); });
+      const rung = mkRung(`DS_OK: the ${who} is ready (${N}), in RUN, and the connection runs`, [[{ op: 'XIC', addr: N + '.Ready' }, { op: 'XIC', addr: N + '.ConnectionStatus.RunMode' }, { op: 'XIO', addr: N + '.ConnectionStatus.ConnectionFaulted' }]], { op: 'OTE', addr: ok, pre: 0 });
+      const at = p.rungs.findIndex(r => r.rows.some(rw => rw.some(c => c && c.addr === ok)));
+      p.rungs.splice(at >= 0 ? at : 0, 0, rung);
+    }
+    if (hs.prod) {
+      const N = hs.prod.name, ready = A('READY'), src = ready || A('CONV');
+      const ri = p.rungs.findIndex(r => r.out && r.out.op === 'OTE' && r.out.addr === ready);
+      p.rungs.splice(ri >= 0 ? ri + 1 : p.rungs.length, 0, mkRung(`${N}.Ready to the ${NAME[hs.prod.to] || 'machine before'} over EtherNet/IP: the same as READY`, [[{ op: 'XIC', addr: src }]], { op: 'OTE', addr: N + '.Ready', pre: 0 }));
+    }
+    return p;
+  }
+
   // ---------- The work order ----------
   const JOB = {
     unscrambler: { job: 'stands bottles up from the hopper and feeds them out (FEED) while the belt runs, the hopper has bottles (HOPPER_OK) and the outfeed has not backed up (PE_BACKUP on for a second)',
@@ -467,12 +540,17 @@
     if (nd.length) hints = hints.map(h => h.replace(/the belt on RUN and DS_READY/, 'the belt\'s rung on RUN and DS_READY').replace(/^Start with the starter rungs([^.]*)\./, `Start with the starter rungs$1 (with ${list(nd.filter(d => d.p[46] === 5).map(d => d.id)) || 'the drives'} on the network they leave the drive${nd.length > 1 ? 's\'' : '\'s'} rungs to you).`));
     const sizes = M.sizesOf(f).map(s => M.SZ[s]);
     const one = nd.length === 1, D1 = nd[0];
+    // (Part 6b) its links over EtherNet/IP
+    const hs = hsOf(f, t), hC = hs.cons, hP = hs.prod, hcW = hC ? NAME[hC.from] : '', hpW = hP ? NAME[hP.to] : '';
+    if (hC) hints = hints.map(h => (/^Start with the starter rungs/.test(h) ? h : h.replace(/\bDS_READY\b/g, 'DS_OK')));
+    const hsBrief = (hC ? ` Its link to the ${hcW} goes over EtherNet/IP: your program reads ${hC.name}, which the ${hcW} produces, where the maker's read DS_READY (its terminal has no wire on it now).` : '')
+      + (hP ? ` Its link to the ${hpW} goes over EtherNet/IP: your program writes ${hP.name}.Ready, which the ${hpW} consumes, with READY.` : '');
     return {
       id: woId(t), num: woNum(t), from: 'Commissioning', title: 'Your own program', own: true,
-      brief: `The ${nm} came with its maker's program. Write your own, from a blank project: the ${nm} ${H.inline ? inlineJob(t, H.n) : J.job}.${nd.length ? ' ' + nd.map(d => `${d.id}, ${modIs({ drv: d })}, takes its ${drvTakes(d)} over EtherNet/IP (${drvPars(d)} in Power it)`).join('; ') + `: your program runs ${one ? 'it' : 'them'} with ${one ? 'its' : 'their'} tags (${D1.id}:O.Start, :O.Stop, :O.ClearFaults${nd.some(d => d.p[47] === 15) ? ', :O.FreqCommand' : ''}) and reads ${one ? 'its' : 'their'} status back (${D1.id}:I.Faulted, :I.Active).` : ''}${mods.length ? ` Your network has ${list(mods.map(x => (x.drv ? x.id : `${x.id}, ${modIs(x)},`)))} in its I/O tree: the test pulls ${ids.length > 1 ? 'their cables' : 'its cable'} with it running.` : ''} The I/O and data tab has the tags of what you built (${list(tags)}). The commissioning test runs your program on the bench: first the basics every machine needs (start, stop, the handshake with the ${NEXT[t] || 'machine before'} and the safety circuit), then the same job test the maker's program passed when you installed the ${nm}${sizes.length > 1 ? `, for ${list(sizes)}` : ''}. Once it passes it is the ${nm}'s own program: a shift and the line's acceptance run use it.`,
-      req: [t === 'palletizer' ? 'START runs it, STOP stops it, and a jam (JAM_OK off) stops it until START' : `START runs it, STOP stops it, and the belt waits while the ${NEXT[t]} is not ready (DS_READY off)`,
+      brief: `The ${nm} came with its maker's program. Write your own, from a blank project: the ${nm} ${H.inline ? inlineJob(t, H.n) : J.job}.${nd.length ? ' ' + nd.map(d => `${d.id}, ${modIs({ drv: d })}, takes its ${drvTakes(d)} over EtherNet/IP (${drvPars(d)} in Power it)`).join('; ') + `: your program runs ${one ? 'it' : 'them'} with ${one ? 'its' : 'their'} tags (${D1.id}:O.Start, :O.Stop, :O.ClearFaults${nd.some(d => d.p[47] === 15) ? ', :O.FreqCommand' : ''}) and reads ${one ? 'its' : 'their'} status back (${D1.id}:I.Faulted, :I.Active).` : ''}${mods.length ? ` Your network has ${list(mods.map(x => (x.drv ? x.id : `${x.id}, ${modIs(x)},`)))} in its I/O tree: the test pulls ${ids.length > 1 ? 'their cables' : 'its cable'} with it running.` : ''}${hsBrief} The I/O and data tab has the tags of what you built (${list(tags)}). The commissioning test runs your program on the bench: first the basics every machine needs (start, stop, the handshake with the ${NEXT[t] || 'machine before'} and the safety circuit), then the same job test the maker's program passed when you installed the ${nm}${sizes.length > 1 ? `, for ${list(sizes)}` : ''}. Once it passes it is the ${nm}'s own program: a shift and the line's acceptance run use it.`,
+      req: [t === 'palletizer' ? 'START runs it, STOP stops it, and a jam (JAM_OK off) stops it until START' : hC ? `START runs it, STOP stops it, and the belt waits while the ${NEXT[t]} is not ready (${hC.name}.Ready 0), in PROG (RunMode 0) or not connected (ConnectionFaulted 1)` : `START runs it, STOP stops it, and the belt waits while the ${NEXT[t]} is not ready (DS_READY off)`,
         'The safety circuit open (SAFETY_OK off): everything off and the red light; closed again, it stays stopped until START',
-        (addrOf(m.io, 'READY') ? 'READY to the machine before follows your belt, and ' : '') + 'the green light is on while it runs']
+        (hP ? `${hP.name}.Ready to the ${hpW} follows your belt, and ` : addrOf(m.io, 'READY') ? 'READY to the machine before follows your belt, and ' : '') + 'the green light is on while it runs']
         .concat(nd.length ? [`${list(nd.map(d => d.id))} ${one ? 'runs' : 'run'} ${one ? 'the ' + drvWhat(D1) : 'the belts'} at ${nd.every(d => d.p[47] === 15) ? '60.00 Hz' : 'speed'}, and STOP stops ${one ? 'it' : 'them'}`,
           `A drive fault (F007 Motor Overload) stops the ${nm} with the red light; STOP then START clears it and the ${nm} runs again`] : [])
         .concat(mods.length ? [`${list(ids)}'s cable pulled with the ${nm} running: it stops with the red light, and once ${ids.length > 1 ? 'they are' : 'it is'} back it waits for START`] : [])
@@ -485,11 +563,15 @@
           'FreqCommand and OutputFreq are in hundredths of a hertz: 6000 is 60.00 Hz. A drive that faults (F007 Motor Overload when its motor draws too much, a jam) stops and stays faulted until ClearFaults goes 0 to 1 with the cause gone. Faulted in the seal-in stops the rest of the machine with it; STOP is a good moment to clear it.',
           'C143 [EN Comm Flt Actn] says what the drive does when its connection drops: 0 Fault (F073 EN Net Loss, the default) and 1 Stop stop it; 2 Zero Data keeps it running at 0 Hz, ready to move off again, and 3 Hold Last carries on at its last speed, and nothing from the controller can stop it. C144 [EN Idle Flt Actn] does the same when the controller leaves Run.'] : [])
         .concat(mods.length ? [`${list(mods.map(x => `${x.id} (${modHas(x)})`))} ${ids.length > 1 ? 'are' : 'is'} on your network, not on the local cards. When a connection drops, the controller stops hearing from the module: ${mods.map(modLoss).join('; ')}. Unless the module is set to major fault the controller, only your program can stop the machine.`,
-          'GSV (Get System Value) reads what the controller knows about a module: class Module, the module\'s name, and FaultCode (0 while its connection runs, 16#0203 once it timed out) or EntryStatus (16#4000 Running). Rockwell says test FaultCode for not 0, or EntryStatus for Running, never EntryStatus for Faulted: the module leaves Faulted each time it tries again.'] : []),
+          'GSV (Get System Value) reads what the controller knows about a module: class Module, the module\'s name, and FaultCode (0 while its connection runs, 16#0203 once it timed out) or EntryStatus (16#4000 Running). Rockwell says test FaultCode for not 0, or EntryStatus for Running, never EntryStatus for Faulted: the module leaves Faulted each time it tries again.'] : [])
+        .concat(hC || hP ? ['Produced and consumed tags: one controller produces a tag and another consumes it over EtherNet/IP, with the same name and data type both ends, at controller scope. The consumer asks for it in its I/O tree (the producer\'s controller at its address) and gets it every RPI.',
+          'Consumed data keeps its last value: a producer in PROG keeps sending what it had, and once the connection is lost nothing new comes at all. That is why the handshake type starts with CONNECTION_STATUS: RunMode (1 while the producer is in RUN) and ConnectionFaulted (1 while the connection is lost). Ready counts only with RunMode on and ConnectionFaulted off.'] : []),
       hints: hints.concat(nd.map(d => (d.p[46] === 5 ? `${d.id}: the ${drvWhat(d)}'s rung writes a BOOL (a new tag, like ${d.load === 'M2' ? 'PAL_RUN' : 'BELT_RUN'}) instead of ${m.io[d.out] ? m.io[d.out].tag : d.out}. Then XIC ${d.load === 'M2' ? 'PAL_RUN' : 'BELT_RUN'}, OTE ${d.id}:O.Start, and XIO ${d.load === 'M2' ? 'PAL_RUN' : 'BELT_RUN'}, OTE ${d.id}:O.Stop.` : `${d.id} still starts on terminal 02 (${m.io[d.out] ? m.io[d.out].tag : d.out}): only its speed comes over the network.`)
         + (d.p[47] === 15 ? ` MOV 6000 into ${d.id}:O.FreqCommand (no conditions): 60.00 Hz.` : '') + ` XIO STOP_PB, OTE ${d.id}:O.ClearFaults; XIO ${d.id}:I.Faulted in the seal-in, and XIC ${d.id}:I.Faulted on a branch of the red light.`))
-        .concat(mods.length ? [`${list(ids)}: ${ids.length > 1 ? 'one each: ' : ''}a rung with GSV Module ${ids[0]} FaultCode into a DINT (a new DINT tag, like ${ids[0]}_FAULT), no conditions, so it reads every scan. Then EQU ${ids[0]}_FAULT 0 in the seal-in, and XIO of it on a branch of the red light.`] : []),
-      answer: driveAware(mods.length ? netAware(m.good, m.io, mods) : clone(m.good), m.io, nd), starter: null,
+        .concat(mods.length ? [`${list(ids)}: ${ids.length > 1 ? 'one each: ' : ''}a rung with GSV Module ${ids[0]} FaultCode into a DINT (a new DINT tag, like ${ids[0]}_FAULT), no conditions, so it reads every scan. Then EQU ${ids[0]}_FAULT 0 in the seal-in, and XIO of it on a branch of the red light.`] : [])
+        .concat(hC ? [`DS_OK, a new BOOL: XIC ${hC.name}.Ready, XIC ${hC.name}.ConnectionStatus.RunMode, XIO ${hC.name}.ConnectionStatus.ConnectionFaulted. Use XIC DS_OK where the starter rungs have DS_READY (its terminal has nothing on it now).`] : [])
+        .concat(hP ? [`A rung after READY's: XIC READY, OTE ${hP.name}.Ready. The ${hpW} reads it instead of the READY relay.`] : []),
+      answer: linkAware(driveAware(mods.length ? netAware(m.good, m.io, mods) : clone(m.good), m.io, nd), m.io, hs), starter: null,
       test: { kind: 'own' }
     };
   }
@@ -501,10 +583,13 @@
   function progKey(f, type) {
     if (type === UT) { const U = P.UTIL, pl = U && f && U.plan(f); return pl ? 'ucp|' + pl.key : null; }
     const b = f && f.installed && f.installed[type]; if (!b) return null;
-    const mods = netOf(f, type), dv = netDrives(f, type);
-    return keyOf(b) + (mods.length ? '|net:' + mods.map(x => x.id).join(',') : '') + (dv.length ? '|vfd:' + dv.map(d => `${d.id}=${d.load}:${d.p[46]}/${d.p[47]}/${d.p[143] || 0}`).join(',') : '');
+    const mods = netOf(f, type), dv = netDrives(f, type), hs = hsOf(f, type);
+    // (Part 6b) and its handshakes over EtherNet/IP: the one it consumes, the one it produces
+    const hk = [hs.cons ? 'c=' + hs.cons.name : '', hs.prod ? 'p=' + hs.prod.name : ''].filter(Boolean).join(',');
+    return keyOf(b) + (mods.length ? '|net:' + mods.map(x => x.id).join(',') : '') + (dv.length ? '|vfd:' + dv.map(d => `${d.id}=${d.load}:${d.p[46]}/${d.p[47]}/${d.p[143] || 0}`).join(',') : '') + (hk ? '|hs:' + hk : '');
   }
-  const keyBase = k => String(k || '').replace(/\|vfd:[^|]*$/, '').replace(/\|net:[^|]*$/, ''), keyVfd = k => (String(k || '').match(/\|vfd:[^|]*$/) || [''])[0];
+  const keyBase = k => String(k || '').replace(/\|hs:[^|]*$/, '').replace(/\|vfd:[^|]*$/, '').replace(/\|net:[^|]*$/, '');
+  const keyVfd = k => (String(k || '').match(/\|vfd:[^|]*/) || [''])[0], keyHs = k => (String(k || '').match(/\|hs:[^|]*/) || [''])[0];
   function entry(f, type) { return f && f.progs && f.progs[type] || null; }
   function inService(f, type) { const p = entry(f, type); return !!(p && p.prog && p.key && p.key === progKey(f, type)); }
   function install(f, type, prog) {
@@ -523,13 +608,14 @@
   // At boot: a program tested on a build that has changed since (rebuilt, or the stand-in is back) goes out of service.
   // It is kept in f.progsOld[type], so its terminal can load it again to fix it for the new build.
   // out.why[t]: 'net' when only what is on your network changed (the build is the same), 'vfd' when a drive's start,
-  // speed or connection-loss action changed in Power it (Part 5d), 'plan' for UCP-1, else 'build'
+  // speed or connection-loss action changed in Power it (Part 5d), 'hs' when a link to it went over EtherNet/IP or back
+  // to a cable (Part 6b), 'plan' for UCP-1, else 'build'
   function prune(f) {
     const out = []; out.why = {};
     if (!f || !f.progs) return out;
     for (const t of Object.keys(f.progs)) if (!inService(f, t)) {
       const k = progKey(f, t), was = String(f.progs[t].key || '');
-      out.why[t] = t === UT ? 'plan' : !k || keyBase(k) !== keyBase(was) ? 'build' : keyVfd(k) !== keyVfd(was) ? 'vfd' : 'net';
+      out.why[t] = t === UT ? 'plan' : !k || keyBase(k) !== keyBase(was) ? 'build' : keyVfd(k) !== keyVfd(was) ? 'vfd' : keyHs(k) !== keyHs(was) ? 'hs' : 'net';
       (f.progsOld = f.progsOld || {})[t] = { prog: f.progs[t].prog, at: f.progs[t].at }; delete f.progs[t]; out.push(t);
     }
     if (!Object.keys(f.progs).length) delete f.progs;
@@ -562,7 +648,7 @@
   }
 
   const PROGS = { ORDER, NAME, woId, woNum, basics, basicsRun, commission, starterRungs, withStarter, ownWO, inService, install, uninstall, prune, oldProg, apply, normSave, row,
-    netOf, netAware, progKey, netDrives, benchIo, benchDrives, driveAware };
+    netOf, netAware, progKey, netDrives, benchIo, benchDrives, driveAware, hsOf, linkAware };
   if (root.PLCF) root.PLCF.PROGS = PROGS;
   if (typeof module !== 'undefined' && module.exports) module.exports = { PROGS };
 })(typeof window !== 'undefined' ? window : globalThis);

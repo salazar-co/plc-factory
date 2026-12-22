@@ -131,7 +131,7 @@
     return P.typeOf(a);
   }
   const GROUPS = [[/^I:0\//, 'Inputs (Local:1)'], [/^O:0\//, 'Outputs (Local:2)'], [/^IR:/, 'Analog in, raw mA (Local:3)'], [/^I:1\./, 'Analog in, scaled'], [/^O:1\./, 'Analog out (Local:4)'],
-    [/^VFD\d:O\./, 'Drive outputs (EtherNet/IP)'], [/^VFD\d:I\./, 'Drive inputs (EtherNet/IP)'],
+    [/^VFD\d:O\./, 'Drive outputs (EtherNet/IP)'], [/^VFD\d:I\./, 'Drive inputs (EtherNet/IP)'], [/^[A-Z][A-Za-z]*_HS\./, 'Handshakes (produced and consumed)'],
     [/^B3:0\//, 'BOOL tags'], [/^B3:1/, 'TRACK'], [/^T4:/, 'TIMER tags'], [/^C5:/, 'COUNTER tags'], [/^N7:/, 'DINT tags'], [/^F8:/, 'REAL tags']];
   const groupOf = a => (GROUPS.find(g => g[0].test(a)) || [null, 'Other'])[1];
   function addrOptions(list, sel) {
@@ -642,7 +642,7 @@
     renderTags() {
       const el = this.tagEl, used = P.usedIds(this.prog), plc = this.livePlc, user = this.prog.tags || {};
       const ids = Object.keys(P.TAGS);
-      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Drives on EtherNet/IP (module-defined tags)', id => /^VFD\d:/.test(id)], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:1\//.test(id)],
+      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Drives on EtherNet/IP (module-defined tags)', id => /^VFD\d:/.test(id)], ['Handshakes over EtherNet/IP (produced and consumed tags)', id => !!(P.isHsBit && P.isHsBit(id))], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:1\//.test(id)],
         ['TIMER', id => /^T4/.test(id)], ['COUNTER', id => /^C5/.test(id)], ['DINT', id => /^(N7|B3:1$)/.test(id)], ['REAL', id => /^F8/.test(id)]];
       const row = id => {
         const e = P.TAGS[id], mine = !!user[id];

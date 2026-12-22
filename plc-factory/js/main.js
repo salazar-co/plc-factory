@@ -46,11 +46,13 @@
   // (Part 5d) 'vfd' (a drive's start, speed or C143 changed in Power it)
   const outBy = why => progsOut.filter(t => ((progsOut.why && progsOut.why[t]) || 'build') === why);
   function progsOutText() {
-    const nm = t => (t === 'utilities' ? 'UCP-1' : 'the ' + P.PROGS.NAME[t]), A = outBy('build'), B = outBy('net'), C = outBy('plan'), D = outBy('vfd'), out = [];
+    const nm = t => (t === 'utilities' ? 'UCP-1' : 'the ' + P.PROGS.NAME[t]), A = outBy('build'), B = outBy('net'), C = outBy('plan'), D = outBy('vfd'), E = outBy('hs'), out = [];
     if (A.length) out.push(`Your own program for ${A.map(nm).join(' and ')} was tested on a machine that has changed since, so ${A.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     if (B.length) out.push(`Your own program for ${B.map(nm).join(' and ')} was tested before your network changed what is on ${B.length > 1 ? 'them' : 'it'}, so ${B.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     if (C.length) out.push('Your own program for UCP-1 was tested on another I/O list (what you piped changed), so UCP-1 runs the integrator\'s program again.');
     if (D.length) out.push(`Your own program for ${D.map(nm).join(' and ')} was tested before a drive's start, speed or C143 changed in Power it, so ${D.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
+    // (Part 6b) a line link that went over EtherNet/IP (or back to a cable)
+    if (E.length) out.push(`Your own program for ${E.map(nm).join(' and ')} was tested before ${E.length > 1 ? 'their line links' : 'its line link'} changed (over EtherNet/IP, or back to a cable), so ${E.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
     return out.join(' ') + ' The terminal loads yours again (Your own program) to fix it and test it again.';
   }
   // (Part 5d) machines whose belt drive starts over EtherNet/IP while the maker's program runs (it only turns on terminal
@@ -62,6 +64,17 @@
     if (mk.length) out.push(`${and(mk.map(nm))} ${mk.length > 1 ? 'have drives' : 'has a drive'} that ${mk.length > 1 ? 'start' : 'starts'} over EtherNet/IP now (P046 5), but the maker's program only turns on terminal 02, which the drive ignores: ${mk.length > 1 ? 'they stand' : 'it stands'} until your own program runs the drive (Your own program, in the machine's terminal).`);
     if (lone.length) out.push(`On ${and(lone.map(nm))} a drive is set to EtherNet/IP, but your network in service doesn't reach it, so it stands. Put your network in service with it (Network it), or set it back to terminal 02 and the keypad in Power it (P046 2, P047 2).`);
     return out.join(' ');
+  }
+  // (Part 6b) links over EtherNet/IP whose machines still run their makers' programs: the machine before waits for ever
+  function hsNote() {
+    const nm = m => 'the ' + ((P.PROGS && P.PROGS.NAME[m.st]) || m.short || m.name), cap1 = x => x.charAt(0).toUpperCase() + x.slice(1), out = [];
+    for (const u of MACHINES) {
+      const L = u.hsIn; if (!L || L.via !== 'net') continue;
+      const d = MACHINES.find(m => m.id === L.d); if (!d) continue;
+      const why = [!u.ownProg ? `${nm(u)} runs its maker's program, which reads DS_READY, and that terminal has no wire on it now` : '', !d.ownProg ? `${nm(d)} runs its maker's program, which doesn't write ${L.name}` : ''].filter(Boolean);
+      if (why.length) out.push(`${cap1(nm(u))} waits for ${L.name}: ${why.join(', and ')}.`);
+    }
+    return out.length ? out.join(' ') + ' Your own programs (Your own program, in each terminal) read and write the handshake.' : '';
   }
   // Part 5b: UCP-1's I/O list got TV-1xx's positioner on a new OF4, so a UCP-1 panel you wired before is out of service
   const ofNew = !!(FAC && save.factory && P.UTIL && P.UTIL.ofNew && !save.of5b && P.UTIL.ofNew(save.factory));
@@ -641,7 +654,9 @@
       <td class="fcell"><button class="fbtn-on" data-force="${a}" data-v="1">Force on</button><button data-force="${a}" data-v="0">Force off</button><button data-force="${a}" data-v="">Clear</button></td></tr>`).join('') +
       ana.map(a => `<tr><td><b>${esc(P.tagOf(a))}</b></td><td class="alias">${esc(P.logixAddr(a) || 'REAL, from the CPT')}</td><td>${esc(X(T[a] ? T[a].desc : ''))}</td><td class="num" data-w="${a}"></td><td></td></tr>`).join('') +
       // (Part 5d) a drive's module-defined tags, as the I/O tree has them under the drive
-      Object.keys(io).filter(a => /^VFD\d:/.test(a)).map(a => `<tr><td><b>${esc(a)}</b></td><td class="alias">${esc(P.typeOf(a))}, ${esc(io[a].drv)} on EtherNet/IP</td><td>${esc(X(io[a].desc))}</td>${P.typeOf(a) === 'INT' ? `<td class="num" data-w="${a}"></td>` : `<td><i class="led" data-bool="${a}"></i></td>`}<td></td></tr>`).join('');
+      Object.keys(io).filter(a => /^VFD\d:/.test(a)).map(a => `<tr><td><b>${esc(a)}</b></td><td class="alias">${esc(P.typeOf(a))}, ${esc(io[a].drv)} on EtherNet/IP</td><td>${esc(X(io[a].desc))}</td>${P.typeOf(a) === 'INT' ? `<td class="num" data-w="${a}"></td>` : `<td><i class="led" data-bool="${a}"></i></td>`}<td></td></tr>`).join('') +
+      // (Part 6b) its handshakes over EtherNet/IP: the tag it produces, the one it consumes with its connection status
+      Object.keys(io).filter(a => P.isHsBit && P.isHsBit(a)).map(a => `<tr><td><b>${esc(a)}</b></td><td class="alias">BOOL, ${io[a].hs === 'prod' ? 'produced' : 'consumed'} (controller scope)</td><td>${esc(X(io[a].desc))}</td><td><i class="led" data-bool="${a}"></i></td><td></td></tr>`).join('');
     renderForces();
     const bools = Object.keys(T).filter(id => /^B3:0\//.test(id) && shown(id));
     $('#bits').innerHTML = bools.length ? bools.map(id => `<span title="${esc(T[id].desc || '')}"><i class="led" data-bool="${id}"></i>${esc(T[id].tag)}</span>`).join('') : '<span class="help">No BOOL tags in this program.</span>';
@@ -788,6 +803,8 @@
       if (m.sim.person && !was) toast(m.short + ': light curtain broken.', 'warn');
     }
     while (acc >= SCAN_MS) {
+      // (step 6 Part 6b) your links over EtherNet/IP: each consumed handshake gets what its producer sends this scan
+      if (P.LINK && P.LINK.tick && MACHINES.some(m => m.hsIn && m.hsIn.via === 'net')) P.LINK.tick(MACHINES, SCAN_MS / 1000);
       for (const m of MACHINES) {
         if (m === stepping) continue;
         m.plc.setInputs(P.faults ? P.faults.elecIn(m, m.sim.inputs(), SCAN_MS / 1000) : m.sim.inputs()); if (m.sim.analog) m.plc.setAnalog(P.faults && P.faults.elecAI ? P.faults.elecAI(m, P.lx.ai(m.sim)) : P.lx.ai(m.sim));
@@ -889,7 +906,13 @@
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
       else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.' + (drvNote() ? ' ' + drvNote() : '') + (outBy('net').length || outBy('vfd').length ? ' ' + progsOutText() : ''), outBy('net').length || outBy('vfd').length || drvNote() ? 'warn' : 'ok'), 700);
       else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.' + (outBy('net').length ? ' ' + progsOutText() : ''), 'warn'), 700);
-      else if (linked && P.LINK && P.LINK.inService(save.factory)) setTimeout(() => { const L = P.LINK.inService(save.factory).ctx.links; toast(`Your line links are in service: ${L[0].id} to ${L[L.length - 1].id} carry each machine's READY back to the machine before it. Each panel's 24 V view lets you pull a link cable out, and the prints have a Line links sheet.`, 'ok'); }, 700);
+      else if (linked && P.LINK && P.LINK.inService(save.factory)) setTimeout(() => {
+        const live = P.LINK.inService(save.factory), L = live.ctx.links, net = L.filter(l => P.LINK.isNet(live.sys.links[l.t])), cab = L.filter(l => !P.LINK.isNet(live.sys.links[l.t]));
+        const and = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]), hn = hsNote(), po = outBy('hs').length ? ' ' + progsOutText() : '';
+        // (Part 6b) some of them over EtherNet/IP
+        if (!net.length) toast(`Your line links are in service: ${L[0].id} to ${L[L.length - 1].id} carry each machine's READY back to the machine before it. Each panel's 24 V view lets you pull a link cable out, and the prints have a Line links sheet.${po}`, po ? 'warn' : 'ok');
+        else toast(`Your line links are in service: ${[cab.length ? `${and(cab.map(l => l.id))} by cable` : '', `${and(net.map(l => P.LINK.HS_NAME[l.d.t]))} over EtherNet/IP`].filter(Boolean).join(', and ')}. Each machine that consumes a handshake has its producer in its I/O tree (its panel's Network tab), and Controller Tags show the tag live.${hn ? ' ' + hn : ''}${po}`, hn || po ? 'warn' : 'ok');
+      }, 700);
       else if (linked) setTimeout(() => toast('Your line links are saved, but the line has changed, so the integrator\'s temporary cables stay. Open Link the line to test them again.', 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);
@@ -897,7 +920,8 @@
       else if (ofNew) setTimeout(() => toast('UCP-1 has a new card: TV-101\'s positioner goes on a 5069-OF4 analog output in slot 4, so UCP-1 holds the drink at 4 °C by itself (TIC-101). Your UCP-1 panel is out of service until you wire the positioner and test it again: Wire the machines, then UCP-1.', 'warn'), 700);
       else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list' + (outBy('plan').length ? ', and your own program for it is out of service (its terminal loads it again: Your own program)' : '') + '. Wire the machines shows what moved.', 'warn'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
-      else if (progsOut.length) setTimeout(() => toast(progsOutText(), 'warn'), 700);
+      else if (progsOut.length) setTimeout(() => toast(progsOutText() + (hsNote() ? ' ' + hsNote() : ''), 'warn'), 700);
+      else if (hsNote()) setTimeout(() => toast(hsNote(), 'warn'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
       else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);

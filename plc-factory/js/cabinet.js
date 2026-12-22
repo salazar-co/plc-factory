@@ -335,7 +335,7 @@
     line(0, `5069-L320ER ${nm}`, st.fault ? `Major fault T03:C${st.fault.code}` : st.mode === 'RUN' ? 'Running' : st.mode, !!st.fault);
     line(12, n.mode === 'linear' ? `A1/A2 Ethernet (Linear), ${n.a1}` : `A1 Ethernet, ${n.a1}`, 'the line network');
     if (n.mode !== 'linear') line(12, `A2 Ethernet, ${n.a2}`, 'the machine network');
-    for (const r of st.tree) line(28, `${r.id}  ${r.ip || ''}`, r.text, r.st !== 'run', [r.mf ? 'major fault on the controller if it is lost' : '', r.fs ? `outputs ${r.fs.toUpperCase()} if it is lost` : ''].filter(Boolean).join(' · '));
+    for (const r of st.tree) line(28, `${r.id}  ${r.ip || ''}`, r.text, r.st !== 'run', [r.note || '', r.mf ? 'major fault on the controller if it is lost' : '', r.fs ? `outputs ${r.fs.toUpperCase()} if it is lost` : ''].filter(Boolean).join(' · '));
     if (!st.tree.length) line(28, 'No I/O modules on this machine\'s network', '', false);
     line(0, `HMI ${n.hmi && n.hmi.ip ? n.hmi.ip : ''} (not in the I/O tree)`, st.hmi ? 'talking to the controller' : 'Communication error', !st.hmi);
     if (!pw) o += R(W - 210, H - 36, 186, 22, '#1d2328dd') + T(W - 117, H - 20, 'PANEL DEAD: power off', { c: '#7cff9a', a: 'middle', s: 12, w: 1 });

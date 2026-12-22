@@ -4,6 +4,9 @@
  * way a start-up tech does (link.js commission): READY forced on and off, the next machine in PROG, locked out, the
  * cable unplugged. Put it in service and the line runs on your links: each panel's 24 V view lets you pull a link
  * cable out, and the prints get a Line links sheet. Saved in save.factory.link (FORMAT.md, "Your line links (Part 6a)").
+ * (Part 6b) "How it goes" per link: by cable, or over EtherNet/IP once your network is in service (the data type of
+ * <Next>_HS and the producer's address in the consumer's I/O tree). Its drawing is the two controllers on the line
+ * network, and its loop check sheet reads Ready, RunMode and ConnectionFaulted.
  */
 (function (root) {
   'use strict';
@@ -34,7 +37,7 @@
     walkBack = !!(g.scene && g.scene.mode === 'walk');
     S = LK.hasDraft(f) ? LK.draft(f) : LK.installed(f) || LK.empty();
     let pick = t; if (!pick) { try { pick = sessionStorage.getItem('plcfactory.linkSel'); } catch (e) { /* ignore */ } }
-    sel = linkOf(pick) ? pick : ctx && ctx.links.length ? (ctx.links.find(l => !(S.links[l.t] && S.links[l.t].c && S.links[l.t].cable)) || ctx.links[0]).t : null;
+    sel = linkOf(pick) ? pick : ctx && ctx.links.length ? (ctx.links.find(l => !done(l.t)) || ctx.links[0]).t : null;
     armed = {}; last = null;
     el.hidden = false; document.body.classList.add('lkopen');
     el.innerHTML = shell(); bindShell(); update();
@@ -57,7 +60,11 @@
   const covers = () => !el.hidden;
 
   // ---------- The drawing: the line on top (tap a link), the link you are setting up under it ----------
-  const done = t => { const x = S.links[t]; return !!(x && x.c && x.cable); };
+  const isNet = t => LK.isNet(S.links[t]);
+  const done = t => { const x = S.links[t]; return !!x && (LK.isNet(x) ? !!(x.type && x.tree) : !!(x.c && x.cable)); };
+  const idOf = l => (isNet(l.t) ? LK.HS_NAME[l.d.t] : l.id);
+  // (Part 6b) the addresses on your network in service: each controller's A1
+  const a1Of = t => { const N = P.NET, f = job(), s0 = N && N.inService(f) ? N.installed(f) : null; return s0 && s0.m && s0.m[t] ? s0.m[t].a1 || '' : ''; };
   const testedOk = t => !!(last && last.links.find(x => x.t === t && x.pass));
   const testedBad = t => !!(last && last.links.find(x => x.t === t && !x.pass));
   function stripSVG() {
@@ -69,19 +76,33 @@
       s += `<g class="lk-m"><rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="7"/>` + txt(x + bw / 2, y + 22, `${i + 1}`, { a: 'middle', c: 'lk-h' }) + txt(x + bw / 2, y + 40, cap(LK.nameOf(cm.t).replace(/^Bottle /, '')), { a: 'middle' }) + '</g>';
     });
     for (const l of ctx.links) {
-      const i = ctx.mach.indexOf(l.u), xa = x0 + i * (bw + gap) + bw, xb = xa + gap, on = l.t === sel, st = testedBad(l.t) ? 'bad' : testedOk(l.t) ? 'ok' : done(l.t) ? 'set' : 'miss';
-      s += `<g class="lk-l ${st}${on ? ' sel' : ''}" data-link="${l.t}"><rect x="${xa - 4}" y="${y - 22}" width="${gap + 8}" height="${bh + 44}" class="lk-hit"/>`
-        + `<path d="M${xb} ${y + bh / 2} L${xa + 7} ${y + bh / 2}" class="lk-arrow"/><path d="M${xa + 9} ${y + bh / 2 - 5} L${xa + 2} ${y + bh / 2} L${xa + 9} ${y + bh / 2 + 5}" class="lk-head"/>`
-        + txt(xa + gap / 2, y - 8, l.id.replace('W-', ''), { a: 'middle', c: 'lk-id' })
+      const i = ctx.mach.indexOf(l.u), xa = x0 + i * (bw + gap) + bw, xb = xa + gap, on = l.t === sel, st = testedBad(l.t) ? 'bad' : testedOk(l.t) ? 'ok' : done(l.t) ? 'set' : 'miss', nt = isNet(l.t);
+      s += `<g class="lk-l ${st}${on ? ' sel' : ''}${nt ? ' net' : ''}" data-link="${l.t}"><rect x="${xa - 4}" y="${y - 22}" width="${gap + 8}" height="${bh + 44}" class="lk-hit"/>`
+        + `<path d="M${xb} ${y + bh / 2} L${xa + 7} ${y + bh / 2}" class="lk-arrow"${nt ? ' stroke-dasharray="4 3"' : ''}/><path d="M${xa + 9} ${y + bh / 2 - 5} L${xa + 2} ${y + bh / 2} L${xa + 9} ${y + bh / 2 + 5}" class="lk-head"/>`
+        + txt(xa + gap / 2, y - 8, nt ? 'IP' : l.id.replace('W-', ''), { a: 'middle', c: 'lk-id' })
         + txt(xa + gap / 2, y + bh + 16, st === 'ok' ? '✓' : st === 'bad' ? '✗' : st === 'set' ? '•' : '?', { a: 'middle', c: 'lk-mk' }) + '</g>';
     }
-    s += txt(Wd / 2, 114, 'Each arrow is a handshake cable: READY goes back from a machine to the one before it. Tap one to set it up.', { a: 'middle', c: 'lk-lbl' });
+    s += txt(Wd / 2, 114, 'Each arrow is a handshake: READY goes back from a machine to the one before it, by cable or over EtherNet/IP (dashed). Tap one.', { a: 'middle', c: 'lk-lbl' });
     return s + '</svg>';
   }
   function drawHTML() {
     const l = linkOf(sel); if (!l || !P.prints || !P.prints.linkSVG) return '';
     const x = S.links[sel] || {};
+    if (LK.isNet(x)) return P.prints.linkSVG({ via: 'net', name: LK.HS_NAME[l.d.t], type: x.type, tree: x.tree, rpi: LK.RPI, uName: LK.nameOf(l.t), dName: LK.nameOf(l.d.t), uIp: a1Of(l.t), dIp: a1Of(l.d.t) }) + netSheetHTML(l, x);
     return P.prints.linkSVG({ id: l.id, c: x.c, cable: x.cable, len: l.len, inD: l.inD, outD: l.outD, uName: LK.nameOf(l.t), dName: LK.nameOf(l.d.t) }) + sheetHTML(l);
+  }
+  // (Part 6b) the loop check sheet over the network: what the machine before reads at each step, and whether it may feed
+  function netSheetHTML(l, x) {
+    const r = last && last.links.find(y => y.t === l.t), got = r && r.steps.length && r.steps[0].id !== 'miss' && r.steps[0].id !== 'conn' ? r.steps : null, hs = x.type !== 'dint';
+    const b = v => (v === undefined ? '—' : v ? '1' : '0');
+    const rows = LK.netStepsOf(l, x.type).map((st, i) => {
+      const g = got && got[i], rd = g && g.read;
+      return `<tr><td>${esc(st.text)}</td><td>${st.want ? 'Feed' : 'Wait'}</td><td>${rd ? b(rd.ready) : '—'}</td><td>${rd && hs ? b(rd.run) : '—'}</td><td>${rd && hs ? b(rd.faulted) : '—'}</td><td class="${g ? (g.ok ? 'y' : 'n') : ''}">${g ? `${g.got ? 'Feed' : 'Wait'} ${g.ok ? '✓' : '✗'}` : '—'}</td></tr>`;
+    }).join('');
+    const note = got ? (r.pass ? 'Passed: the machine before feeds only while the next one is ready, in RUN and connected. Sign it off.' : 'Failed: the steps marked ✗ let the machine before feed when it should wait. The side panel says why.')
+      : r && r.steps[0] && r.steps[0].id === 'conn' ? 'No connection: the machine before never heard the next one. The side panel says what answered.'
+        : r ? 'Not checked: the side panel says what it needs first.' : `Test it to fill in the columns. On the real line: one person forces ${LK.HS_NAME[l.d.t]}${hs ? '.Ready' : '.0'} at ${the(l.d.t)}'s laptop, one watches the tag online at ${the(l.t)}.`;
+    return `<div class="lk-sheet"><h4>Loop check sheet: ${esc(LK.HS_NAME[l.d.t])} over EtherNet/IP</h4><table><thead><tr><th>Step</th><th>Should</th><th>Ready</th><th>RunMode</th><th>Conn. faulted</th><th>It did</th></tr></thead><tbody>${rows}</tbody></table><p>${esc(note)}</p></div>`;
   }
   // the loop check sheet for this link, the way a commissioning engineer fills one in: each step, what DS_READY should
   // read, what it read (after a test)
@@ -106,23 +127,36 @@
       + `<circle cx="252" cy="52" r="13" class="lk-rl"/><path d="M252 39 V30 M252 65 V74" class="lk-rl"/><circle cx="252" cy="26" r="4" class="lk-rt"/><circle cx="252" cy="78" r="4" class="lk-rt"/><text x="266" y="30">A1</text><text x="266" y="82">A2</text></svg>`;
   }
   function introHTML() {
-    return `<h3>Your line links</h3><p class="mb-small">Each machine tells the one before it when it can take bottles. Its READY output (O:0/4) pulls in a relay in its own panel, and a contact of that relay, on a cable back to the machine before, switches that machine's own 24 V into its DS_READY input (I:0/7). The contact is dry: neither panel's supply is joined to the other's. Until you link the line, the integrator's temporary cables do this.</p>`;
+    return `<h3>Your line links</h3><p class="mb-small">A link goes by cable (this page), or over EtherNet/IP once your network is in service: the next machine's controller produces a tag and the machine before's consumes it. Over the network both machines' programs change (Your own program, in their terminals).</p><p class="mb-small">Each machine tells the one before it when it can take bottles. Its READY output (O:0/4) pulls in a relay in its own panel, and a contact of that relay, on a cable back to the machine before, switches that machine's own 24 V into its DS_READY input (I:0/7). The contact is dry: neither panel's supply is joined to the other's. Until you link the line, the integrator's temporary cables do this.</p>`;
   }
   function listHTML(C) {
     return `<table class="nw-tab lk-list">${ctx.links.map(l => {
       const x = S.links[l.t] || {}, bad = C.link[l.t] && C.link[l.t].some(r => !r.ok), r = last && last.links.find(y => y.t === l.t);
-      return `<tr class="${l.t === sel ? 'sel' : ''}"><td><button class="link" data-pick="${l.t}">${esc(l.id)}</button></td><td>${esc(cap(the(l.d.t)))} → ${esc(the(l.t))}</td><td class="${r ? (r.pass ? 'y' : 'n') : bad ? 'n' : 'y'}">${r ? (r.pass ? '✓ passed' : '✗ failed') : bad ? 'to pick' : esc(x.c + ', ' + LK.CABLES[x.cable].short)}</td></tr>`;
+      return `<tr class="${l.t === sel ? 'sel' : ''}"><td><button class="link" data-pick="${l.t}">${esc(idOf(l))}</button></td><td>${esc(cap(the(l.d.t)))} → ${esc(the(l.t))}</td><td class="${r ? (r.pass ? 'y' : 'n') : bad ? 'n' : 'y'}">${r ? (r.pass ? '✓ passed' : '✗ failed') : bad ? 'to pick' : LK.isNet(x) ? esc(`${LK.HS_TYPES[x.type].name} from ${x.tree}`) : esc(x.c + ', ' + LK.CABLES[x.cable].short)}</td></tr>`;
     }).join('')}</table>`;
   }
   function linkHTML(C) {
     const l = linkOf(sel); if (!l) return '';
     const x = S.links[sel] || {}, D = the(l.d.t), U = the(l.t), cr = l.outD.dev;
-    let s = `<h3>${esc(l.id)}: ${esc(cap(D))} tells ${esc(U)} it is ready</h3>`;
+    const how = `<p class="mb-lab">How it goes</p>${chips('via', [['cable', `By cable, ${l.id}`], ['net', 'Over EtherNet/IP', LK.HS_NAME[l.d.t]]], LK.isNet(x) ? 'net' : 'cable')}`;
+    if (LK.isNet(x)) return netHTML(l, x, C, how);
+    let s = `<h3>${esc(l.id)}: ${esc(cap(D))} tells ${esc(U)} it is ready</h3>` + how;
     s += `<p class="mb-small">${esc(cap(D))}'s READY output pulls in ${esc(cr)} in its own panel (coil on X1-${l.outD.term}, line ${l.outD.line}). Your cable takes one of ${esc(cr)}'s contacts back to ${esc(U)}'s panel, where ${esc(U)}'s own +24 V (wire 200) goes out on the black core and comes back on the white one to DS_READY on X1-${l.inD.term}.</p>`;
     s += `<p class="mb-lab">The contact on ${esc(cr)}, by the numbers on its label</p>${relayLabel(cr)}
       <p class="mb-small">The label shows the relay at rest, with its coil off: each blade sits on one side and moves to the other when the coil pulls in. The first number is the pole, 1 or 2.</p>${chips('c', LK.PAIRS.map(p => [p, p]), x.c)}`;
     s += `<p class="mb-lab">The cable: ${l.len} m on the tray, from panel to panel</p>${chips('cable', LK.CABLE_IDS.map(k => [k, LK.CABLES[k].short, LK.money(l.len * LK.CABLES[k].perM)]), x.cable)}
       <p class="mb-small">${x.cable === 'c4' ? 'The spare pair is landed and tagged at both ends: if a core breaks, the fix is moving two wires, not pulling a new cable.' : x.cable === 'c2' ? 'Two cores and nothing spare: a broken core means pulling a new cable.' : `18 AWG TC-ER control cable, on the tray with the network cables. A spare pair costs a little more now.`}</p>`;
+    return s + checkList(C.link[sel] || []);
+  }
+  // (Part 6b) a link over EtherNet/IP: the data type, the producer in the consumer's I/O tree
+  function netHTML(l, x, C, how) {
+    const D = the(l.d.t), U = the(l.t), nm = LK.HS_NAME[l.d.t], a1 = a1Of(l.d.t);
+    let s = `<h3>${esc(nm)}: ${esc(cap(D))} tells ${esc(U)} it is ready over EtherNet/IP</h3>` + how;
+    s += `<p class="mb-small">No cable of its own: ${esc(D)}'s controller produces ${esc(nm)} and ${esc(U)}'s consumes it, both through their A1 ports and NC-1's line switch. The same name and data type both ends, at controller scope. ${esc(cap(D))}'s program writes it with READY; ${esc(U)}'s reads it where it had DS_READY, whose terminal then has nothing on it.</p>`;
+    s += `<p class="mb-lab">The data type (the same both ends)</p>${chips('type', Object.keys(LK.HS_TYPES).map(k => [k, LK.HS_TYPES[k].short]), x.type)}`;
+    if (x.type) s += `<p class="mb-small">${x.type === 'hs' ? `HANDSHAKE is a UDT: ConnectionStatus (CONNECTION_STATUS) first, then Ready (BOOL). Consumed data keeps its last value in PROG and once the connection is lost; RunMode and ConnectionFaulted say when.` : `A plain DINT: bit 0 is Ready, and nothing else. Nothing in it says whether ${esc(D)} is running or still connected.`}</p>`;
+    s += `<p class="mb-lab">In ${esc(U)}'s I/O tree: ${esc(D)}'s controller (5069-L320ER) at</p><div class="fp-row"><input class="nw-ip" data-tree="1" value="${esc(x.tree || '')}" placeholder="${esc(a1 || '10.10.20.x')}" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="${esc(cap(D))}'s address in ${esc(U)}'s I/O tree"></div>
+      <p class="mb-small">Its A1 address on the line network (Network it, or the prints' network sheet). RPI ${LK.RPI} ms: how often ${esc(U)} gets it.</p>`;
     return s + checkList(C.link[sel] || []);
   }
   function testHTML() {
@@ -151,6 +185,8 @@
     if (!ctx || !ctx.links.length) { const sd = $('#lk-side'); if (sd) sd.innerHTML = '<p class="mb-meas n">Lay out your line first: the links join its machines. Open the job board and plan the line.</p>'; return; }
     const C = LK.checks(job(), S, ctx);
     const st = $('#lk-strip'); if (st) st.innerHTML = stripSVG();
+    // (6b) a link's name follows how it goes: W-303 by cable, Capper_HS over EtherNet/IP
+    const pk = $('#lk-pick'); if (pk) [...pk.options].forEach(o => { const l = linkOf(o.value); if (l) o.textContent = `${idOf(l)}: ${LK.nameOf(l.d.t)} to ${lc(LK.nameOf(l.t))}`; });
     const dr = $('#lk-draw'); if (dr) dr.innerHTML = drawHTML();
     const sd = $('#lk-side'); if (sd) { const y = sd.scrollTop; sd.innerHTML = sideHTML(C); sd.scrollTop = y; bindSide(); }
     status(C);
@@ -170,7 +206,10 @@
   function edit(fn) { fn(); S = LK.normSys(S); last = null; save(); update(); }
   function arm(k) { armed[k] = true; update(); setTimeout(() => { if (armed[k]) { armed[k] = false; if (!el.hidden) update(); } }, 3000); }
   function setChip(key, v) {
-    const x = S.links[sel] = S.links[sel] || {};
+    let x = S.links[sel] = S.links[sel] || {};
+    // (Part 6b) how it goes: the other way's picks go (normSys keeps only the ones that way uses)
+    if (key === 'via') { if (v === 'net' && !LK.isNet(x)) x = S.links[sel] = { via: 'net' }; else if (v === 'cable' && LK.isNet(x)) x = S.links[sel] = {}; return; }
+    if (key === 'type' && LK.HS_TYPES[v]) x.type = v;
     if (key === 'c' && LK.PAIRS.includes(v)) x.c = v;
     if (key === 'cable' && LK.CABLES[v]) x.cable = v;
   }
@@ -206,7 +245,7 @@
   // ---------- Input ----------
   function shell() {
     const f = job();
-    return `<div class="fp-bar"><b>LINKS</b><span class="fp-title">${esc(f.name)}: link the line</span>${ctx && ctx.links.length ? `<select id="lk-pick" aria-label="Which link">${ctx.links.map(l => `<option value="${l.t}"${l.t === sel ? ' selected' : ''}>${esc(l.id)}: ${esc(LK.nameOf(l.d.t))} to ${esc(lc(LK.nameOf(l.t)))}</option>`).join('')}</select>` : ''}
+    return `<div class="fp-bar"><b>LINKS</b><span class="fp-title">${esc(f.name)}: link the line</span>${ctx && ctx.links.length ? `<select id="lk-pick" aria-label="Which link">${ctx.links.map(l => `<option value="${l.t}"${l.t === sel ? ' selected' : ''}>${esc(idOf(l))}: ${esc(LK.nameOf(l.d.t))} to ${esc(lc(LK.nameOf(l.t)))}</option>`).join('')}</select>` : ''}
       <span class="sp"></span><button id="lk-status" class="fp-status"></button><button id="lk-test" class="primary">Test it</button><button id="lk-install">Put them in service</button><button id="lk-close">Close</button></div>
       <div class="fp-main"><div class="fp-map lk-wrap"><div class="lk-strip" id="lk-strip"></div><div class="lk-draw" id="lk-draw"></div></div><div class="fp-side" id="lk-side"></div></div>`;
   }
@@ -220,6 +259,10 @@
     const s = $('#lk-side'), on = (id, fn) => { const b = s.querySelector('#' + id); if (b) b.onclick = fn; };
     s.querySelectorAll('[data-ch]').forEach(b => b.onclick = () => { const i = b.dataset.ch.indexOf(':'); edit(() => setChip(b.dataset.ch.slice(0, i), b.dataset.ch.slice(i + 1))); });
     s.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => setSel(b.dataset.pick));
+    s.querySelectorAll('[data-tree]').forEach(x => {
+      x.onchange = () => edit(() => { const y = S.links[sel]; if (y && LK.isNet(y)) y.tree = P.NET ? P.NET.normIp(x.value) : x.value.trim(); });
+      x.onkeydown = e => { if (e.key === 'Enter') x.blur(); };
+    });
     on('lk-suggest', () => { if (!armed.suggest && Object.keys(S.links).length) return arm('suggest'); armed.suggest = false; edit(() => { S = LK.suggest(job()); }); });
     on('lk-clear', () => { if (!armed.clear) return arm('clear'); armed.clear = false; edit(() => { S = LK.empty(); }); });
     on('lk-uninst', () => { if (!armed.uninst) return arm('uninst'); armed.uninst = false; uninstall(); });

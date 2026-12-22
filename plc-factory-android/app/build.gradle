@@ -4,7 +4,7 @@ def sp = new Properties(); def spf = rootProject.file('signing.properties'); if 
 android {
   namespace 'com.plcfactory.game'
   compileSdk 34
-  defaultConfig { applicationId 'com.plcfactory.game'; minSdk 29; targetSdk 34; versionCode 39; versionName '39.0' }
+  defaultConfig { applicationId 'com.plcfactory.game'; minSdk 29; targetSdk 34; versionCode 40; versionName '40.0' }
   signingConfigs { release { storeFile file('../plcfactory.keystore'); storePassword sp.getProperty('storePassword', ''); keyAlias 'plcfactory'; keyPassword sp.getProperty('keyPassword', '') } }
   buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }

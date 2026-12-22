@@ -45,6 +45,14 @@
   const isDrvWord = id => { const m = DRV_RE.exec(id || ''); return !!m && (m[2] === 'O' ? m[3] === 'FreqCommand' : m[3] === 'OutputFreq'); };
   // the drives this controller runs over EtherNet/IP (from the I/O map's drv field)
   const DRIVES = [];
+  // (step 6 Part 6b) your line links over EtherNet/IP: each controller produces its handshake for the machine before it
+  // and consumes the next machine's, both called <Name>_HS: a HANDSHAKE (a UDT: ConnectionStatus, a CONNECTION_STATUS,
+  // first, then Ready) or a plain DINT (bit 0 is ready, and no connection status). The internal id is the tag itself
+  // (Capper_HS.Ready, Capper_HS.ConnectionStatus.RunMode, Capper_HS.0). A consumed tag is only read here: the network
+  // writes it. HS lists this controller's: [{ name, dir: 'prod' | 'cons', type: 'HANDSHAKE' | 'DINT', from }]
+  const HS_RE = /^([A-Z][A-Za-z]*_HS)\.(Ready|0|ConnectionStatus\.RunMode|ConnectionStatus\.ConnectionFaulted)$/;
+  const isHsBit = id => HS_RE.test(id || '');
+  const HS = [];
   // INT: what Logix keeps of a bigger number (the low 16 bits)
   const toInt = v => { const x = Math.round(+v || 0); return ((x & 0xFFFF) ^ 0x8000) - 0x8000; };
   const CMP_OPS = { GRT: '>', LES: '<', GEQ: '≥', LEQ: '≤', EQU: '=', NEQ: '≠' };
@@ -71,6 +79,7 @@
     if (/^(IR:\d+|I:1\.\d+|O:1\.\d+|F8:\d+)$/.test(id)) return 'REAL';
     if (isDrvBit(id)) return 'BOOL';
     if (isDrvWord(id)) return 'INT';
+    if (isHsBit(id)) return 'BOOL';
     return '';
   }
   const isNumId = id => { const t = typeOf(id); return t === 'DINT' || t === 'REAL' || t === 'INT'; };
@@ -120,7 +129,7 @@
     if ((m = /^N7:(\d+)$/.exec(a))) return 'N' + m[1];
     if ((m = /^F8:(\d+)$/.exec(a))) return 'F' + m[1];
     if ((m = /^IR:(\d+)$/.exec(a))) return T['I:1.' + m[1]] ? T['I:1.' + m[1]].tag + '_RAW' : logixAddr(a);
-    if (DRV_RE.test(a)) return a;
+    if (DRV_RE.test(a) || HS_RE.test(a)) return a;
     return logixAddr(a);
   }
   // Internal id for a name the player typed: a tag, a member (TMR0.DN, CTR1.ACC), TRACK.n, or a Logix address.
@@ -155,7 +164,7 @@
     for (const k in NAMES) delete NAMES[k];
     Object.assign(NAMES, namesOf(TAGS));
     const keys = Object.keys(io || {});
-    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS, GSV_ADDRS, MODULES, DRIVES].forEach(a => a.length = 0);
+    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS, GSV_ADDRS, MODULES, DRIVES, HS].forEach(a => a.length = 0);
     [...new Set(keys.map(k => io[k] && io[k].net).filter(Boolean))].sort().forEach(x => MODULES.push(x));
     [...new Set(keys.map(k => io[k] && io[k].drv).filter(Boolean))].sort().forEach(x => DRIVES.push(x));
     const ins = keys.filter(k => /^I:0\//.test(k)), outs = keys.filter(k => /^O:0\//.test(k));
@@ -168,6 +177,12 @@
     // (Part 5d) the drives' tags: their bits are contacts (the Logic Command bits are outputs too), their words numbers
     keys.filter(isDrvBit).forEach(a => { CONTACT_ADDRS.push(a); if (/:O\./.test(a)) BIT_OUT_ADDRS.push(a); });
     keys.filter(isDrvWord).forEach(a => { WORD_ADDRS.push(a); if (/:O\./.test(a)) DEST_ADDRS.push(a); });
+    // (Part 6b) the handshake tags: all of them are contacts; only the one this controller produces is an output
+    keys.filter(isHsBit).forEach(a => {
+      const e = io[a], nm = HS_RE.exec(a)[1];
+      CONTACT_ADDRS.push(a); if (e.hs === 'prod') BIT_OUT_ADDRS.push(a);
+      if (!HS.some(h => h.name === nm)) HS.push({ name: nm, dir: e.hs === 'prod' ? 'prod' : 'cons', type: e.hsType || 'HANDSHAKE', from: e.hsFrom || '' });
+    });
     for (let i = 0; i < NUM_B; i++) { const a = 'B3:0/' + i; CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); ONS_ADDRS.push(a); }
     for (let i = 0; i < NUM_T; i++) { TIMER_ADDRS.push('T4:' + i); ['DN', 'TT', 'EN'].forEach(b => CONTACT_ADDRS.push('T4:' + i + '/' + b)); WORD_ADDRS.push('T4:' + i + '.ACC'); }
     for (let i = 0; i < NUM_C; i++) { COUNTER_ADDRS.push('C5:' + i); ['DN', 'CU', 'CD'].forEach(b => CONTACT_ADDRS.push('C5:' + i + '/' + b)); WORD_ADDRS.push('C5:' + i + '.ACC'); }
@@ -347,6 +362,7 @@
       this.field = new Array(16).fill(false); // physical input terminals, set by the machine
       this.fieldAI = new Array(8).fill(0);     // analog input module channels, mA (from the transmitters, see logix.ai)
       this.fieldD = {};                        // (Part 5d) what each drive on EtherNet/IP last sent: { VFD1: { Ready, Active, Faulted, AtReference, OutputFreq } }
+      this.fieldH = {};                        // (Part 6b) what each consumed handshake last brought: { Capper_HS: { ready, run, faulted } }
       this.clearMemory();
     }
 
@@ -359,6 +375,7 @@
       this.R = new Array(16).fill(false); this.bslPrev = {}; this.AO = new Array(8).fill(0); this.pidI = {};
       this.N = new Array(NUM_N).fill(0); this.F = new Array(NUM_F).fill(0);
       this.DO = {}; this.DI = {}; // (Part 5d) the drives' output and input tags: { VFD1: { Start, Stop, ClearFaults, FreqCommand } }, { VFD1: { Ready, ... } }
+      this.HP = {}; this.HC = {}; // (Part 6b) the handshake it produces { Filler_HS: { ready } } and the one it consumes { Capper_HS: { ready, run, faulted } }
       this.T = []; for (let i = 0; i < NUM_T; i++) this.T.push({ pre: 0, acc: 0, en: false, tt: false, dn: false });
       this.C = []; for (let i = 0; i < NUM_C; i++) this.C.push({ pre: 0, acc: 0, cu: false, cd: false, dn: false });
       this.scans = 0;
@@ -436,6 +453,12 @@
       if ((m = /^T4:(\d+)\/(EN|TT|DN)$/.exec(addr))) { const t = this.T[+m[1]]; return t ? t[m[2].toLowerCase()] : false; }
       if ((m = /^C5:(\d+)\/(CU|CD|DN)$/.exec(addr))) { const c = this.C[+m[1]]; return c ? c[m[2].toLowerCase()] : false; }
       if ((m = DRV_RE.exec(addr))) { const d = (m[2] === 'O' ? this.DO : this.DI)[m[1]]; return !!(d && d[m[3]]); }
+      if ((m = HS_RE.exec(addr))) {
+        const c = this.HC[m[1]], pr = this.HP[m[1]];
+        if (m[2] === 'ConnectionStatus.RunMode') return !!(c && c.run);
+        if (m[2] === 'ConnectionStatus.ConnectionFaulted') return c ? !!c.faulted : !pr; // a consumed tag that never connected reads faulted
+        return !!(c ? c.ready : pr && pr.ready);
+      }
       return false;
     }
 
@@ -445,12 +468,18 @@
       else if ((m = /^B3:0\/(\d+)$/.exec(addr))) this.B[+m[1]] = v;
       else if ((m = /^B3:1\/(\d+)$/.exec(addr))) this.R[+m[1]] = v;
       else if ((m = DRV_RE.exec(addr)) && m[2] === 'O' && DRV_O_BITS.includes(m[3])) (this.DO[m[1]] = this.DO[m[1]] || {})[m[3]] = !!v;
+      else if ((m = HS_RE.exec(addr)) && (m[2] === 'Ready' || m[2] === '0') && !this.HC[m[1]] && !this.fieldH[m[1]]) (this.HP[m[1]] = this.HP[m[1]] || {}).ready = !!v;
     }
+    // (Part 6b) the handshake this controller produces, as the network sends it (its last value, whatever the mode)
+    produced(name) { return !!(this.HP[name] && this.HP[name].ready); }
+    // what the network brought for a consumed handshake: { ready, run, faulted }
+    consume(name, v) { this.fieldH[name] = { ready: !!(v && v.ready), run: !!(v && v.run), faulted: !v || !!v.faulted }; }
 
     readInputs() {
       for (let i = 0; i < 16; i++) this.I[i] = this.field[i];
       for (let i = 0; i < 8; i++) this.IR[i] = this.fieldAI[i];
       for (const id in this.fieldD) this.DI[id] = Object.assign({}, this.fieldD[id]); // (Part 5d) the drives' input assemblies
+      for (const id in this.fieldH) this.HC[id] = Object.assign({}, this.fieldH[id]); // (Part 6b) the consumed handshakes
       this.applyForces(false);
     }
 
@@ -689,6 +718,20 @@
       if (writes[st] && !writes[sp]) warn.push(`${st} starts ${d}, but nothing writes ${sp}: a PowerFlex keeps running when Start goes back to 0. Set ${sp} to stop it (XIO of the bit that starts it).`);
     }
     for (const a in TAGS) if (TAGS[a].need && !writes[a]) warn.push(`Nothing writes ${a}: ${TAGS[a].need}`);
+    // (Part 6b) a handshake tag this controller does not have (its link goes by cable, or another machine's name)
+    const hsUsed = new Set();
+    program.rungs.forEach(r => { [r.out].concat(...r.rows).forEach(c => { if (c && HS_RE.test(c.addr || '')) hsUsed.add(c.addr); }); });
+    for (const a of hsUsed) if (!TAGS[a]) warn.push(`${a}: this controller has no tag ${HS_RE.exec(a)[1]}${HS.length ? ` (it has ${HS.map(h => h.name).join(' and ')})` : ': none of its links goes over EtherNet/IP'}. It reads 0.`);
+    for (const h of HS) if (h.dir === 'prod' && !writes[h.name + (h.type === 'DINT' ? '.0' : '.Ready')]) warn.push(`Nothing writes ${h.name}${h.type === 'DINT' ? '.0' : '.Ready'}: the machine before reads it to know this one can take product. Put it on a rung with READY.`);
+    // the handshake it consumes: Ready with its connection status (Ready keeps its last value in PROG and once the
+    // connection is lost); a terminal whose wire went (I:0/7 once its link goes over EtherNet/IP) reads nothing
+    const contacts = new Set(); program.rungs.forEach(r => r.rows.forEach(row => row.forEach(c => { if (c && (c.op === 'XIC' || c.op === 'XIO')) contacts.add(c.addr); })));
+    for (const h of HS) if (h.dir === 'cons' && h.type !== 'DINT') {
+      const has = k => contacts.has(h.name + '.' + k);
+      if (!has('Ready')) warn.push(`Nothing reads ${h.name}.Ready: the ${h.from || 'next machine'} tells this machine it is ready over EtherNet/IP now. Use it where the program had DS_READY.`);
+      else if (!has('ConnectionStatus.RunMode') || !has('ConnectionStatus.ConnectionFaulted')) warn.push(`${h.name}.Ready keeps its last value with the ${h.from || 'next machine'} in PROG or the connection lost: read ${h.name}.ConnectionStatus.RunMode (XIC) and ${h.name}.ConnectionStatus.ConnectionFaulted (XIO) with it.`);
+    }
+    for (const a in TAGS) if (TAGS[a].unwired && contacts.has(a)) warn.push(`${nm(a)} (${logixAddr(a)}) has nothing on it now: ${TAGS[a].unwired}`);
     // A scaled analog tag that is read but never worked out (no CPT): it stays at 0
     for (const a in reads) if (/^I:1\./.test(a) && !writes[a]) warn.push(`${nm(a)} is used on rung ${reads[a][0]} but nothing writes it, so it stays 0. Scale ${nm('IR:' + a.slice(4))} into it with a CPT.`);
     return warn;
@@ -697,7 +740,7 @@
   const api = { PLC, COLS, MAX_ROWS, NUM_T, NUM_C, NUM_B, NUM_N, NUM_F, TAGS, NAMES, configure, buildTags, CELL1_IO, CMP_OPS, WORD_ADDRS, CONTACT_ADDRS, SHIFT_ADDRS, AO_ADDRS,
     BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, DEST_ADDRS, ONS_ADDRS, OUT_OPS, newRung, newRow, normalizeRung, clone, tagOf, idOf, typeOf, logixAddr, fromLogix,
     nameProblem, freeId, usedIds, compileExpr, exprFromText, exprText, isLit, toDint, verify, GSV_ADDRS, MODULES, GSV_ATTRS, MOD_OK,
-    DRIVES, DRV_O_BITS, DRV_I_BITS, DRV_RE, isDrvBit, isDrvWord, toInt };
+    DRIVES, DRV_O_BITS, DRV_I_BITS, DRV_RE, isDrvBit, isDrvWord, toInt, HS, HS_RE, isHsBit };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

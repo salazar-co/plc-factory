@@ -400,6 +400,18 @@
     if (r.code === 0x0114) return `${what}: (16#0114) Electronic keying mismatch: ${target} is ${who(r.other)}, a ${KINDS[r.other.kind].model}`;
     return `${what}: (16#0204) Connection request timed out: ${r.why === 'subnet' ? `${target} is not on its port's network, and there is no router` : `nothing answered at ${target}`}`;
   }
+  // (Part 6b) A consumed tag's connection, from the consumer's controller on the line network (its A1) to the address in
+  // its I/O tree, expecting the producer's controller there: { ok, code, why, other, text }. o.cut: cables out
+  // ({ 'capper:a1': true }); o.dead: the producer has no power (locked out), so nothing of it answers.
+  function consumeOpen(f, ut, dt, tree, o) {
+    const live = inService(f); if (!live) return { ok: false, code: 'nonet', text: 'your network is not in service' };
+    const G = graph(live.ctx, live.sys), U = G.ctl[ut], Dc = G.ctl[dt];
+    if (!U || !Dc) return { ok: false, code: 'nonet', text: 'a controller is not on your network' };
+    const A = powerUp(G, {});
+    if (o && o.dead) { A.got = Object.assign({}, A.got); for (const p of G.ports) if (p.t === dt && p.kind === 'ctl') delete A.got[p.id]; }
+    const r = open(G, A, domains(G, o && o.cut), U.a1, tree, Dc.a1);
+    return Object.assign(r, { text: r.ok ? null : r.code === 'wrong' ? `connected to ${tree}, but that is ${who(r.other)}, and it produces no ${(o && o.tag) || 'such tag'}` : connText(G, r, 'The connection', tree).replace(/^The connection: /, '') });
+  }
   // The maker's program on a bench with a cable pulled while it runs: VB1's valves go to CLEAR or HOLD, or RIO1's eyes
   // freeze; with the major fault set the controller stops at the timeout. What happened after the pull.
   // (Part 5c) with your own program in service on the machine, the bench runs yours: a program that reads the module with
@@ -838,12 +850,17 @@
     const n = m && m.net; if (!n) return null;
     const p = m.plc || {}, mods = Object.keys(n.dev);
     const fault = p.mode === 'FAULT' && p.fault ? p.fault : null;
-    const lostMods = mods.filter(id => n.conn[id].st !== 'run');
+    // (Part 6b) a handshake consumed over EtherNet/IP: the next machine's controller is in this one's I/O tree too
+    const hl = m.hsIn && m.hsIn.via === 'net' && m.hsIn.rt ? m.hsIn : null, hc = hl ? hl.rt : null, hid = hl ? hl.dName.replace(/\s+/g, '_') : '';
+    const lostMods = mods.filter(id => n.conn[id].st !== 'run'), all = mods.length + (hl ? 1 : 0), lost = lostMods.length + (hc && hc.st !== 'run' ? 1 : 0);
     const disp = fault ? [`Major Fault T03:C${fault.code}`, fault.code === 23 ? `I/O Fault ${fault.mod} #0204 Connection request timed out` : `I/O Fault ${fault.mod} #0203 Connection timed out`]
-      : [p.mode || 'RUN'].concat(lostMods.map(id => `I/O Fault ${id} #${hex(n.conn[id].code).slice(3)} ${n.conn[id].code === 0x0203 ? 'Connection timed out' : 'Connection request timed out'}`));
-    const io = !mods.length ? 'off' : lostMods.length === mods.length ? 'flashing red' : lostMods.length ? 'flashing green' : 'green';
+      : [p.mode || 'RUN'].concat(lostMods.map(id => `I/O Fault ${id} #${hex(n.conn[id].code).slice(3)} ${n.conn[id].code === 0x0203 ? 'Connection timed out' : 'Connection request timed out'}`))
+        .concat(hc && hc.st !== 'run' ? [`I/O Fault ${hid} #${hex(hc.code || 0x0203).slice(3)} ${hc.code === 0x0204 ? 'Connection request timed out' : 'Connection timed out'}`] : []);
+    const io = !all ? 'off' : lost === all ? 'flashing red' : lost ? 'flashing green' : 'green';
     const ports = [{ id: 'a1', name: 'A1', ip: n.a1, link: !n.cut.a1, to: 'line switch in NC-1' }, { id: 'a2', name: 'A2', ip: n.mode === 'linear' ? n.a1 : n.a2, link: !n.cut.a2, to: n.direct ? 'HMI' : 'machine switch' }];
     const tree = mods.map(id => { const d = n.dev[id], c = n.conn[id]; return { id, ip: d.tree, mf: !!d.mf, fs: d.fs || null, st: c.st, code: c.code, text: c.st === 'run' ? 'Running' : c.st === 'wait' ? 'Connecting...' : `Faulted (${hex(c.code)}) ${c.code === 0x0203 ? 'Connection timed out' : 'Connection request timed out'}` }; });
+    if (hl) tree.push({ id: hid, ip: hl.tree, mf: false, fs: null, st: hc.st, code: hc.code, hs: hl.name, note: `5069-L320ER controller · consumed ${hl.name}, RPI ${hl.rpi || 20} ms`,
+      text: hc.st === 'run' ? `Running: consuming ${hl.name}` : hc.st === 'wait' ? 'Connecting...' : `Faulted (${hex(hc.code || 0x0203)}) ${hc.code === 0x0204 ? 'Connection request timed out' : 'Connection timed out'}: ${hl.name} holds its last value` });
     const sw = n.direct ? null : { name: SWITCHES[n.sw] ? SWITCHES[n.sw].name : '', managed: !!(SWITCHES[n.sw] || {}).managed, ports: ['a2'].concat(n.devs).map(id => ({ id, link: !n.cut[id] })) };
     return { mode: p.mode, fault, display: disp, io, ports, tree, sw, hmi: hmiOk(m), tile: tileOk(m), modeName: n.mode === 'linear' ? 'Linear' : 'Dual-IP' };
   }
@@ -854,7 +871,8 @@
     const n = m && m.net;
     // (Part 5d) drives set to EtherNet/IP that no network reaches
     if (!n) { const lone = m && m.drv ? Object.keys(m.drv) : []; return lone.length ? ['Drives', `${list(lone)} set to EtherNet/IP, but not on your network in service: ${lone.length > 1 ? 'they stand' : 'it stands'}`, 'bad'] : null; }
-    const lost = Object.keys(n.dev).filter(id => n.conn[id].st !== 'run').concat(n.conn.hmi.st !== 'run' ? ['HMI'] : []);
+    const lost = Object.keys(n.dev).filter(id => n.conn[id].st !== 'run').concat(n.conn.hmi.st !== 'run' ? ['HMI'] : [])
+      .concat(m.hsIn && m.hsIn.via === 'net' && m.hsIn.rt && m.hsIn.rt.st !== 'run' ? [m.hsIn.name] : []); // (Part 6b) its consumed handshake
     const V = VFD(), flt = m.drv && V ? Object.keys(m.drv).filter(id => m.drv[id].fault).map(id => `${id} ${V.fcode(m.drv[id].fault)}`) : [];
     const txt = (lost.length ? `${list(lost)} not connected` : `${n.mode === 'linear' ? 'Linear' : 'Dual-IP'}, all connected`) + (flt.length ? `; ${list(flt)}` : '');
     return ['Network', txt, lost.length || flt.length ? 'bad' : ''];
@@ -862,7 +880,7 @@
 
   const NET = { SWITCHES, SW_IDS, KINDS, HOWS, SHORT, PRICE, TIMEOUT, RETRY, MAKER_NET, LINE_NET, RIO_POINTS, vbPoints, kindOf, viaTool,
     normIp, ipWhy, ipOk, net24, sameNet, normSw, swOk, swIp, plannedIp, ctxOf, machOf, devsOf, label, normSys, normMach, normDev, keyOf, empty, full,
-    makerMach, makers, suggest, graph, domains, powerUp, connect, checks, commission, pullBench, benchWords, bom,
+    makerMach, makers, suggest, graph, domains, powerUp, connect, consumeOpen, checks, commission, pullBench, benchWords, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, sameAsDraft, row, attach,
     cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, modStatus, driveInfo, status, nsLed, readout, money, hex,
     netDrives, attachDrives, drives };

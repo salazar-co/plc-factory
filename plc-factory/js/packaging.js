@@ -134,7 +134,8 @@
     hold(b) { return this.def && this.def.hold ? this.def.hold(this, b) : false; }
     inputs() {
       const I = new Array(16).fill(false), T = this.type;
-      I[0] = this.startHeld; I[1] = !this.stopHeld; I[5] = !this.jam; I[7] = this.dsReady();
+      // (step 6 Part 6b) a link over EtherNet/IP leaves nothing on I:0/7: the program reads the consumed tag instead
+      I[0] = this.startHeld; I[1] = !this.stopHeld; I[5] = !this.jam; I[7] = this.dsNet ? false : this.dsReady();
       I[15] = this.safetyOK !== false; // on a bench; in the game the safety layer (safety.js) sets it
       if (T === 'erector') { I[2] = this.pe(4.6); I[3] = this.arm > 0.97; I[4] = this.blanks > 0; }
       if (T === 'loader') { I[2] = this.pe(2.8); I[3] = this.supply && !this.flt.chute; }

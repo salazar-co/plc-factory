@@ -1023,6 +1023,59 @@ Tests: run-all group `links6a` (`plc-factory-tests/link-checks.js`) and the brow
 Not in 6a: links over EtherNet/IP (produced and consumed tags, Part 6b), the timed line run on OEE (Part 6c), link
 breakdowns on a shift (Part 7). Checked: EN 50005 contact numbering (11/12/14, 21/22/24, A1/A2 on a 2-changeover relay).
 
+### Links over EtherNet/IP (Part 6b)
+
+A link can go over your network instead of a cable ("How it goes" in Link the line). The next machine's controller
+produces a tag and the machine before's consumes it, named by the line standard after the producer: `LINK.HS_NAME`
+(`Rinser_HS`, `Filler_HS`, `Capper_HS`, `Labeler_HS`, `CasePacker_HS`, `Palletizer_HS`), controller scope, the same data
+type both ends, RPI `LINK.RPI` (20 ms). No cable: the machine before's I:0/7 has nothing on it (`sim.dsNet`).
+
+```json
+{ "links": { "filler": { "via": "net", "type": "hs", "tree": "10.10.20.14" }, "unscrambler": { "c": "11-14", "cable": "c4" } } }
+```
+
+- `via: "net"` keeps `type` (`LINK.HS_TYPES`: `hs` = the UDT HANDSHAKE, ConnectionStatus : CONNECTION_STATUS first, then
+  Ready : BOOL; `dint` = a plain DINT, bit 0 = Ready) and `tree` (the producer's address in the consumer's I/O tree);
+  `normSys` drops `c` and `cable` for it, and `type` and `tree` for a cable link.
+- Checks (`LINK.netChecks`): your network in service (`NET.inService`), both machines built by you (`f.installed`: only
+  they get your own programs), the type, a good address. `testKey` and `at` add your network's key (its installed plan +
+  its ctx key) when any link goes over it: a network change takes the links out of service.
+- The loop check over the network (`LINK.netLoopOf`, steps `LINK.netStepsOf(l, type)`): the connection first,
+  `NET.consumeOpen(f, ut, dt, tree, o)` = `open()` from the consumer's A1 to the address, wanting the producer's A1
+  (16#0204 nobody or another subnet, another controller "produces no <tag>", 16#0114 another kind of device; then
+  nothing else is checked). Then: Ready forced on in RUN (feed), forced off, PROG (RunMode 0, Ready holds 1), locked out
+  (`o.dead`: ConnectionFaulted 1, Ready and RunMode hold), the producer's A1 out (`o.cut`). Each step reads Ready,
+  RunMode, ConnectionFaulted; "feed" = Ready and RunMode and not ConnectionFaulted. A DINT reads bit 0 only, so steps 3-5
+  fail and it never goes in service. Each step's `read` fills the planner's loop check sheet.
+- In service (`LINK.attach`): the consumer's `m.io` gets `<Name>_HS.Ready`, `.ConnectionStatus.RunMode`,
+  `.ConnectionStatus.ConnectionFaulted` (`hs: 'cons'`), its I:0/7 entry `unwired`; the producer's gets `<Name>_HS.Ready`
+  (`hs: 'prod'`) (`LINK.hsIo`). `m.hsIn`/`m.hsOut` carry `{ via: 'net', name, type, tree, rpi, uIp, dIp, rt }`;
+  `sim.dsLink` is what the consumer gets (for the HMI's blocked/starved). `LINK.tick(M, dt)` runs once a scan before the
+  controllers scan (main.js): the connection runs while both A1 cables are in and the producer has power; lost after
+  `NET.TIMEOUT` (16#0203, then 16#0204), back after `NET.RETRY`. While it runs the consumer gets `plc.produced(name)`
+  and RunMode = the producer in RUN; from the moment it drops nothing new comes (`plc.consume(name, { ready, run,
+  faulted })`). The consumer's I/O tree (`NET.status`) lists the producer's controller; the readout, Controller Tags,
+  the ladder pickers, the timeline (`run.hs`) and the prints (sheet "Line links": `linkNetDraw`; sheet "Network": the
+  tree row, produced and consumed) show it.
+- The engine (`plc.js`): the tag is the internal id (`HS_RE`, `isHsBit`, `typeOf` BOOL); `configure` makes them contacts
+  and the produced Ready an output (`HS`: `{ name, dir, type, from }`); `write` sets `HP` (what this controller produces,
+  any mode), `readInputs` copies `fieldH` into `HC`; a consumed tag never connected reads ConnectionFaulted 1. `verify`
+  warns: a handshake tag the controller doesn't have, nothing writes the produced Ready, nothing reads the consumed Ready,
+  Ready read without RunMode and ConnectionFaulted, a contact on an `unwired` terminal.
+- Your programs (`progs.js`): `PROGS.hsOf(f, t)` = `LINK.hsOf`, `{ cons, prod }`. `progKey` adds `|hs:c=<name>,p=<name>`
+  (prune reason `hs`). `benchIo(io, drives, hs)` adds the tags; run 1 (`basics(io, type, mods, hs)`) for a consumer:
+  Ready 0, RunMode 0 with Ready 1, ConnectionFaulted 1 with the rest held: the belt waits each time and runs again on its
+  own; for a producer the READY checks read `<Name>_HS.Ready`. The job runs feed the consumed tag from `dsHold`
+  (`tap.inputs`). The answer: `linkAware` (DS_OK = Ready, RunMode, not ConnectionFaulted, in place of every DS_READY;
+  `<Name>_HS.Ready` on a rung after READY's).
+
+Tests: run-all group `links6b` (`plc-factory-tests/link6b-checks.js`) and the browser part `link6b`.
+
+Not in 6b: heartbeats, unicast/multicast and RPI choices, safety over the network (CIP Safety). Checked (Rockwell):
+produced/consumed tags are controller scope with matching data types, the consumed RPI sets the update rate, they can't
+be bridged over two networks, the connection status is a CONNECTION_STATUS first member (RunMode, ConnectionFaulted).
+Not verified: what RunMode does once the connection is lost (the game holds it with the data).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

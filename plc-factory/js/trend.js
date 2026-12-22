@@ -12,7 +12,7 @@
   const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const MAX_PENS = 8, KEEP = 6000, CAP = 12000; // live trend: 60 s of scans kept (the buffer is twice that, shifted now and then)
   const AX = 20, HH = 17, MIN_SPAN = 12;          // axis height, group header height, narrowest window (scans)
-  const GROUPS = { in: 'Inputs (Local:1)', out: 'Outputs (Local:2)', ana: 'Analog: raw mA (Local:3), scaled REAL tags, analog out (Local:4)', drv: 'Drives on EtherNet/IP (their module-defined tags)', tag: 'Program tags' };
+  const GROUPS = { in: 'Inputs (Local:1)', out: 'Outputs (Local:2)', ana: 'Analog: raw mA (Local:3), scaled REAL tags, analog out (Local:4)', drv: 'Drives on EtherNet/IP (their module-defined tags)', hs: 'Handshakes over EtherNet/IP (produced and consumed tags)', tag: 'Program tags' };
   const rowH = s => s.kind === 'bool' ? 22 : s.kind === 'num' ? 36 : 28;
   const colorOf = s => s.kind === 'bool' ? '#36d070' : s.kind === 'timer' ? '#4d8fe8' : s.kind === 'counter' ? '#ffab2e'
     : /^IR:/.test(s.id) ? '#c792ea' : /^O:1\./.test(s.id) ? '#ff8a65' : /^I:1\./.test(s.id) ? '#ffd23f' : '#7fd8ff';

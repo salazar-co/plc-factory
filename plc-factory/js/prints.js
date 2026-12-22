@@ -346,11 +346,38 @@
     s += T(550, y0 + 274, `DRY CONTACT: ${up(lk.uName)}'S OWN 24 V GOES OUT ON CORE 1, THROUGH THE CONTACT AND BACK ON CORE 2. THE TWO PANELS' SUPPLIES ARE NOT JOINED.`, { s: 9, a: 'middle' });
     return s;
   }
+  // (Part 6b) One link over EtherNet/IP: the consumer's controller on the left (the producer in its I/O tree, the
+  // consumed tag and its members), the line network through NC-1, the producer's controller on the right (the produced
+  // tag, Ready written by its program). lk: { name, type, tree, uName, dName, uIp, dIp, rpi }
+  function linkNetDraw(lk, y0) {
+    const up = t => String(t || '').toUpperCase(), hs = lk.type !== 'dint', nm = lk.name || '?', ty = lk.type === 'dint' ? 'DINT' : lk.type ? 'HANDSHAKE' : 'TYPE NOT PICKED';
+    let s = T(60, y0 + 16, `${nm}  ·  ${up(lk.dName)} TELLS ${up(lk.uName)} IT IS READY  ·  OVER ETHERNET/IP`, { s: 13, w: 1 });
+    const ctl = (x, y, ip) => Rc(x, y, 210, 48, { f: '#eef1f4', w: 1.6 }) + T(x + 105, y + 19, '5069-L320ER', { s: 10.5, a: 'middle', w: 1 }) + T(x + 105, y + 35, `A1  ${ip || '?'}`, { s: 10, a: 'middle' });
+    // the machine before: it consumes the tag, with the next machine's controller in its I/O tree
+    s += Rc(56, y0 + 30, 400, 226, { d: '6 4', w: 1.2 }) + T(66, y0 + 48, `${up(lk.uName)} PANEL  ·  CONSUMES`, { s: 10.5, w: 1 }) + ctl(76, y0 + 60, lk.uIp);
+    s += T(76, y0 + 128, 'I/O TREE, ETHERNET:', { s: 9.5, w: 1 }) + T(76, y0 + 142, `5069-L320ER ${up(lk.dName)} AT ${lk.tree || '?'}  ·  RPI ${lk.rpi || 20} MS`, { s: 9.5 });
+    const mem = hs ? ['.ConnectionStatus.RunMode', '.ConnectionStatus.ConnectionFaulted', '.Ready'] : lk.type ? ['.0  (BIT 0 = READY, NO CONNECTION STATUS)'] : [];
+    s += Rc(76, y0 + 152, 360, 24 + mem.length * 15, { f: '#fff', w: 1.4 }) + T(84, y0 + 168, `CONSUMED  ${nm} : ${ty}  (CONTROLLER SCOPE)`, { s: 10, w: 1 });
+    mem.forEach((t, i) => { s += T(96, y0 + 184 + i * 15, nm + t + (hs ? '  BOOL' : ''), { s: 9.5 }); });
+    s += T(76, y0 + 248, 'DS_READY (LOCAL:1:I.PT07) HAS NO WIRE ON IT', { s: 9 });
+    // the line network through NC-1: both A1 cables
+    const ny = y0 + 84;
+    s += L(286, ny, 812, ny, { w: 3 }) + Rc(489, ny - 22, 120, 44, { f: '#fff', w: 1.6 }) + T(549, ny - 4, 'NC-1', { s: 10.5, a: 'middle', w: 1 }) + T(549, ny + 12, 'LINE SWITCH', { s: 9, a: 'middle' });
+    s += T(388, ny - 8, 'A1 CABLE', { s: 9, a: 'middle' }) + T(711, ny - 8, 'A1 CABLE', { s: 9, a: 'middle' }) + T(549, ny + 40, `LINE NETWORK  ${P.NET ? P.NET.LINE_NET + '0' : ''} / 255.255.255.0`, { s: 9.5, a: 'middle' });
+    // the next machine: it produces the tag, and its program writes Ready
+    s += Rc(644, y0 + 30, 400, 226, { d: '6 4', w: 1.2 }) + T(654, y0 + 48, `${up(lk.dName)} PANEL  ·  PRODUCES`, { s: 10.5, w: 1 }) + ctl(812, y0 + 60, lk.dIp);
+    s += Rc(664, y0 + 152, 360, 54, { f: '#fff', w: 1.4 }) + T(672, y0 + 168, `PRODUCED  ${nm} : ${ty}  (CONTROLLER SCOPE)`, { s: 10, w: 1 });
+    s += T(684, y0 + 184, `${nm}${hs ? '.Ready' : '.0'}  ←  OTE, ON A RUNG WITH READY`, { s: 9.5 }) + T(684, y0 + 199, `CONSUMED BY THE ${up(lk.uName)}`, { s: 9.5 });
+    s += T(550, y0 + 274, hs ? 'NO CABLE OF ITS OWN. ONCE THE CONNECTION IS LOST THE DATA KEEPS ITS LAST VALUE: CONNECTIONFAULTED SAYS SO, RUNMODE 0 IN PROG.'
+      : 'NO CABLE OF ITS OWN. A DINT HAS NO CONNECTION STATUS: IN PROG OR WITH THE CONNECTION LOST IT STILL READS ITS LAST VALUE.', { s: 9, a: 'middle' });
+    return s;
+  }
+  const linkAny = (lk, y0) => (lk.via === 'net' ? linkNetDraw(lk, y0) : linkDraw(lk, y0));
   // the sheet: the link this machine gets (from the next machine) on top, the one it sends (to the machine before) under it
   function linkSheet(m) {
     let s = sheetFrame(m, numOf(m, 6), NS(m), 'LINE LINKS: HANDSHAKES');
-    if (m.hsIn) s += linkDraw(m.hsIn, 40); else s += T(60, 70, 'NO HANDSHAKE IN: THIS MACHINE FEEDS NOTHING AFTER IT', { s: 11 });
-    if (m.hsOut) s += linkDraw(m.hsOut, 340); else s += T(60, 370, 'NO HANDSHAKE OUT: NOTHING FEEDS THIS MACHINE', { s: 11 });
+    if (m.hsIn) s += linkAny(m.hsIn, 40); else s += T(60, 70, 'NO HANDSHAKE IN: THIS MACHINE FEEDS NOTHING AFTER IT', { s: 11 });
+    if (m.hsOut) s += linkAny(m.hsOut, 340); else s += T(60, 370, 'NO HANDSHAKE OUT: NOTHING FEEDS THIS MACHINE', { s: 11 });
     return s;
   }
 
@@ -394,8 +421,19 @@
       s += T(cols[0], y, id, { s: 10.5, w: 1 }) + T(cols[1], y, d.tree || '', { s: 10.5 }) + T(cols[2], y, Math.round(N.TIMEOUT * 1000) + ' ms', { s: 10.5 }) + T(cols[3], y, d.mf ? 'YES' : 'NO', { s: 10.5, w: !!d.mf });
       s += T(cols[4], y, id === 'VB1' ? (d.fs === 'hold' ? 'VALVES HOLD' : 'VALVES CLEAR (OFF)') : id === 'RIO1' ? 'INPUTS FREEZE' : 'STATUS STALE', { s: 10.5 });
     });
-    if (!mods.length) s += T(cols[0], ty + 40, 'NO I/O MODULES ON THIS MACHINE\'S NETWORK', { s: 10.5 });
-    let py = ty + 48 + Math.max(1, mods.length) * 17;
+    // (Part 6b) a handshake consumed over EtherNet/IP: the next machine's controller in the I/O tree
+    const hc = m.hsIn && m.hsIn.via === 'net' ? m.hsIn : null, rows = mods.length + (hc ? 1 : 0);
+    if (hc) {
+      const y = ty + 40 + mods.length * 17;
+      s += T(cols[0], y, `${hc.dName.toUpperCase()} CTRL`, { s: 10.5, w: 1 }) + T(cols[1], y, hc.tree || '', { s: 10.5 }) + T(cols[2], y, Math.round(N.TIMEOUT * 1000) + ' ms', { s: 10.5 }) + T(cols[3], y, 'NO', { s: 10.5 })
+        + T(cols[4], y, `${hc.name} HOLDS, CONNECTIONFAULTED 1`, { s: 10.5 });
+    }
+    if (!rows) s += T(cols[0], ty + 40, 'NO I/O MODULES ON THIS MACHINE\'S NETWORK', { s: 10.5 });
+    let py = ty + 48 + Math.max(1, rows) * 17;
+    // (Part 6b) its produced and consumed tags
+    const ho = m.hsOut && m.hsOut.via === 'net' ? m.hsOut : null;
+    if (hc) { s += T(60, py, `CONSUMED: ${hc.name} : HANDSHAKE FROM THE ${hc.dName.toUpperCase()} AT ${hc.tree}, RPI ${(P.LINK && P.LINK.RPI) || 20} MS (LINE SHEET: LINE LINKS)`, { s: 9.5 }); py += 15; }
+    if (ho) { s += T(60, py, `PRODUCED: ${ho.name} : HANDSHAKE, CONSUMED BY THE ${ho.uName.toUpperCase()} (${ho.name}.Ready ON A RUNG WITH READY)`, { s: 9.5 }); py += 15; }
     // where the points went
     for (const id of ['VB1', 'RIO1']) {
       const d = n.dev[id]; if (!d || !d.pts) continue;
@@ -692,7 +730,7 @@
     // the safety sheet on its own (the "Make it safe" planner draws your circuit with it)
     safetySVG: (mach, sel) => `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">${safetySheet(mach, sel)}</svg>`,
     // one line link on its own (the "Link it" planner draws the link you are setting up with it)
-    linkSVG: L => `<svg viewBox="40 0 1020 292" xmlns="http://www.w3.org/2000/svg"><rect x="40" y="0" width="1020" height="292" fill="#fbfaf5"/>${linkDraw(L, 8)}</svg>`,
+    linkSVG: L => `<svg viewBox="40 0 1020 292" xmlns="http://www.w3.org/2000/svg"><rect x="40" y="0" width="1020" height="292" fill="#fbfaf5"/>${linkAny(L, 8)}</svg>`,
     mark(mach, addr, text) { (marks[mach.id] = marks[mach.id] || {})[addr] = text; if (m === mach) draw(); },
     clearMarks() { for (const k in marks) delete marks[k]; }
   };

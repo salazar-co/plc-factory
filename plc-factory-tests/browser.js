@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -42,7 +42,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   const c = await b.newContext({ viewport: { width: 1280, height: 800 } });
   const p = await c.newPage();
   const errs = [];
-  p.on('pageerror', e => errs.push(e.message));
+  p.on('pageerror', e => errs.push(e.message + (e.stack && e.stack.split('\n')[1] ? ' (' + e.stack.split('\n')[1].trim().replace(/^at /, '').replace(/https?:\/\/[^/]+\//, '') + ')' : '')));
   await c.route('**/*', r => {
     const u = new URL(r.request().url());
     if (u.host === 'app.local') { const f = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname); return fs.existsSync(f) ? r.fulfill({ body: fs.readFileSync(f), contentType: TYPES[path.extname(f)] || 'application/octet-stream' }) : r.fulfill({ status: 404, body: '' }); }
@@ -2353,6 +2353,166 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  link       "Link the line": empty (6 links, 12 to pick), the filler's link picked by hand, set up for an Apprentice, the NC contact failed the loop check ("reads backwards"), fixed and passed, in service; W-303 unplugged at the filler's panel stopped its DS_READY and came back, the Line links sheet${notes.length ? '\n        ' + notes.join('\n        ') : ''}${errs.length > e0 ? '\n        page errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (step 6 Part 6b) the filler's link over EtherNet/IP: it consumes Capper_HS from the capper. In the planner: "How it
+  // goes", the data type (a DINT fails PROG, locked out and unplugged), the capper's address in the filler's I/O tree, the
+  // drawing and the loop check sheet; in service with the makers' programs the toast says why the filler waits; the I/O
+  // tree, Controller Tags, the HUD, the prints; your own programs on both: the line runs, the capper's A1 cable out stops
+  // the filler (Ready held at 1), plugged back in it runs again on its own
+  if (part('link6b')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent));
+    const filler = () => p.evaluate(() => { const M = PLCF.game.MACHINES, fi = M.find(m => m.st === 'filler'), L = fi.hsIn;
+      return { v: fi.sim.v, st: L && L.rt ? L.rt.st : null, ready: L && L.rt ? L.rt.ready : null, ro: PLCF.LINK.readout(fi, M).map(r => r[0] + ': ' + r[1]).join(' | ') }; });
+    const moves = async secs => { let n = 0, k = 0; for (; k < secs * 4; k++) { await p.waitForTimeout(250); if ((await filler()).v > 0) n++; } return n; };
+    let boot = null;
+    await step('link6b: your builds, your network, cable links planned', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, MK = PLCF.MK, N = PLCF.NET, LK = PLCF.LINK;
+        f.installed = f.installed || {}; for (const t of PLCF.PROGS.ORDER) f.installed[t] = MK.makerBuild(t);
+        const ns = N.suggest(f); N.setDraft(f, ns); N.saveTest(f, N.commission(f, N.draft(f))); N.install(f);
+        delete f.progs; delete f.progsOld; delete f.link;
+        LK.setDraft(f, LK.suggest(f));
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+      boot = await p.evaluate(() => { const f = PLCF.game.save.factory; return { net: !!PLCF.NET.inService(f), yours: PLCF.game.MACHINES.filter(m => m.yours).length, a1: PLCF.NET.installed(f).m.capper.a1, links: !!PLCF.LINK.inService(f) }; });
+    });
+    if (!boot || !boot.net || boot.yours !== 7 || !boot.a1 || boot.links) notes.push('the set-up: ' + JSON.stringify(boot));
+    const S = () => p.evaluate(() => { const st = PLCF.linkPlan.state(), el = document.querySelector('#lkln'), tx = q => ((el.querySelector(q) || {}).textContent || '').replace(/\s+/g, ' ');
+      return { open: PLCF.linkPlan.isOpen(), sel: st.sel, status: tx('#lk-status'), net: [...el.querySelectorAll('#lk-strip .lk-l.net')].map(g => g.dataset.link).join(), draw: tx('#lk-draw'), side: tx('#lk-side'), sheet: tx('#lk-draw .lk-sheet'),
+        via: [...el.querySelectorAll('#lk-side [data-ch^="via:"]')].map(b => b.dataset.ch + '=' + b.getAttribute('aria-pressed')).join(), pick: (el.querySelector('#lk-pick option[value="filler"]') || {}).textContent || '',
+        last: st.last ? { pass: st.last.pass, lines: st.last.lines.map(l => l.text), bad: st.last.links.filter(x => !x.pass).map(x => x.id + ': ' + x.steps.filter(t => !t.ok).map(t => t.text).join(' / ')) } : null }; });
+    let s0 = null, s1 = null, s2 = null;
+    await step('link6b: the filler\'s link over EtherNet/IP in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-link'); await p.waitForTimeout(500);
+      await p.click('#lk-strip [data-link="filler"]'); await p.waitForTimeout(300);
+      await p.click('#lk-side [data-ch="via:net"]'); await p.waitForTimeout(300);
+      s0 = await S(); await p.screenshot({ path: path.join(OUT, 'link6b-net.png') });
+      await p.click('#lk-side [data-ch="type:dint"]'); await p.waitForTimeout(200);
+      await p.evaluate(a => { const i = document.querySelector('#lk-side [data-tree]'); i.value = a; i.dispatchEvent(new Event('change', { bubbles: true })); }, boot && boot.a1 || '');
+      await p.waitForTimeout(300);
+      await p.click('#lk-test'); await p.waitForTimeout(600);
+      s1 = await S(); await p.screenshot({ path: path.join(OUT, 'link6b-dint.png') });
+      await p.click('#lk-side [data-ch="type:hs"]'); await p.waitForTimeout(200);
+      await p.click('#lk-test'); await p.waitForTimeout(600);
+      s2 = await S();
+      await p.evaluate(() => { const d = document.querySelector('#lk-draw .lk-sheet'); if (d) d.scrollIntoView({ block: 'center' }); }); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'link6b-passed.png') });
+      await p.setViewportSize({ width: 412, height: 870 }); await p.waitForTimeout(400);
+      await p.screenshot({ path: path.join(OUT, 'link6b-phone.png') });
+      await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(300);
+    });
+    const a1 = (boot && boot.a1 || '').replace(/\./g, '\\.');
+    if (!s0 || !s0.open || s0.sel !== 'filler' || s0.net !== 'filler' || s0.pick !== 'Capper_HS: Capper to filler' || s0.via !== 'via:cable=false,via:net=true' || !/Capper_HS: The capper tells the filler it is ready over EtherNet\/IP/.test(s0.side)
+      || !/Capper_HS · CAPPER TELLS FILLER IT IS READY · OVER ETHERNET\/IP/.test(s0.draw) || !/Loop check sheet: Capper_HS over EtherNet\/IP/.test(s0.sheet) || !/Pick the data type of Capper_HS \(the same both ends\)/.test(s0.side) || !/Type the capper's controller address \(its A1 on the line network\) in the filler's I\/O tree/.test(s0.side)) notes.push('over EtherNet/IP picked: ' + JSON.stringify(s0 && { sel: s0.sel, net: s0.net, via: s0.via, pick: s0.pick, side: s0.side.slice(0, 900), draw: s0.draw.slice(0, 200) }));
+    if (!s1 || !s1.last || s1.last.pass || s1.last.bad.length !== 1 || !/^Capper_HS: 3\. Forced on again, then the capper's key switch to PROG: the filler reads Capper_HS\.0 = 1 \(it should wait\)\. In PROG the capper keeps sending its last value, so Capper_HS\.0 still reads 1, and a plain DINT has nothing that says the capper is not running/.test(s1.last.bad[0])
+      || (s1.sheet.match(/(Feed|Wait) ✗/g) || []).length !== 3 || (s1.sheet.match(/(Feed|Wait) ✓/g) || []).length !== 2 || !/^1 of the 6 links failed: Capper_HS\./.test(s1.last.lines[0])) notes.push('a DINT: ' + JSON.stringify(s1 && { last: s1.last, sheet: s1.sheet }));
+    if (!s2 || !s2.last || !s2.last.pass || /(Feed|Wait) ✗/.test(s2.sheet) || (s2.sheet.match(/(Feed|Wait) ✓/g) || []).length !== 5 || !/Passed: the machine before feeds only while the next one is ready, in RUN and connected/.test(s2.sheet)
+      || !new RegExp(`I/O TREE, ETHERNET:\\s*5069-L320ER CAPPER AT ${a1} · RPI 20 MS`).test(s2.draw) || !/Over EtherNet\/IP that is the connection status: RunMode and ConnectionFaulted\./.test(s2.last.lines[0])) notes.push('HANDSHAKE: ' + JSON.stringify(s2 && { last: s2.last, sheet: s2.sheet, draw: s2.draw.slice(0, 600) }));
+    const seen = new Set();
+    await step('link6b: put them in service', async () => {
+      await p.click('#lk-install');
+      for (let k = 0; k < 50; k++) { await p.waitForTimeout(200); try { for (const t of await toasts()) seen.add(t); } catch (e) { /* reloading */ } if ([...seen].some(t => /line links are in service/.test(t))) break; }
+      await p.waitForTimeout(800);
+    });
+    const tIn = [...seen].find(t => /line links are in service/.test(t)) || '';
+    if (!/^Your line links are in service: W-301, W-302, W-304, W-305 and W-306 by cable, and Capper_HS over EtherNet\/IP\. Each machine that consumes a handshake has its producer in its I\/O tree \(its panel's Network tab\), and Controller Tags show the tag live\./.test(tIn)
+      || !/The filler waits for Capper_HS: the filler runs its maker's program, which reads DS_READY, and that terminal has no wire on it now, and the capper runs its maker's program, which doesn't write Capper_HS\. Your own programs/.test(tIn)) notes.push('the toast: ' + ([...seen].join(' | ') || 'none'));
+    let live = null;
+    await step('link6b: the makers\' programs: the filler waits; its I/O tree, Controller Tags, the HUD, the prints', async () => {
+      live = await p.evaluate(() => { const M = PLCF.game.MACHINES, fi = M.find(m => m.st === 'filler'), ca = M.find(m => m.st === 'capper');
+        return { dsNet: !!fi.sim.dsNet, cons: Object.keys(fi.io).filter(a => PLCF.isHsBit(a)).join(), prod: Object.keys(ca.io).filter(a => PLCF.isHsBit(a)).join(), unwired: !!fi.io['I:0/7'].unwired,
+          row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Line links') || [])[1] }; });
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await lineStart();
+      await p.evaluate(() => PLCF.hmi.close());
+      live.moved = await moves(3); live.f = await filler();
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'net:')); await p.waitForTimeout(500);
+      live.tree = await p.evaluate(() => document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'link6b-tree.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'filler'))); await p.waitForTimeout(800);
+      await p.evaluate(() => document.querySelector('[data-tab="io"]').click()); await p.waitForTimeout(400);
+      live.io = await p.evaluate(() => [...document.querySelectorAll('#io-table tr')].map(r => r.textContent.replace(/\s+/g, ' ').trim()).filter(t => /_HS\./.test(t)));
+      await p.evaluate(() => { const r = [...document.querySelectorAll('#io-table tr')].find(x => /_HS\./.test(x.textContent)); if (r) r.scrollIntoView({ block: 'center' }); }); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'link6b-tags.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+      await p.evaluate(() => { const g = PLCF.game, m = g.MACHINES.find(x => x.st === 'filler'), c = g.scene.centre(g.scene.views.find(v => v.m === m)); g.setMode('walk'); Object.assign(g.scene.player, { x: c.x, z: c.z, yaw: 0, pitch: -0.12 }); }); await p.waitForTimeout(1500);
+      live.hud = await p.evaluate(() => document.querySelector('#ro').textContent);
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'link')); await p.waitForTimeout(500);
+      live.sheet = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'link6b-prints.png') });
+      await p.evaluate(() => PLCF.prints.close()); await p.waitForTimeout(200);
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'net')); await p.waitForTimeout(500);
+      live.netSheet = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.prints.close());
+    });
+    if (!live || !live.dsNet || live.cons !== 'Capper_HS.Ready,Capper_HS.ConnectionStatus.RunMode,Capper_HS.ConnectionStatus.ConnectionFaulted' || live.prod !== 'Capper_HS.Ready' || !live.unwired
+      || live.row !== 'Yours: 5 handshake cables, W-301, W-302, W-304, W-305 and W-306; 1 over EtherNet/IP, Capper_HS') notes.push('in service: ' + JSON.stringify(live && { dsNet: live.dsNet, cons: live.cons, prod: live.prod, row: live.row }));
+    if (live && (live.moved || !live.f || live.f.st !== 'run' || !/Handshake in: Capper_HS from the capper over EtherNet\/IP: not ready/.test(live.f.ro))) notes.push('the makers\' programs: the filler moved in ' + live.moved + ' of 12 looks; ' + JSON.stringify(live.f));
+    if (live && !new RegExp(`Capper\\s*${a1}\\s*Running: consuming Capper_HS\\s*5069-L320ER controller · consumed Capper_HS, RPI 20 ms`).test(live.tree || '')) notes.push('the filler\'s I/O tree: ' + (live.tree || '').slice(0, 600));
+    if (live && (!live.io || live.io.length !== 3 || !/^Capper_HS\.Ready\s*BOOL, consumed \(controller scope\)\s*Consumed from the capper: its Ready/.test(live.io[0]))) notes.push('Controller Tags: ' + JSON.stringify(live.io));
+    if (live && !/Handshake inCapper_HS from the capper over EtherNet\/IP: not ready/.test(live.hud || '')) notes.push('the HUD by the filler: ' + (live.hud || '').slice(0, 400));
+    if (live && (!/Capper_HS · CAPPER TELLS FILLER IT IS READY · OVER ETHERNET\/IP/.test(live.sheet || '') || !new RegExp(`5069-L320ER CAPPER AT ${a1} · RPI 20 MS`).test(live.sheet || '') || !/DS_READY \(LOCAL:1:I\.PT07\) HAS NO WIRE ON IT/.test(live.sheet || '')
+      || !new RegExp(`CAPPER CTRL\\s*${a1}\\s*100 ms\\s*NO\\s*Capper_HS HOLDS, CONNECTIONFAULTED 1`).test(live.netSheet || ''))) notes.push('the prints: ' + (live.sheet || '').slice(0, 500) + ' / ' + (live.netSheet || '').slice(0, 900));
+    let own = null;
+    await step('link6b: your own programs on both: the line runs; the capper\'s A1 out and back', async () => {
+      const t = await p.evaluate(() => { const f = PLCF.game.save.factory, M = PLCF.game.MACHINES, R = PLCF.PROGS;
+        return ['filler', 'capper'].map(t => { const m = M.find(x => x.st === t), r = R.commission(m.wos[0].answer, m.build, f, {}); return r.pass ? '' : t + ': ' + r.lines.filter(l => !l.pass).map(l => l.text).join(' / '); }).filter(Boolean).join('; '); });
+      if (t) throw new Error('the answers failed: ' + t);
+      await p.evaluate(() => { const f = PLCF.game.save.factory, M = PLCF.game.MACHINES, R = PLCF.PROGS;
+        // (as the terminal does: the test passes, it goes in service, and you download it to the PLC)
+        for (const t of ['filler', 'capper']) { const m = M.find(x => x.st === t), a = m.wos[0].answer; R.install(f, t, a); Object.assign(PLCF.game.save.m[m.id], { draft: PLCF.clone(a), plcProg: PLCF.clone(a) }); }
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload(); }).catch(() => { /* the page reloads */ });
+      await waitLine();
+      own = { on: await p.evaluate(() => PLCF.game.MACHINES.filter(m => m.ownProg).map(m => m.st).join()) };
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await lineStart();
+      await p.evaluate(() => PLCF.hmi.close());
+      own.moved = await moves(6);
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'capper'), 'net:')); await p.waitForTimeout(500);
+      await p.click('#cabview .cv-acts [data-a="net:a1"]'); await p.waitForTimeout(700);
+      own.lost = await filler(); own.lostToasts = (await toasts()).join(' | ');
+      await p.evaluate(() => PLCF.cabinet.close()); await p.waitForTimeout(500);
+      own.still = await moves(3);
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'filler'), 'net:')); await p.waitForTimeout(500);
+      own.tree = await p.evaluate(() => document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'link6b-lost.png') });
+      await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.st === 'capper'), 'net:')); await p.waitForTimeout(500);
+      await p.click('#cabview .cv-acts [data-a="net:a1"]'); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.cabinet.close());
+      own.wait = await filler();
+      for (let k = 0; k < 30; k++) { await p.waitForTimeout(250); if ((await filler()).st === 'run') break; }
+      own.back = await filler(); own.backToasts = (await toasts()).join(' | ');
+      own.again = await moves(6);
+    });
+    if (!own || own.on !== 'filler,capper' || own.moved < 4) notes.push('your own programs on the line: ' + JSON.stringify(own && { on: own.on, moved: own.moved }));
+    if (own && (!own.lost || own.lost.st !== 'lost' || !/Handshake in: Capper_HS from the capper over EtherNet\/IP: connection lost \(16#020[34]\), Ready held at 1/.test(own.lost.ro) || own.still
+      || !/Capper_HS: the connection to the capper timed out \(16#0203\)\. Capper_HS\.ConnectionStatus\.ConnectionFaulted is 1; Ready and RunMode keep their last values\./.test(own.lostToasts))) notes.push('the capper\'s A1 out: ' + JSON.stringify({ lost: own.lost, still: own.still, toasts: own.lostToasts }));
+    if (own && !/Capper\s*[\d.]+\s*Faulted \(16#020[34]\) Connection (request )?timed out: Capper_HS holds its last value/.test(own.tree || '')) notes.push('the filler\'s I/O tree with the capper\'s A1 out: ' + (own.tree || '').slice(0, 600));
+    if (own && (!own.wait || own.wait.st !== 'wait' || !own.back || own.back.st !== 'run' || own.again < 2 || !/Capper_HS is connected again: the capper is sending\./.test(own.backToasts))) notes.push('plugged back in: ' + JSON.stringify({ wait: own.wait, back: own.back, again: own.again, toasts: own.backToasts }));
+    await step('link6b: clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  link6b     the filler's link over EtherNet/IP: "How it goes", a DINT failed PROG, locked out and unplugged, HANDSHAKE at the capper's address passed, in service (the toast says why the makers' programs wait); the I/O tree, Controller Tags, the HUD, the prints; your own programs run the line, the capper's A1 out stopped the filler (Ready held at 1) and it ran again once plugged back${notes.length ? '\n        ' + notes.join('\n        ') : ''}${errs.length > e0 ? '\n        page errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

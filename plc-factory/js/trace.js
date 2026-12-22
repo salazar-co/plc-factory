@@ -12,6 +12,8 @@
  *    EntryStatus and FaultCode), so plcAt() gives the GSV the same answers on a replay.
  *  - (step 6 Part 5d) what each drive run over EtherNet/IP sent before each scan (its status bits and OutputFreq), and
  *    the drives' tags as signals.
+ *  - (step 6 Part 6b) what each consumed handshake brought before each scan (Ready, RunMode, ConnectionFaulted), and
+ *    the handshake tags as signals.
  * workorders.js (runSimTest, runTest) and buildcore.js (runJob) use it when called with { trace: true }.
  */
 (function (root) {
@@ -72,6 +74,8 @@
     drv.sort((a, b) => ord(a) < ord(b) ? -1 : ord(a) > ord(b) ? 1 : 0).forEach(a => {
       if (P.isDrvWord(a)) { add(a, 'num', 'drv', '0.01 Hz'); out[out.length - 1].range = [0, 6000]; } else add(a, 'bool', 'drv');
     });
+    // (Part 6b) the handshakes over EtherNet/IP: the one it consumes (with its connection status), the one it produces
+    ids.filter(a => P.isHsBit && P.isHsBit(a)).forEach(a => add(a, 'bool', 'hs'));
     pick(/^B3:0\/\d+$/).filter(shown).forEach(a => add(a, 'bool', 'tag'));
     [...used].filter(a => /^B3:1\/\d+$/.test(a)).sort((a, b) => num(a) - num(b)).forEach(a => add(a, 'bool', 'tag'));
     pick(/^T4:\d+$/).filter(shown).forEach(a => add(a, 'timer', 'tag', 'ms'));
@@ -100,6 +104,7 @@
       this.mods = null;
       if (ids.length) { this.mods = {}; for (const id of ids) this.mods[id] = { e: new Int32Array(this.cap), c: new Int32Array(this.cap) }; }
       this.drv = null;            // (Part 5d) each drive's status bits (Ready 1, Active 2, Faulted 4, AtReference 8) and OutputFreq before each scan
+      this.hs = null;             // (Part 6b) each consumed handshake before each scan: Ready 1, RunMode 2, ConnectionFaulted 4
     }
     alloc(s, cap) {
       const B = s.kind === 'bool', old = s.v, oldD = s.d;
@@ -114,6 +119,7 @@
       for (const ch in this.ai) { const a = new Float64Array(cap); a.set(this.ai[ch]); this.ai[ch] = a; }
       if (this.mods) for (const id in this.mods) { const m = this.mods[id], e = new Int32Array(cap), c = new Int32Array(cap); e.set(m.e); c.set(m.c); m.e = e; m.c = c; }
       if (this.drv) for (const id in this.drv) { const d = this.drv[id], b = new Uint8Array(cap), f = new Int32Array(cap); b.set(d.b); f.set(d.f); d.b = b; d.f = f; }
+      if (this.hs) for (const id in this.hs) { const b = new Uint8Array(cap); b.set(this.hs[id]); this.hs[id] = b; }
       this.cap = cap;
     }
     // Right before plc.scan(): what the field gives the PLC, and every 100 scans a copy of its memory
@@ -136,6 +142,11 @@
         if (!this.drv[id]) this.drv[id] = { b: new Uint8Array(this.cap), f: new Int32Array(this.cap) };
         const x = plc.fieldD[id], d = this.drv[id];
         d.b[n] = (x.Ready ? 1 : 0) | (x.Active ? 2 : 0) | (x.Faulted ? 4 : 0) | (x.AtReference ? 8 : 0); d.f[n] = x.OutputFreq | 0;
+      }
+      for (const id in plc.fieldH || {}) {
+        if (!this.hs) this.hs = {};
+        if (!this.hs[id]) this.hs[id] = new Uint8Array(this.cap);
+        const x = plc.fieldH[id]; this.hs[id][n] = (x.ready ? 1 : 0) | (x.run ? 2 : 0) | (x.faulted ? 4 : 0);
       }
     }
     // Right after plc.scan(): every signal's value
@@ -177,6 +188,7 @@
       const run = { name: this.name, n, dt: DT, program: this.program, sigs, field: cut(this.field), ai, keys: this.keys, marks: this.marks, fail: null };
       if (this.mods) { run.mods = {}; for (const id in this.mods) run.mods[id] = { e: cut(this.mods[id].e), c: cut(this.mods[id].c) }; }
       if (this.drv) { run.drv = {}; for (const id in this.drv) run.drv[id] = { b: cut(this.drv[id].b), f: cut(this.drv[id].f) }; }
+      if (this.hs) { run.hs = {}; for (const id in this.hs) run.hs[id] = cut(this.hs[id]); }
       const bad = this.marks.find(k => !k.pass);
       if (bad) run.fail = { i: bad.i, text: bad.text, how: 'step', addr: bad.addr };
       else if (failed >= 0) {
@@ -199,6 +211,7 @@
     for (let k = 0; k < 16; k++) plc.field[k] = !!((f >> k) & 1);
     for (let ch = 0; ch < plc.fieldAI.length; ch++) plc.fieldAI[ch] = run.ai[ch] ? run.ai[ch][s] : 0;
     if (run.drv) for (const id in run.drv) { const b = run.drv[id].b[s]; plc.fieldD[id] = { Ready: !!(b & 1), Active: !!(b & 2), Faulted: !!(b & 4), AtReference: !!(b & 8), OutputFreq: run.drv[id].f[s] }; }
+    if (run.hs) for (const id in run.hs) { const b = run.hs[id][s]; plc.fieldH[id] = { ready: !!(b & 1), run: !!(b & 2), faulted: !!(b & 4) }; }
   }
   // The PLC exactly as it was right after scan i of a recorded run (the returned PLC is reused by the next call)
   const CACHE = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
