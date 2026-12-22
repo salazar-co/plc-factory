@@ -21,6 +21,7 @@ Object.assign(P, r('buildcore.js'));
 r('plants.js'); // the plant list (P.PLANTS) the menu shows
 Object.assign(P, r('factory.js')); // step 6: your own factory (the job, the hall layout, the switchboard)
 Object.assign(P, r('machinekit.js')); // step 6 part 2: the machines you build (parts, sensors, commissioning test)
+Object.assign(P, r('progs.js')); // step 6 part 5a: your own programs (the work order, starter rungs, the commissioning test)
 Object.assign(P, r('piping.js')); // step 6 part 3: the product piping (tank, pumps, pipes, valves, instruments, flow model)
 Object.assign(P, r('air.js')); // step 6 part 3b: your compressed air (compressors, receiver, dryer, header, drops)
 Object.assign(P, r('sump.js')); // step 6 part 3c: your floor sump (trench, pit, duplex drain pumps on floats)

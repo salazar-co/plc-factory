@@ -15,7 +15,9 @@
 // Safety tab, out of service); your Ethernet network ("Network it", the test, in service, a cable pulled at a panel and at NC-1,
 // the HMIs, the prints, out of service); UCP-1, your utilities panel (Wire the machines offers it once the piping is in service,
 // the integrator's drawing and its test, in service, by MSB-1 in the hall with its HUD rows, its HMI with a trip and RESET, its
-// panel, prints and terminal, the central HMI without it, out of service). Then the player's technician
+// panel, prints and terminal, the central HMI without it, out of service); your own program (a capper built and installed: "Your
+// own program" first in its terminal, a blank project, the starter rungs and their timeline, the answer in service, the HUD row,
+// a reload, back to the maker's program and your last program loaded again). Then the player's technician
 // (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
@@ -28,7 +30,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -670,13 +672,15 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => PLCF.game.press('factory', 'tv:E-101', true)); await p.waitForTimeout(400);
       tvp = await p.evaluate(() => { const rt = PLCF.game.LINE.product, L = PLCF.game.scene.pipeLive; return { tv: rt.tv('E-101'), said: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '), disp: L.temps[0] && L.temps[0].last, name: L.tvs[0] && L.tvs[0].hit.userData.name }; });
       await p.evaluate(() => { PLCF.game.LINE.product.st.tv['E-101'] = 0.7; });
-      const t0 = await p.evaluate(() => document.querySelectorAll('#toasts .toast').length);
+      // the game's own loop stays still from the press to the run, so the starved pump is said inside run() (a slow
+      // machine gave the loop the half second first, and the message went to a toast instead)
+      const t0 = await p.evaluate(() => { PLCF.paused = true; return document.querySelectorAll('#toasts .toast').length; });
       await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(300);
       const said = await p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
       const r = await run(1500);
       shut = { valve: await p.evaluate(() => PLCF.game.LINE.product.valveOpen('HV-101')), said: /HV-101 shut/.test(said), starved: r.ev.filter(e => /no drink getting in/.test(e)).length, pf: r.pf, toasts: t0 };
       await p.evaluate(() => PLCF.game.press('factory', 'pv:HV-101', true)); await p.waitForTimeout(200);
-      shut.reopened = await p.evaluate(() => PLCF.game.LINE.product.valveOpen('HV-101'));
+      shut.reopened = await p.evaluate(() => { PLCF.paused = false; return PLCF.game.LINE.product.valveOpen('HV-101'); });
       await p.evaluate(() => PLCF.game.press('factory', 'hoa:P-101', true)); await run(50);
       const off = await p.evaluate(() => { const r = PLCF.game.LINE.product.read('P-101'); return { hoa: r.hoa, run: r.run }; });
       await p.evaluate(() => { PLCF.game.press('factory', 'hoa:P-101', true); PLCF.game.press('factory', 'hoa:P-101', true); }); await run(50);
@@ -1701,6 +1705,105 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  util       UCP-1: offered once the piping is in service, the integrator's drawing, the test ${passed && passed.last && passed.last.pass ? 'passed' : '?'}, in service; by MSB-1 with the HUD; not on the central HMI; the pump runs on it; its HMI (no START), a trip and RESET; its panel, prints and terminal; the pipe planner's note; out of service${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
+  }
+  // Part 5a, your own program (progs.js): a capper you built has "Your own program" first in its terminal; a blank project
+  // fails as empty; the starter rungs pass the basics but not the job (with a timeline); the answer passes and goes in service
+  // (the note, the HUD row, the machine runs it, kept over a reload); back to the maker's program, and your last program loads again
+  if (part('own')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    // the capper built to its maker's design, tested and installed in the builder (the game reloads)
+    let built = null;
+    await step('build a capper', async () => {
+      const B = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { T: s.type, dev: s.build.dev.map(d => d.job + '@' + d.x).join(' '), testing: s.testing, last: s.last ? { pass: s.last.pass } : null, play: !!s.play }; });
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      await p.click('[data-type=capper]'); await p.waitForTimeout(200);
+      const a = await B();
+      await p.click('#mb-maker'); await p.waitForTimeout(100);
+      if ((await B()).dev === a.dev && a.dev) await p.click('#mb-maker');
+      await p.waitForTimeout(200);
+      await p.click('#mb-test');
+      let b = null; for (let k = 0; k < 80; k++) { await p.waitForTimeout(250); b = await B(); if (!b.testing && b.last) break; }
+      await p.waitForTimeout(800); b = await B();
+      if (b.play) await p.click('#mb-stopw');
+      if (!b.last || !b.last.pass) throw new Error('the capper\'s builder test: ' + JSON.stringify(b));
+      await p.click('#mb-install');
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE && PLCF.game.MACHINES.some(m => m.st === 'capper' && m.yours)))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+      built = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'capper'); return { yours: !!m.yours, wo0: m.wos[0].num, own: !!m.ownProg, plc: JSON.stringify(m.save.plcProg) === JSON.stringify(m.maker), row: (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Programs') || [])[1] }; });
+      if (!built.yours || built.wo0 !== 'WO-9141' || built.own || !built.plc || !/^The makers' programs/.test(built.row || '')) throw new Error('installed: ' + JSON.stringify(built));
+    });
+    const T = () => p.evaluate(() => {
+      const G = PLCF.game, m = G.MACHINES.find(x => x.st === 'capper'), f = G.save.factory, q = sel => document.querySelector(sel);
+      return { first: (q('[data-wo]') || { dataset: {} }).dataset.wo, own: !!m.ownProg, rungs: G.editor.prog.rungs.length, res: ((q('#wo-result') || {}).textContent || '').replace(/\s+/g, ' ').trim(),
+        pass: !!q('#wo-result .result.pass'), fail: !!q('#wo-result .result.fail'), firstY: !!q('#wo-result li:first-child.y'), tl: !!q('#wo-timeline'), note: (q('.own-st') || {}).textContent || '',
+        btns: [...document.querySelectorAll('.woacts button')].map(b => b.id).join(' '), prog: !!(f.progs && f.progs.capper), old: !!(f.progsOld && f.progsOld.capper),
+        good: !!(f.progs && f.progs.capper) && JSON.stringify(m.good) === JSON.stringify(f.progs.capper.prog) };
+    });
+    const woTab = async () => { await p.click('.tab[data-tab=wo]'); await p.click('[data-wo="own-capper"]'); await p.waitForTimeout(200); };
+    let t0 = null, t1 = null, t2 = null, t3 = null, t4 = null, t5 = null, runs = 0;
+    await step('your own program', async () => {
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'capper'))); await p.waitForTimeout(800);
+      await woTab(); t0 = await T();
+      await p.screenshot({ path: path.join(OUT, 'own-wo.png') });
+      // a blank project
+      await p.click('#wo-blank'); await p.waitForTimeout(200); await woTab();
+      await p.click('#wo-test'); await p.waitForTimeout(400); t1 = await T();
+      // the starter rungs: the basics pass, the job does not
+      await p.click('#wo-basics'); await p.waitForTimeout(200); await woTab();
+      await p.click('#wo-test'); for (let k = 0; k < 20; k++) { await p.waitForTimeout(300); if (await p.$('#wo-result .result')) break; } t2 = await T();
+      await p.evaluate(() => { const r = document.querySelector('#wo-result'); if (r) r.scrollIntoView({ block: 'end' }); }); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'own-starter.png') });
+      if (t2.tl) { await p.click('#wo-timeline'); await p.waitForTimeout(600); runs = await p.evaluate(() => PLCF.trendUI.state().T.trace.runs.length); await p.screenshot({ path: path.join(OUT, 'own-timeline.png') }); }
+      // the answer (the maker's program): passes and goes in service
+      await woTab();
+      await p.click('#wo-ans'); await p.waitForTimeout(200); await p.click('#wo-ans'); await p.waitForTimeout(200); await woTab();
+      await p.click('#wo-test'); for (let k = 0; k < 20; k++) { await p.waitForTimeout(300); if (await p.$('#wo-result .result')) break; } t3 = await T();
+      await p.evaluate(() => { const r = document.querySelector('#wo-result'); if (r) r.scrollIntoView({ block: 'end' }); }); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'own-pass.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!t0 || t0.first !== 'own-capper' || t0.own || !/runs its maker's program until yours passes/.test(t0.note) || !/wo-blank wo-basics/.test(t0.btns) || /wo-maker|wo-old/.test(t0.btns)) notes.push('the work order: ' + JSON.stringify(t0));
+    if (!t1 || t1.rungs !== 0 || !t1.fail || !/The program is empty/.test(t1.res)) notes.push('the blank project: ' + JSON.stringify(t1));
+    if (!t2 || !(t2.rungs >= 5) || !t2.fail || !t2.firstY || !t2.tl || !/Commissioning test failed Start, stop and the safety circuit/.test(t2.res) || runs !== 2) notes.push('the starter rungs: ' + JSON.stringify(Object.assign({ runs }, t2)));
+    if (!t3 || !t3.pass || !t3.own || !t3.prog || !t3.good || !/^In service: the capper runs your program/.test(t3.note) || !/wo-maker/.test(t3.btns)) notes.push('the answer: ' + JSON.stringify(t3));
+    let row = null;
+    await step('in service over a reload', async () => {
+      row = await p.evaluate(() => (PLCF.FACTORY.readout(PLCF.game.save.factory).find(r => r[0] === 'Programs') || [])[1]);
+      await p.evaluate(() => { sessionStorage.setItem('plcfactory.boot', 'play'); location.reload(); }).catch(() => { /* the page reloads */ });
+      await waitLine();
+      t4 = await p.evaluate(() => { const m = PLCF.game.MACHINES.find(x => x.st === 'capper'), f = PLCF.game.save.factory; return { own: !!m.ownProg, wo0: m.wos[0].num, good: JSON.stringify(m.good) === JSON.stringify(f.progs.capper.prog) }; });
+    });
+    if (row !== 'Yours on 1 of the 1 machine you built') notes.push('the HUD row: ' + row);
+    if (!t4 || !t4.own || t4.wo0 !== 'WO-9141' || !t4.good) notes.push('after a reload: ' + JSON.stringify(t4));
+    await step('back to the maker\'s program', async () => {
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'capper'))); await p.waitForTimeout(800);
+      await woTab();
+      await p.click('#wo-maker'); await p.waitForTimeout(300); t5 = await T();
+      await p.click('#wo-old'); await p.waitForTimeout(200);
+      t5.oldRungs = await p.evaluate(() => PLCF.game.editor.prog.rungs.length === PLCF.game.save.factory.progsOld.capper.prog.rungs.length);
+      await woTab(); await p.screenshot({ path: path.join(OUT, 'own-maker.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!t5 || t5.own || t5.prog || !t5.old || !/wo-old/.test(t5.btns) || /wo-maker/.test(t5.btns) || !t5.oldRungs) notes.push('back to the maker\'s: ' + JSON.stringify(t5));
+    await step('clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  own        your own program on a capper you built: WO-9141 first, a blank project fails as empty, the starter rungs pass the basics (timeline ${runs} runs), the answer goes in service and stays over a reload, back to the maker's${ok ? '' : '\n      ' + notes.join('\n      ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

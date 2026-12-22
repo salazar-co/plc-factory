@@ -139,6 +139,7 @@
     if (P.PWR) P.PWR.normSave(out); // Part 4c: your 480 V side (branch circuits, starters, drives, feeders)
     if (P.SAFE) P.SAFE.normSave(out); // Part 4d: your safety circuits, per machine type
     if (P.NET) P.NET.normSave(out); // Part 4e: your Ethernet network
+    if (P.PROGS) P.PROGS.normSave(out); // Part 5a: your own programs that passed their commissioning test
     return out;
   }
   const takt = f => (f && f.rate ? SHIFT_S / f.rate : 0);
@@ -180,7 +181,7 @@
     const p = product(f.product), st = steps(f), b = st.filter(s => s.built).length;
     return [['Makes', p.name + (sizeOf(f) ? ', ' + sizeLabel(f) : '')], ['Target', f.rate.toLocaleString('en-US') + ' a shift'],
       ['Takt time', fmtS(takt(f)) + ' s per ' + p.unit], ['Line steps built', b + ' of ' + st.length, b < st.length ? 'warm' : ''],
-      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.UTIL && f.layout ? P.UTIL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
+      layoutRow(f), P.PIPE && f.layout ? P.PIPE.row(f) : null, P.AIR && f.layout ? P.AIR.row(f) : null, P.SUMP && f.layout ? P.SUMP.row(f) : null, P.PANEL && f.layout ? P.PANEL.row(f) : null, P.UTIL && f.layout ? P.UTIL.row(f) : null, P.PWR && f.layout ? P.PWR.row(f) : null, P.SAFE && f.layout ? P.SAFE.row(f) : null, P.NET && f.layout ? P.NET.row(f) : null, P.PROGS && f.layout ? P.PROGS.row(f) : null, ['Main switchboard', MSB.volts + ' V, ' + MSB.main + ' A main' + (P.PWR && P.PWR.feedersOf(f).filter(Boolean).length ? ', ' + P.PWR.feedersOf(f).filter(Boolean).length + ' of your feeders' : '')]].filter(Boolean);
   }
 
   // Where the line's layout stands (cheap: the HUD asks ten times a second, so no checks are run here)
@@ -420,6 +421,8 @@
     M.forEach((m, i) => {
       // Part 2: a machine you built and installed takes the stand-in's place (same frame, panel and I/O addresses)
       if (P.MK && f.installed && f.installed[m.st]) P.MK.apply(m, f.installed[m.st]);
+      // Part 5a: your built machines get "Your own program" first in their terminal, and run yours once it passed
+      if (P.PROGS && m.yours) P.PROGS.apply(m, f);
       const k = v.links[i];
       if (k) { let best = 0; segs(k.pts).forEach(([a, b], s) => { if (plen([a, b]) > plen(segs(k.pts)[best])) best = s; }); m.turnLabel = ['Link conveyor', `${fmtM(k.len)}, holds about ${k.holds} bottles`, best]; }
       if (P.faults && P.faults.PARTS && B.PARTS['b' + (i + 1)]) P.faults.PARTS[m.id] = B.PARTS['b' + (i + 1)];

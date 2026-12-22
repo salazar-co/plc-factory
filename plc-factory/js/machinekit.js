@@ -426,7 +426,7 @@
     const mv = line.move.bind(line); let acc = 0, n = 0;
     line.move = dt => {
       // the infeed: the next product once the belt has moved a pitch and the infeed is clear
-      if (fd && s.v > 0) {
+      if (fd && s.v > 0 && !s.noFeed) {
         acc += s.v * dt; const pr = fd[1](size)(n + 1), L = pr.L;
         if (acc >= fd[0] && !line.items.some(x => x.state === 'belt' && x.x - x.L / 2 < s.x0 + L + 0.005)) { acc = 0; n++; line.newItem(s.x0 + L / 2, pr); }
       }
@@ -445,16 +445,16 @@
         [s.spills === 0, 'No bottles spilled while the rinser was stopped for 20 s', `${s.spills} bottles spilled onto the floor.`]],
       count: s => s.fed, outs: s => s.fed },
     rinser: { seconds: 40, script: start, unit: 'bottles',
-      checks: s => { const o = outB(s), un = o.filter(x => !x.rinsed).length; return [[o.length >= 20, `${o.length} bottles through`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'Every bottle rinsed', `${un} of ${o.length} bottles went on without being rinsed.`, 'No bottles to check for a rinse']]; },
+      checks: s => { const o = outB(s), un = o.filter(x => !x.rinsed).length; return [[o.length >= 20, `${o.length} bottles came through`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'Every bottle rinsed', `${un} of ${o.length} bottles went on without being rinsed.`, 'No bottles to check for a rinse']]; },
       note: s => (s.runT ? `The air knife was on ${Math.round(s.airT / s.runT * 100)}% of the running time.` : ''), count: s => outB(s).length },
     filler: { seconds: 60, script: start, unit: 'bottles',
-      checks: s => { const o = outB(s), bad = o.filter(x => !BT().fillOK(x)); return [[o.length >= 12, `${o.length} bottles filled`, `Only ${o.length} bottles came through in 60 s.`],
+      checks: s => { const o = outB(s), bad = o.filter(x => !BT().fillOK(x)); return [[o.length >= 12, `${o.length} bottles came through`, `Only ${o.length} bottles came through in 60 s.`],
         [o.length ? bad.length === 0 : null, 'Every bottle within 3% of its size', `${bad.length} of ${o.length} bottles were filled wrong, for example ${bad.slice(0, 3).map(x => Math.round(x.fill) + ' g').join(', ')}.`, 'No bottles to weigh'],
         [s.spilled === 0, 'No drink spilled', `The valve opened with no bottle under it: ${Math.round(s.spilled / 1000 * 10) / 10} kg of drink on the floor.`]]; },
       count: s => outB(s).length },
     capper: { seconds: 40, script: start, unit: 'bottles',
       checks: s => { const o = outB(s), un = o.filter(x => !x.capped).length, lo = o.filter(x => x.capped && !x.capTight).length;
-        return [[o.length >= 10, `${o.length} bottles capped`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'No bottle left without a cap', `${un} of ${o.length} bottles left with no cap.`, 'No bottles to check for a cap'], [o.length ? lo === 0 : null, 'Every cap tight', `${lo} bottles left with a loose cap.`, 'No caps to check']]; },
+        return [[o.length >= 10, `${o.length} bottles came through`, `Only ${o.length} bottles came through in 40 s.`], [o.length ? un === 0 : null, 'No bottle left without a cap', `${un} of ${o.length} bottles left with no cap.`, 'No bottles to check for a cap'], [o.length - un ? lo === 0 : null, 'Every cap tight', `${lo} bottles left with a loose cap.`, 'No caps to check']]; },
       count: s => outB(s).length },
     blabeler: { seconds: 50, script: start, unit: 'bottles',
       checks: s => { const o = outB(s), bad = o.filter(x => BT().camBad(x)).length, n = o.length + s.rejBad + s.rejGood;
@@ -473,9 +473,12 @@
   // many products went past it) and the head (where the bottle was when the valve or chuck opened) for the explanations.
   function benchRun(b, size, opts) {
     const T = b.type, test = TESTS[T], s = bench(b, size), plc = new P.PLC();
-    // with opts.panel the maker's program runs through your own panel's wiring (step 6 Part 4)
+    // with opts.panel the maker's program runs through your own panel's wiring (step 6 Part 4); opts.program runs your
+    // own program instead of the maker's (Part 5), and opts.trace records the run for the test timeline
     const PN = P.PANEL || (root.PLCF && root.PLCF.PANEL), pm = opts && opts.panel && PN ? PN.benchMachine(b, opts.panel) : null;
-    plc.load(vendorProgram(b));
+    plc.load(opts && opts.program ? opts.program : vendorProgram(b));
+    const TRC = opts && opts.trace && P.trace ? P.trace : null;
+    const rec = TRC ? TRC.recorder(plc, { name: SZ[size] + ' bottles: the machine\'s job', seconds: test.seconds, key: P.lx.keyOf(s) }) : null;
     const script = test.script.slice(); let si = 0;
     const keys = { 0: 'startHeld', 1: 'stopHeld', 10: 'resetHeld' }, tap = opts && opts.tap;
     const sens = s.build.dev.filter(d => d.job && DEVS[d.kind].sense);
@@ -490,7 +493,9 @@
       // opts.tap (step 6 Part 4e): something between the bench and the PLC, like a network cable pulled out
       const rin = pm ? PN.inputs(pm, raw, 0.01) : raw;
       plc.setInputs(tap && tap.inputs ? tap.inputs(rin, t, plc, s) : rin); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
+      if (rec) rec.before(plc);
       plc.scan(10);
+      if (rec) { rec.after(plc); rec.check(() => test.checks(s)); }
       const out = pm ? PN.outputs(pm, plc.O, 0.01) : plc.O;
       s.applyOutputs(tap && tap.outputs ? tap.outputs(out, t, plc, s) : out); s.setAO(plc.AO); s.step(0.01);
       // sensors: rising edges and products going past
@@ -526,6 +531,7 @@
     for (let k = 1; k < mon.outT.length; k++) { const a = mon.outT[k - 1], c = mon.outT[k]; if (!(test.holds || []).some(([h0, h1]) => a < h1 && c > h0)) { nOut++; tOut += c - a; } }
     const perMin = tOut > 0 ? nOut / tOut * 60 * (test.per || 1) : 0;
     const run = { size, name: (T === 'palletizer' ? 'Cases of ' : '') + SZ[size] + ' bottles', pass, lines, why: pass ? [] : explain(b, s, mon, size), note: test.note ? test.note(s) : '', perMin, frames: mon.frames, seconds: test.seconds };
+    if (rec) { const k = lines.findIndex(l => l.pass === false); run.trace = rec.end(k, k >= 0 ? lines[k].text : ''); }
     if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.concat(run.why); }
     if (tap && tap.done) run.tap = tap.done(s, plc);
     return run;

@@ -421,7 +421,8 @@
   function install() {
     const g = G(), f = job(), err = MK.install(f, T);
     if (err) { g.toast(err, 'bad'); return; }
-    setProgram(MK.vendorProgram(f.installed[T]));
+    // Part 5a: the same build again keeps your own program in service (and in its PLC); a changed one runs the maker's
+    setProgram(P.PROGS && P.PROGS.inService(f, T) ? f.progs[T].prog : MK.vendorProgram(f.installed[T]));
     f.changed = Date.now(); g.persist();
     const name = cat().find(x => x.type === T).name;
     if (f.layout && g.MACHINES.length) {

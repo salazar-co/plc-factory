@@ -37,6 +37,8 @@
   if (save.draft && !save.m.c1) save.m.c1 = { draft: save.draft, plcProg: save.plcProg, done: save.done, wo: save.wo, hints: save.hints };
   ['draft', 'plcProg', 'done', 'wo', 'hints'].forEach(k => delete save[k]);
   if (FAC && save.factory) { save.factory = FAC.norm(save.factory); if (!save.factory) delete save.factory; }
+  // Part 5a: your own programs tested on a build that has changed since go out of service (kept to load again)
+  const progsOut = FAC && save.factory && P.PROGS ? P.PROGS.prune(save.factory) : [];
   // Your factory, Part 1: the line you laid out and built stands in the hall (the bottling plant's machines stand in, ids f1..f7)
   if (FAC && save.factory && save.factory.layout) MACHINES.push(...FAC.machines(save.factory));
   const MOD = PLANT_MOD || (FAC && MACHINES.length ? P.BOTTLE : null);
@@ -433,6 +435,7 @@
 
   // ---------- Work orders ----------
   let lastResult = null;
+  const OWN_NAME = m => (P.PROGS && P.PROGS.NAME[m.st]) || m.short || m.name;
   function renderWO() {
     if (SHIFT) { $('#wo-list').innerHTML = ''; $('#wo-body').innerHTML = '<h2>On shift</h2><p class="brief">Work orders are in Free play. On a shift, every cell already runs a working program. Your job is to keep them running: answer the breakdown calls at the top of the screen.</p><p class="note">You can still go online, watch the ladder, force I/O and fix the program if someone broke it. Changes here do not touch your Free play programs.</p>'; return; }
     const m = active, s = m.save, W = m.wos;
@@ -447,7 +450,9 @@
       <h2>${esc(X(w.title))}</h2>
       <p class="brief">${esc(X(w.brief))}</p>
       <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(X(r))}</li>`).join('')}</ul>
+      ${w.own ? `<p class="note own-st">${m.ownProg ? `In service: the ${esc(OWN_NAME(m))} runs your program as its own. Change it and test it again here: a program that passes takes its place.` : `The ${esc(OWN_NAME(m))} runs its maker's program until yours passes this test.`}</p>` : ''}
       <div class="woacts"><button class="primary" id="wo-test">Download and test</button>
+        ${w.own ? `<button id="wo-blank">Start a blank project</button><button id="wo-basics">Add starter rungs</button>${P.PROGS.oldProg(save.factory, m.st) ? '<button id="wo-old">Load your last program</button>' : ''}${m.ownProg ? '<button id="wo-maker" class="ghost">Back to the maker\'s program</button>' : ''}` : ''}
         ${w.starter && m.kind !== 'custom' ? '<button id="wo-starter">Load starting program</button>' : ''}${m.kind === 'custom' ? '<button id="wo-planner">Open the build planner</button>' : ''}</div>
       <div id="wo-result">${lastResult && lastResult.id === w.id ? resultHTML(lastResult.r) : ''}</div>
       <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(X(l))}</p>`).join('')}
@@ -460,16 +465,29 @@
     $('#wo-test').onclick = () => {
       download(m, s.draft);
       const TO = { trace: !!P.trace };
-      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO) : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim, TO) : P.runTest(s.draft, w.test, m.init, TO);
+      const own = w.own && P.PROGS && FAC && save.factory;
+      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO) : own ? P.PROGS.commission(s.draft, m.build, save.factory, { panel: m.panel || null, trace: TO.trace })
+        : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim, TO) : P.runTest(s.draft, w.test, m.init, TO);
       lastResult = { id: w.id, r };
       if (P.trendUI) P.trendUI.setTest(r.trace, { num: w.num, title: X(w.title), pass: r.pass });
-      if (r.pass) { s.done[w.id] = true; persist(); toast(w.num + ' closed. Nice work.', 'ok'); if (scene && scene.cheer) scene.cheer(); }
+      // Part 5a: your program that passed is the machine's own program from now on (a shift and the acceptance run use it)
+      if (r.pass && own && P.PROGS.install(save.factory, m.st, s.draft)) { m.good = P.clone(s.draft); m.ownProg = true; }
+      if (r.pass) { s.done[w.id] = true; persist(); toast(own ? `${w.num} closed: your program is the ${OWN_NAME(m)}'s own program now. A shift and the line's acceptance run use it.` : w.num + ' closed. Nice work.', 'ok'); if (scene && scene.cheer) scene.cheer(); }
       renderWO();
     };
     document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { showTab('ladder'); editor.flash(+b.dataset.goto); });
     const tl = $('#wo-timeline'); if (tl) tl.onclick = () => { if (P.trendUI && lastResult) P.trendUI.openTest(lastResult.r.trace, { num: w.num, title: X(w.title), pass: lastResult.r.pass }); };
     const pl = $('#wo-planner'); if (pl && P.build) pl.onclick = () => { closeTerm(); P.build.open(m); };
     const st = $('#wo-starter'); if (st) st.onclick = () => { editor.setProgram(w.starter); toast('Starting program loaded in the editor. Download it to run it.'); };
+    // Part 5a: your own program: a blank project, the starter rungs, and back to the maker's program
+    const bl = $('#wo-blank'); if (bl) bl.onclick = () => { editor.setProgram({ version: 1, rungs: [] }); showTab('ladder'); toast('A blank project: no rungs yet. The PLC keeps running what is on it until you download. Your tags are in the I/O and data tab.'); };
+    const bs = $('#wo-basics'); if (bs) bs.onclick = () => { editor.setProgram(P.PROGS.withStarter(s.draft, m)); showTab('ladder'); toast('Starter rungs added at the top: the seal-in, the belt, READY and the lights' + (Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : '') + '. The machine\'s own job is yours to write.'); };
+    const ol = $('#wo-old'); if (ol) ol.onclick = () => { editor.setProgram(P.PROGS.oldProg(save.factory, m.st)); showTab('ladder'); toast('Your last program is in the editor: the one that was in service before. Fix what changed and test it again.'); };
+    const mk = $('#wo-maker'); if (mk) mk.onclick = () => {
+      P.PROGS.uninstall(save.factory, m.st); m.good = P.clone(m.maker); m.ownProg = false; s.done[w.id] = false;
+      editor.setProgram(m.maker); download(m, m.maker); persist(); lastResult = null; renderWO();
+      toast(`The ${OWN_NAME(m)} runs its maker's program again, and it is in the editor. Yours is out of service: test it again to put it back.`, 'warn');
+    };
     const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
     $('#wo-ans').onclick = () => {
       if (!s.hints[w.id + ':ans']) { s.hints[w.id + ':ans'] = true; persist(); renderWO(); return; }
@@ -778,6 +796,7 @@
   function intro() {
     // Your factory: the first visit opens the job; after that, a pointer to the job board until there is a job
     if (FAC) {
+      if (progsOut.length) persist();
       let built = false; try { built = sessionStorage.getItem('plcfactory.facbuilt') === '1'; sessionStorage.removeItem('plcfactory.facbuilt'); } catch (e) { /* ignore */ }
       let inst = null; try { inst = sessionStorage.getItem('plcfactory.facinst'); sessionStorage.removeItem('plcfactory.facinst'); } catch (e) { /* ignore */ }
       const mine = inst && MACHINES.find(m => m.st === inst && m.yours);
@@ -793,7 +812,7 @@
       const um = MACHINES.find(m => m.kind === 'utility');
       const rt = LINE && LINE.product, art = LINE && LINE.air, srt = LINE && LINE.sump;
       if (built && MACHINES.length) setTimeout(() => toast(`Your line is built: ${MACHINES.length} machines with the conveyors you laid out. Start it from the central HMI on the control desk by the west wall, or with each machine's START button.`, 'ok'), 700);
-      else if (mine) setTimeout(() => toast(`Your ${mine.short.toLowerCase()} is on the line as ${mine.name}, with the machine maker's program in its PLC. Start the line from the central HMI on the control desk.`, 'ok'), 700);
+      else if (mine) setTimeout(() => toast(`Your ${mine.short.toLowerCase()} is on the line as ${mine.name}, with ${mine.ownProg ? 'your own program' : 'the machine maker\'s program'} in its PLC.${progsOut.includes(mine.st) ? ' Your own program was tested on the machine before this build, so it is out of service: its terminal can load it again (Your own program).' : ''} Start the line from the central HMI on the control desk.`, progsOut.includes(mine.st) ? 'warn' : 'ok'), 700);
       else if (piped && rt) setTimeout(() => toast(`Your product piping is in service: ${rt.sys.eq.filter(e => e.kind === 'pump').map(e => e.id).join(' and ')} starts with the filler, in Auto. Its hand valves and its Hand-Off-Auto switch work in the hall.`, 'ok'), 700);
       else if (piped) setTimeout(() => toast('Your piping is saved, but it no longer fits the line as it stands, so the filler stays on its temporary tote. Open Pipe it to fix it.', 'warn'), 700);
       else if (aired && art) setTimeout(() => toast(`Your compressed air is in service: ${art.pl.cs.map(c => c.id).join(' and ')} in the compressor room ${art.pl.cs.length > 1 ? 'feed' : 'feeds'} the line through your header. Each compressor has an Auto/Off switch on its panel, and the ball valves on the drops work in the hall.`, 'ok'), 700);
@@ -809,6 +828,7 @@
       else if (paneled === 'utilities') setTimeout(() => toast('UCP-1 is wired and tested, but it can only go in service with your product piping in service. Open Pipe it to fix the piping.', 'warn'), 700);
       else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list. Wire the machines shows what moved.', 'warn'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
+      else if (progsOut.length) setTimeout(() => toast(`Your own program for the ${progsOut.map(t => P.PROGS.NAME[t]).join(' and ')} was tested on a machine that has changed since, so it runs its maker's program again. Its terminal can load yours (Your own program) to fix it and test it again.`, 'warn'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
       else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);

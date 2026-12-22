@@ -686,6 +686,58 @@ HMI (RESET, Acknowledge, no START or STOP: CR-F1 starts it; it is not on the cen
 panel's "Utilities panel UCP-1" row; `bomLines(pl)` the relays and LP-1's breaker. The prints' sheet 1 is the 120 V feed
 from LP-1 with the relays' contacts; the panel view draws the IF8 with a row per channel (`ana:N` measures that loop).
 
+### Your own programs (Part 5a)
+
+Each machine you built and installed (Part 2) comes with its maker's program. Part 5a lets you write your own, from a
+blank project (the engine is `js/progs.js`, DOM-free, `PLCF.PROGS`). `factory.js machines()` calls `PROGS.apply(m, f)` for
+each machine of yours (`m.yours`): it keeps the maker's program as `m.maker`, puts the work order **"Your own program"**
+first in `m.wos` (`id 'own-' + type`, `num` WO-9111 for the unscrambler to WO-9171 for the palletizer, from Commissioning,
+`own: true`, `starter: null`, `answer` = the maker's program, `test: { kind: 'own' }`) and, when your program is in
+service, sets `m.good` to it and `m.ownProg = true`. The stand-ins (machines you did not build) get no such work order.
+
+The work order's texts follow the build: `JOB[type]` (the job, the requirement, the hints; the labeler's hint names its
+reject bit `B3:1/{rb}` from `MK.rejectBit(b)`), with `inlineJob` / `inlineHints` for the 2- and 4-valve fillers and the
+twin capper (Part 4b), and the tags of what you built in the brief.
+
+**The commissioning test**, `PROGS.commission(prog, b, f, { panel, trace })` (returns `{ pass, lines, runs, perMin, trace }`):
+
+1. An empty program fails at once ("The program is empty").
+2. Run 1, *Start, stop and the safety circuit* (`basics(io, type)`, `basicsRun`): the bench with no product
+   (`s.noFeed`), through your panel's wiring when `panel` is the panel in service. The script presses START, takes the next
+   machine's DS_READY away for 1.5 s (the belt and READY must stop and come back with no new START), or on the palletizer
+   opens JAM_OK (it must stop and wait for START), presses STOP (the belt, READY, the green light and every process output
+   off; the amber and red lights and the gates may stay), START again, then opens the safety circuit for 1.5 s
+   (everything off and the red light; closed again it must stay stopped until START). 14.5 s, the palletizer 16.5 s.
+   A failure says when and what, with `addr` and `want` so the terminal points at the rung that drives it; "no SAFETY_OK
+   in the seal-in" and "SAFETY_OK on the belt only" both get the tip to put SAFETY_OK in the seal-in.
+3. Then the builder's bench test for each bottle size (`MK.benchRun(b, size, { program, panel, trace })`, the palletizer
+   one size), the same job test the maker's program passed when you installed the machine. Its count line says what came
+   through; the checks after it say whether they were filled, capped, labeled or packed right.
+
+Every run is on the test timeline (`trace.runs`), opened at the failure.
+
+**Starter rungs**, `starterRungs(m)` / `withStarter(prog, m)`: the CPT scaling of each analog channel (as the maker's
+programs do), the seal-in (START_PB, STOP_PB, SAFETY_OK and on the palletizer JAM_OK, held in by RUN), the belt (RUN and
+DS_READY), READY (XIC CONV), the green light (XIC RUN) and the red light (XIO SAFETY_OK, with JAM_OK on a branch on the
+palletizer). `withStarter` puts them at the top and skips any whose output your program already drives. They pass run 1 on
+every machine but never the job.
+
+**In service** (`save.factory.progs[type] = { prog, key, at }`, `key` = `MK.keyOf` of the build it was tested on):
+`install(f, type, prog)` after a passed test (main.js also sets `m.good` and `m.ownProg`, so a shift and the line's
+acceptance run use it), `inService(f, type)` (the key still matches the installed build), `uninstall(f, type)` (back to
+the maker's program by hand), and `prune(f)` at boot: a program tested on a build that has changed since (rebuilt, or the
+stand-in is back) goes out of service. Both keep the program in `save.factory.progsOld[type] = { prog, at }`, which
+`oldProg(f, type)` gives the terminal ("Load your last program"); a passed test clears it. `normSave` (from `FACTORY.norm`)
+drops entries without rungs or a key. The machine builder's Install keeps your program in the PLC when the build is the
+same one. `row(f)` is the job HUD's "Programs" row ("Yours on k of the n machines you built").
+
+The terminal (main.js `renderWO`): a note (runs its maker's program until yours passes / in service), and the buttons
+Download and test, Start a blank project, Add starter rungs, Load your last program (when one is kept) and Back to the
+maker's program (while yours is in service). At boot a toast says which programs a rebuild took out of service.
+
+Not in 5a: UCP-1's own program and the heat exchanger's PID loop (5b), the drives, VB1 and RIO1 by their network tags and
+the connection fault bits (5c), naming your own tags.
+
 ## Game loop
 
 Each 10 ms tick, in this order:
