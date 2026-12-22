@@ -143,10 +143,17 @@
     // (Part 6e) a machine between two of the line's machines: the accumulation table, after the machine you pick
     const BT = P.BOTTLE, base = F.typesOf(Object.assign({}, L, { extra: null })), x = F.extraOf(L) || {};
     const afters = BT && BT.AFTER ? BT.AFTER.accum.filter(t => base.includes(t)) : [];
-    const extra = afters.length ? `<h3>Between machines</h3><label class="fp-extra">Accumulation table <select id="fp-accum"><option value="">None</option>${afters.map(t =>
+    const nmT = t => esc(short({ name: BT.NAMES[t] }).toLowerCase());
+    // (Part 6f) and the checkweigher, after the capper (or the monoblock) or the labeler
+    const aftersC = BT && BT.AFTER && BT.AFTER.checkw ? BT.AFTER.checkw.filter(t => base.includes(t)) : [];
+    const extraC = aftersC.length ? `<label class="fp-extra">Checkweigher <select id="fp-checkw"><option value="">None</option>${aftersC.map(t =>
+      `<option value="${t}"${x.checkw === t ? ' selected' : ''}>After the ${nmT(t)}</option>`).join('')}</select></label>
+      <p class="help">${x.checkw ? `The checkweigher weighs every bottle after the ${nmT(x.checkw)} and pushes the ones filled outside the limits into a locked bin.${x.accum === x.checkw ? ' It comes before the accumulation table.' : ''} Its program must track each bad bottle to the pusher and prove every push.`
+        : 'A checkweigher weighs every bottle and takes out the ones filled outside the limits before they reach a case. Most lines put it after the capper or the labeler.'}</p>` : '';
+    const extra = (afters.length ? `<h3>Between machines</h3><label class="fp-extra">Accumulation table <select id="fp-accum"><option value="">None</option>${afters.map(t =>
       `<option value="${t}"${x.accum === t ? ' selected' : ''}>After the ${esc(short({ name: BT.NAMES[t] }).toLowerCase())}</option>`).join('')}</select></label>
       <p class="help">${x.accum ? `The table takes bottles while the ${esc(short({ name: BT.NAMES[base[base.indexOf(x.accum) + 1]] }).toLowerCase())} is stopped, so the machines before it keep running, and gives them back once it runs again. Its program must tell the ${esc(short({ name: BT.NAMES[x.accum] }).toLowerCase())} to stop only once the table is full.`
-        : 'An accumulation table keeps the machines before it running while the one after it is stopped for a short while. Put it in front of the machine that stops most: on most lines that is the labeler.'}</p>` : '';
+        : 'An accumulation table keeps the machines before it running while the one after it is stopped for a short while. Put it in front of the machine that stops most: on most lines that is the labeler.'}</p>` : (extraC ? '<h3>Between machines</h3>' : '')) + extraC;
     return `${sel >= 0 && L.m[sel] ? selHTML(sel) : `<p class="help">${v.placed ? 'Tap a machine to pick it: drag it on the plan (or use the arrows), turn it round, or take it off the floor.' : 'Tap a machine in the list to put it on the floor, then drag it where you want it. Or start from a suggested layout and change it.'}</p>${v.placed ? '' : '<button class="fp-start" data-start="1">Start from a suggested layout</button>'}`}
       ${mono}${extra}<h3>Your line, in order</h3><ol class="fp-list">${items}</ol>
       <h3>Checks</h3><ul class="fp-checks">${checks}</ul>
@@ -264,6 +271,14 @@
       L = F.setExtra(L, 'accum', t); sel = -1; save(); update();
       const nm = k => P.BOTTLE.NAMES[k].replace(/^Bottle /, '').toLowerCase();
       G().toast(t ? `The accumulation table goes after the ${nm(t)}: place it (it is in the list, not on the floor yet), then build it in the machine builder.` : 'No accumulation table: the conveyor runs straight from one machine to the next again.', 'ok');
+    };
+    // (Part 6f) the checkweigher in or out, the same way
+    const cw = s.querySelector('#fp-checkw');
+    if (cw) cw.onchange = () => {
+      const t = cw.value || null, was = (F.extraOf(L) || {}).checkw || null; if (t === was) return;
+      L = F.setExtra(L, 'checkw', t); sel = -1; save(); update();
+      const nm = k => P.BOTTLE.NAMES[k].replace(/^Bottle /, '').toLowerCase();
+      G().toast(t ? `The checkweigher goes after the ${nm(t)}: place it (it is in the list, not on the floor yet), then build it in the machine builder.` : 'No checkweigher: the conveyor runs straight from one machine to the next again.', 'ok');
     };
   }
   // Keys while the plan is open: arrows move the picked machine 1 m, R turns it, Delete takes it off, Escape closes

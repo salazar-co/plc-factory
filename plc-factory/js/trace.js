@@ -40,6 +40,7 @@
     if ((m = /^O:0\/(\d+)$/.exec(id))) { const n = +m[1]; return p => p.O[n]; }
     if ((m = /^B3:0\/(\d+)$/.exec(id))) { const n = +m[1]; return p => p.B[n]; }
     if ((m = /^B3:1\/(\d+)$/.exec(id))) { const n = +m[1]; return p => p.R[n]; }
+    if ((m = /^B3:2\/(\d+)$/.exec(id))) { const n = +m[1]; return p => p.R2[n]; }
     if ((m = /^T4:(\d+)$/.exec(id))) { const n = +m[1]; return p => p.T[n]; }
     if ((m = /^C5:(\d+)$/.exec(id))) { const n = +m[1]; return p => p.C[n]; }
     if ((m = /^N7:(\d+)$/.exec(id))) { const n = +m[1]; return p => p.N[n] || 0; }
@@ -77,7 +78,7 @@
     // (Part 6b) the handshakes over EtherNet/IP: the one it consumes (with its connection status), the one it produces
     ids.filter(a => P.isHsBit && P.isHsBit(a)).forEach(a => add(a, 'bool', 'hs'));
     pick(/^B3:0\/\d+$/).filter(shown).forEach(a => add(a, 'bool', 'tag'));
-    [...used].filter(a => /^B3:1\/\d+$/.test(a)).sort((a, b) => num(a) - num(b)).forEach(a => add(a, 'bool', 'tag'));
+    [...used].filter(a => /^B3:[12]\/\d+$/.test(a)).sort((a, b) => a.slice(0, 4).localeCompare(b.slice(0, 4)) || num(a) - num(b)).forEach(a => add(a, 'bool', 'tag'));
     pick(/^T4:\d+$/).filter(shown).forEach(a => add(a, 'timer', 'tag', 'ms'));
     pick(/^C5:\d+$/).filter(shown).forEach(a => add(a, 'counter', 'tag'));
     pick(/^(N7|F8):\d+$/).filter(shown).forEach(a => add(a, 'num', 'tag'));

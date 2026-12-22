@@ -25,7 +25,7 @@ module.exports = function headsChecks(P, check) {
   const fm = MK.MODELS.filler.map(h => h.id + ':' + h.n), cm = MK.MODELS.capper.map(h => h.id + ':' + h.n);
   if (fm.join() !== 'v1:1,v2:2,v4:4' || cm.join() !== 'c1:1,c2:2') bad.push('models ' + fm + ' / ' + cm);
   for (const t of ['filler', 'capper']) MK.MODELS[t].forEach((h, i, a) => { if (i && !(h.price > a[i - 1].price)) bad.push(t + ' prices'); if (i && (!h.inline || h.min > h.x || h.max < h.x)) bad.push(t + ' ' + h.id + ' range'); });
-  if (MK.TYPES.some(t => !['filler', 'capper', 'accum'].includes(t) && MK.MODELS[t].length !== 1) || MK.MODELS.accum.length !== 2) bad.push('other machines have models');
+  if (MK.TYPES.some(t => !['filler', 'capper', 'accum', 'checkw'].includes(t) && MK.MODELS[t].length !== 1) || MK.MODELS.accum.length !== 2 || MK.MODELS.checkw.length !== 2) bad.push('other machines have models');
   const io = {};
   for (const [t, n] of [['filler', 2], ['filler', 4], ['capper', 2]]) {
     const map = BT.ioFor(t, n), addrs = Object.keys(map), tags = Object.values(map).map(x => x.tag);

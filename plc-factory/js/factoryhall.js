@@ -68,7 +68,7 @@
       g.strokeStyle = '#5d666c'; g.lineWidth = 4; g.strokeRect(x + 3, 3, sw - 6, Hh - 6);
       g.fillStyle = '#20262b'; g.fillRect(x + 8, 12, sw - 16, 34); // section nameplate
       g.fillStyle = '#e9eef2'; g.textAlign = 'center';
-      fit(g, ['INCOMING / UTILITY METERING', 'MAIN 1200 A', 'FEEDERS 1 - 4', 'FEEDERS 5 - 8', 'FEEDERS 9 - 12'][i], x + sw / 2, 38, sw - 30, 22, 700);
+      fit(g, ['INCOMING / UTILITY METERING', 'MAIN 1200 A', 'FEEDERS 1 - 6', 'FEEDERS 7 - 12', 'FEEDERS 13 - 18'][i], x + sw / 2, 38, sw - 30, 22, 700);
       if (i === 0) {
         // the utility's sealed CT compartment and meter
         g.strokeStyle = '#6d767c'; g.lineWidth = 3; g.strokeRect(x + 22, 70, sw - 44, 250);
@@ -88,14 +88,14 @@
         g.fillStyle = '#3d8f4f'; g.fillRect(x + 50, 400, 44, 26); g.fillStyle = '#b5332b'; g.fillRect(x + sw - 94, 400, 44, 26);
         g.fillStyle = '#fff'; g.font = '700 12px sans-serif'; g.fillText('OFF', x + 72, 418); g.fillText('ON', x + sw - 72, 418);
       } else {
-        // four molded case feeder breakers per section, all spare
-        for (let k = 0; k < 4; k++) {
-          const y = 70 + k * 108, n = (i - 2) * 4 + k + 1;
-          g.fillStyle = '#353b40'; g.fillRect(x + 24, y, sw - 48, 84);
-          g.fillStyle = '#1b1f23'; g.fillRect(x + sw / 2 - 16, y + 18, 32, 48);
-          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 9, y + 22, 18, 20); // handle in OFF
-          g.fillStyle = '#fff6c9'; g.fillRect(x + 30, y + 6, 58, 22); g.fillStyle = '#20262b'; g.font = '700 14px Barlow, sans-serif'; g.fillText('F' + n, x + 59, y + 22);
-          g.fillStyle = '#fff6c9'; g.fillRect(x + sw - 92, y + 56, 62, 22); g.fillStyle = '#20262b'; g.fillText('SPARE', x + sw - 61, y + 72);
+        // six molded case feeder breakers per section, all spare
+        for (let k = 0; k < 6; k++) {
+          const y = 62 + k * 72, n = (i - 2) * 6 + k + 1;
+          g.fillStyle = '#353b40'; g.fillRect(x + 24, y, sw - 48, 62);
+          g.fillStyle = '#1b1f23'; g.fillRect(x + sw / 2 - 14, y + 10, 28, 42);
+          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 8, y + 13, 16, 17); // handle in OFF
+          g.fillStyle = '#fff6c9'; g.fillRect(x + 30, y + 5, 54, 20); g.fillStyle = '#20262b'; g.font = '700 14px Barlow, sans-serif'; g.fillText('F' + n, x + 57, y + 20);
+          g.fillStyle = '#fff6c9'; g.fillRect(x + sw - 90, y + 37, 60, 20); g.fillStyle = '#20262b'; g.fillText('SPARE', x + sw - 60, y + 52);
         }
       }
       // door handle

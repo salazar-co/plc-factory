@@ -89,7 +89,7 @@
   const AWG_IDS = ['14', '12', '10', '8', '6', '4', '3', '2', '1']; // (Object.keys would put '1' first)
   const egcOf = a => a <= 15 ? '14' : a <= 20 ? '12' : a <= 60 ? '10' : '8';
   const brkPrice = a => 420 + a * 4.5;
-  const SPACES = 12;
+  const SPACES = 18; // MSB-1's feeder spaces (FACTORY.MSB.feeders): 6 in each of its three feeder sections (18 since Part 6f: nine machines and the utilities need 13)
   const stdUp = (sizes, a) => sizes.find(s => s >= a - 1e-9);
   const stdDown = a => { let b = BRK[0]; for (const s of BRK) if (s <= a + 1e-9) b = s; return b; };
 

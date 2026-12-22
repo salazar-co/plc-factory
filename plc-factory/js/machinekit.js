@@ -91,7 +91,12 @@
     // (step 6 Part 6e) the accumulation table between two machines: fixed on its frame from 1.20 m to 3.80 m
     accum: { name: 'Inline accumulation table, small', short: 'Small table', price: 26000, x: 1.2, min: 1.2, max: 1.2, point: 'table', fixed: true,
       does: 'A wide slat-chain table between the infeed belt and the outfeed belt, from 1.20 m to 3.80 m. While the outfeed backs up, bottles spread across it in a crowd; side guides funnel them back into single file at the discharge. It holds 40 bottles of 1 L or 60 of 500 mL, and a bottle takes about 4 s to cross it. It fills from the discharge back, so an eye over the table sees the crowd reach it at a certain count.',
-      comes: ['Table drive M2 (TABLE, output Pt01)', 'Side guides and the discharge funnel'] }
+      comes: ['Table drive M2 (TABLE, output Pt01)', 'Side guides and the discharge funnel'] },
+    // (step 6 Part 6f) the checkweigher: its weigh belt is fixed on the frame from 1.60 m to 1.90 m; you place the weigh eye
+    // and the pusher (the sorter: two pushers)
+    checkw: { name: 'Checkweigher with a locked reject bin', short: 'Checkweigher', price: 24000, x: 1.6, min: 1.6, max: 1.6, point: 'weigh belt', fixed: true,
+      does: 'A weigh belt on a load cell from 1.60 m to 1.90 m. The infeed spaces the bottles at least 30 cm apart, so only one is ever on the weigh belt; a bottle still sliding on weighs only part of its weight, and the scale settles in about 0.1 s. An encoder on the belt pulses every 5 cm. The pusher you mount pushes a bottle within 6 cm of it into the locked reject bin under it.',
+      comes: ['Weigh belt load cell and transmitter (WEIGHT, 4-20 mA, Ch00)', 'Recipe selector on the HMI (SIZE_1L)', 'Belt encoder (ENC_PULSE, input Pt04)', 'Locked reject bin with its confirmation eye (PE_CONFIRM, Pt05), full eye (BIN_FULL, Pt06) and door switch (BIN_LOCKED, Pt08)', 'Air pressure switch on the pusher\'s supply (AIR_OK, Pt09)'] }
   };
   // The jobs (tags) of the machine maker's program that a device you place does. dev: what kind of device can do it.
   // what: the product the sensor looks at there. need: without it the machine can't do its job.
@@ -120,6 +125,10 @@
       missing: 'the program never knows a bottle is under the valve, so it never fills.' },
     { tag: 'PE_CAP', dev: 'sense', what: 'full', on: 'a bottle is in place under the chuck', where: 'so a bottle stops centred under the chuck', need: true,
       missing: 'the program never knows a bottle is under the chuck, so it never caps.' }],
+    checkw: [{ tag: 'PE_WEIGH', dev: 'sense', what: 'full', on: 'a bottle is on the weigh belt in front of it', where: 'over the weigh belt, so the bottle is all the way on it and the scale has settled when the program weighs it, 0.1 s later', need: true,
+      missing: 'the program never knows a bottle is on the weigh belt, so it never weighs one and nothing is rejected.' },
+    { tag: 'REJECT', dev: 'pusher', on: 'pushes a bad bottle into the reject bin', where: 'past the weigh belt, within 75 cm of the weigh eye (16 encoder pulses)', need: true,
+      missing: 'the REJECT output has no pusher on it, so bad bottles stay on the belt.' }],
     accum: [{ tag: 'PE_FULL', dev: 'sense', what: 'full', on: 'the crowd of bottles on the table has reached it', where: 'over the table, at the count where the machine before should stop', need: true,
       missing: 'the program never knows the table is full, so READY stays on and the machine before keeps pushing bottles into a full table.' },
     { tag: 'PE_LOW', dev: 'sense', what: 'full', on: 'bottles stand on the table near its discharge', where: 'over the table, near the discharge', need: false,
@@ -131,7 +140,8 @@
     capper: [['pe_clear', 'PE_CAP', 2.545]], blabeler: [['camera', 'CAMERA', 2.0], ['pusher', 'REJECT', 3.0]],
     casepacker: [['gate', 'GATE', 1.545], ['pe_clear', 'PE_COUNT', 1.7], ['pe_clear', 'ZONE_FULL', 2.48]], palletizer: [['pe_clear', 'PE_PICK', 4.6]],
     fillcap: [['pe_clear', 'PE_FILL', 1.645], ['pe_clear', 'PE_CAP', 3.345]],
-    accum: [['pe_clear', 'PE_FULL', 1.5], ['pe_clear', 'PE_LOW', 3.6]]
+    accum: [['pe_clear', 'PE_FULL', 1.5], ['pe_clear', 'PE_LOW', 3.6]],
+    checkw: [['pe_clear', 'PE_WEIGH', 1.72], ['pusher', 'REJECT', 2.2]]
   };
   // (Part 6d) the monoblock: which head a job works at (the chuck for PE_CAP), and that head's point on a build
   const headX = (b, job) => (b.type === 'fillcap' && job === 'PE_CAP' ? b.head.x2 : b.head.x);
@@ -161,6 +171,15 @@
   };
   MODELS.accum = [Object.assign({ id: 'std', n: 1 }, HEADS.accum), Object.assign({}, HEADS.accum, { id: 'large', n: 1, name: 'Inline accumulation table, large', short: 'Large table', price: 41000,
     does: HEADS.accum.does.replace('40 bottles of 1 L or 60 of 500 mL', '100 bottles of 1 L or 150 of 500 mL').replace('A wide slat-chain table', 'A wider slat-chain table') })];
+  // (Part 6f) the checkweigher, and the same machine as a two-way sorter: a second pusher takes the overweight bottles into
+  // the rework bin, so pusher 1 only takes the underweight ones
+  MODELS.checkw = [Object.assign({ id: 'std', n: 1 }, HEADS.checkw), Object.assign({}, HEADS.checkw, { id: 'sort', n: 2, name: 'Checkweigher with a two-way sorter', short: 'Two-way sorter', price: 31000,
+    does: HEADS.checkw.does.replace('The pusher you mount pushes a bottle within 6 cm of it into the locked reject bin under it.', 'Pusher 1 pushes the underweight bottles into the locked reject bin; pusher 2 pushes the overweight ones into the rework bin beside it (they are safe to drink, but give drink away: QA decides). Each pushes a bottle within 6 cm of it.'),
+    comes: HEADS.checkw.comes.map(x => x.replace('Locked reject bin', 'Locked reject and rework bins').replace('full eye (BIN_FULL, Pt06)', 'full eyes (BIN_FULL, Pt06)')),
+    jobs: [JOBS.checkw[0], Object.assign({}, JOBS.checkw[1], { on: 'pushes an underweight bottle into the reject bin' }),
+      { tag: 'REJECT2', dev: 'pusher', on: 'pushes an overweight bottle into the rework bin', where: 'past the weigh belt, within 75 cm of the weigh eye and at least 20 cm from pusher 1', need: true,
+        missing: 'the REJECT2 output has no pusher on it, so the overweight bottles stay on the belt.' }],
+    maker: [['pe_clear', 'PE_WEIGH', 1.72], ['pusher', 'REJECT', 2.2], ['pusher', 'REJECT2', 2.5]] })];
   for (const t of TYPES) if (!MODELS[t]) MODELS[t] = [Object.assign({ id: 'std', n: 1 }, HEADS[t])];
   const modelOf = (type, id) => (MODELS[type] || []).find(h => h.id === id) || (MODELS[type] || [])[0] || null;
   // the head of a build (its model, with its catalog data)
@@ -181,7 +200,8 @@
       missing: 'nothing counts the bottles out, so the exit pin stays down after the first ones and the next bottles run straight through.' }];
   }
   const isInline = b => !!(headOf(b) || {}).inline;
-  const jobsOf = b => { const H = headOf(b); return H && H.inline ? inlineJobs(b.type, H.n) : (JOBS[b && b.type] || []); };
+  const jobsFor = (H, type) => (H && H.inline ? inlineJobs(type, H.n) : (H && H.jobs) || JOBS[type] || []);
+  const jobsOf = b => jobsFor(headOf(b), b && b.type);
   // The machine maker's drawing for an inline head at x: the gate 6 cm behind the last bottle, the count eye 15.5 cm
   // after it, the zone eye over the last valve, the out eye 15 cm past the exit pin
   function inlineMaker(n, x) {
@@ -203,7 +223,7 @@
   }
   function makerBuild(type, m) {
     const b = startBuild(type, m); if (!b) return null;
-    const H = headOf(b), list = H.inline ? inlineMaker(H.n, H.x) : MAKER[type];
+    const H = headOf(b), list = H.inline ? inlineMaker(H.n, H.x) : H.maker || MAKER[type];
     b.dev = list.map(([kind, job, x], i) => ({ id: i + 1, kind, job, x, h: DEVS[kind].sense ? H0 : 0 }));
     return b;
   }
@@ -213,7 +233,7 @@
     if (b && b.type && type && b.type !== type) return null; // a build for another machine
     type = (b && HEADS[b.type] ? b.type : null) || type;
     if (!HEADS[type]) return null;
-    const H = modelOf(type, b && b.head && b.head.m), jobs = H.inline ? inlineJobs(type, H.n) : JOBS[type];
+    const H = modelOf(type, b && b.head && b.head.m), jobs = jobsFor(H, type);
     const num = v => (typeof v === 'number' ? v : NaN); // anything else in a save is missing
     const hx = b && b.head ? num(b.head.x) : NaN;
     const out = { v: 1, type, head: { x: r3(clamp(hx, H.min, H.max, H.x)) }, dev: [] };
@@ -271,7 +291,7 @@
       state(s, d) {
         const K = DEVS[d.kind];
         if (d.kind === 'gate') return !!s.out[2];
-        if (d.kind === 'pusher') return (s.pusher || 0) > 0.05;
+        if (d.kind === 'pusher') return ((d.job === 'REJECT2' ? s.pusher2 : s.pusher) || 0) > 0.05;
         if (d.kind === 'camera') { const a = s.lx(d.x); return s.line.items.some(b => b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - a) <= 0.03); }
         const raw = rawSees(s, d), lag = K.resp || 0;
         if (!lag) return raw;
@@ -358,6 +378,28 @@
     }
     return { ok: null, text: '' };
   }
+  // (Part 6f) the checkweigher's weigh eye: where the bottle is when the program weighs it, 0.1 s after the eye sees its
+  // front edge (plus the eye's lag). It must be all the way on the weigh belt, and have been for a moment (the scale settles).
+  function weighNote(d) {
+    const CW = BT().CW, c = d.x - 0.055 + (DEVS[d.kind].resp || 0) * V + CW.SETTLE / 1000 * V, back = c - 0.045, front = c + 0.045;
+    const on = back - CW.W0, off = CW.W1 - front;
+    if (on < 0.015) return { ok: false, text: `When the program weighs a bottle (0.1 s after this eye sees it), ${on < 0 ? `its back edge is still ${cm(on)} short of the weigh belt: it weighs only part of its weight` : 'it has only just got all the way onto the weigh belt: the scale has not settled'}. Move the eye further on.` };
+    if (off < -0.015) return { ok: false, text: `When the program weighs a bottle (0.1 s after this eye sees it), its front edge is already ${cm(off)} past the end of the weigh belt (${fmtM(CW.W1)}): it weighs only part of its weight. Move the eye back.` };
+    const tight = on < 0.03 || off < 0;
+    return { ok: tight ? null : true, text: `When the program weighs a bottle (0.1 s after this eye sees it), it is all on the weigh belt: its back edge ${cm(on)} past the start, its front edge ${off >= 0 ? cm(off) + ' short of the end' : 'just at the end'}.${tight ? ' That is close: the reading may be a little light.' : ''}` };
+  }
+  // and a pusher: how many encoder pulses after the weighing the program pushes, and that it is past the weigh belt
+  function pushNote(b, d) {
+    const CW = BT().CW, e = b.dev.find(x => x.job === 'PE_WEIGH'), reg = d.job === 'REJECT2' ? 'TRACK2' : 'TRACK';
+    if (d.x < CW.W1 + 0.05) return { ok: false, text: `It is over the weigh belt (that runs to ${fmtM(CW.W1)}): a pusher there knocks the bottles while they are weighed. Mount it past ${fmtM(CW.W1 + 0.05)}.` };
+    if (!e) return { ok: null, text: 'Put the weigh eye on first: the program counts encoder pulses from the weighing to the pusher.' };
+    const n = (d.x - hitMid(e)) / ENC, k = Math.round(n);
+    if (n < 0.5) return { ok: false, text: 'It is too close after the weigh eye: a bottle reaches it before it has been weighed.' };
+    if (k > 15) return { ok: false, text: `It is ${k} encoder pulses after the weighing; the shift register only holds 16 bits (it can push at most 15 pulses, 75 cm, on).` };
+    const o = b.dev.find(x => x.id !== d.id && (x.job === 'REJECT' || x.job === 'REJECT2'));
+    if (o && Math.abs(o.x - d.x) < 0.2) return { ok: false, text: `It is only ${cm(o.x - d.x)} from the other pusher: their two bins need 20 cm.` };
+    return { ok: true, text: `${k} encoder pulses (${k * 5} cm) after the weighing: the program pushes when the bad bit reaches ${reg}.${k}, with the bottle within 4.5 cm of the pusher.` };
+  }
   function measure(build, f) {
     const b = normBuild(build), T = b.type, H = headOf(b), out = {}, sizes = sizesOf(f), JB = jobsOf(b);
     const by = tag => b.dev.find(d => d.job === tag);
@@ -396,7 +438,9 @@
         // (Part 6e) the count the crowd reaches it at, for each bottle size the job makes
         const r = sizes.map(sz => fullAt(b, d.x, sz)), bad = r.find(x => x.ok === false), soft = r.find(x => x.ok === null);
         out[d.id] = bad ? { ok: false, text: bad.text.replace(/^./, c => c.toUpperCase()) } : soft ? { ok: null, text: soft.text } : { ok: true, text: `READY goes off at about ${r.map(x => `${x.n} of ${x.C} bottles (${SZ[x.sz]})`).join(', ')}. The program waits 1 s before it turns READY off.` };
-      } else if (T === 'accum' && d.job === 'PE_LOW') {
+      } else if (T === 'checkw' && d.job === 'PE_WEIGH') out[d.id] = weighNote(d);
+      else if (T === 'checkw' && (d.job === 'REJECT' || d.job === 'REJECT2')) out[d.id] = pushNote(b, d);
+      else if (T === 'accum' && d.job === 'PE_LOW') {
         const TB = BT().TBL; out[d.id] = { ok: d.x >= TB.IN && d.x <= TB.OUT ? null : false, text: d.x >= TB.IN && d.x <= TB.OUT ? 'Over the table: OFF once the crowd no longer reaches it.' : 'Off the table: it sees bottles going past, not the table.' };
       } else out[d.id] = { ok: null, text: '' };
       // what the sensor can see at its job (only a datasheet note: the test is the judge)
@@ -414,9 +458,19 @@
     const cam = b.dev.find(d => d.job === 'CAMERA'), pu = b.dev.find(d => d.job === 'REJECT');
     return cam && pu ? Math.max(1, Math.min(15, Math.round((pu.x - cam.x) / PITCH))) : 4;
   }
+  // (Part 6f) the checkweigher: a bad bottle's centre is 4.5 to 8.5 cm past the weigh eye (plus the eye's lag) when the
+  // pusher hits it with the bad bit in TRACK.0, and 5 cm further for each encoder pulse after that. The program pushes at
+  // the bit that puts the pusher nearest the middle of that.
+  const CW_HIT = [0.045, 0.085], ENC = 0.05;
+  const hitMid = e => e.x + (DEVS[e.kind].resp || 0) * V + (CW_HIT[0] + CW_HIT[1]) / 2;
+  function weighBit(b, job) {
+    const e = b.dev.find(d => d.job === 'PE_WEIGH'), pu = b.dev.find(d => d.job === job);
+    if (!e || !pu) return job === 'REJECT2' ? 15 : 8;
+    return Math.max(1, Math.min(15, Math.round((pu.x - hitMid(e)) / ENC)));
+  }
   function vendorProgram(build) {
     const b = normBuild(build); if (!b) return null;
-    return BT().program(b.type, b.type === 'blabeler' ? { bit: rejectBit(b) } : { n: headOf(b).n });
+    return BT().program(b.type, b.type === 'blabeler' ? { bit: rejectBit(b) } : b.type === 'checkw' ? { n: headOf(b).n, bit: weighBit(b, 'REJECT'), bit2: weighBit(b, 'REJECT2') } : { n: headOf(b).n });
   }
   // The I/O map: the stand-in's addresses, with what is really there on your build
   function ioFor(build) {
@@ -450,6 +504,8 @@
     // (Part 6e) full, capped bottles 1 m apart (48 a minute), from a machine before that stops while READY is off
     accum: [1.0, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true }), true],
     blabeler: [0.3, sz => n => bottle(sz, { fill: n % 5 === 0 ? Math.round(sz * 0.7) : sz, capped: true, capTight: true })],
+    // (Part 6f) every 7th bottle underfilled, every 11th overfilled, the rest a little either side of the size
+    checkw: [0.5, sz => n => bottle(sz, { fill: n % 7 === 3 ? Math.round(sz * 0.94) : n % 11 === 6 ? Math.round(sz * 1.075) : sz + ((n * 37) % 21 - 10) * sz / 1000, capped: true, capTight: true })],
     casepacker: [0.25, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true, label: 'good' })],
     palletizer: [1.3, sz => () => ({ kind: 'case', L: 0.5, n: 6, good: true, size: sz })]
   };
@@ -459,7 +515,8 @@
     line.size = size;
     const s = line.stations[0];
     s.dsHold = false; s.bench = line; s.build = runtime(b); s.outItems = [];
-    if (T === 'filler' || T === 'fillcap') s.sizeSel = size;
+    if (T === 'filler' || T === 'fillcap' || T === 'checkw') s.sizeSel = size;
+    if (T === 'checkw') s.holdOnBad = true; // (Part 6f) the next machine stops once with a bad bottle on its way to the pusher
     const mv = line.move.bind(line); let acc = 0, n = 0;
     line.move = dt => {
       // the infeed: the next product once the belt has moved a pitch and the infeed is clear
@@ -520,6 +577,17 @@
           [o.length >= 30 && ord, `${o.length} bottles came out, in order`, o.length < 30 ? `Only ${o.length} bottles came out.` : 'The bottles came out in the wrong order.'],
           [s.tq.length <= 8, `The table emptied to ${s.tq.length} bottles once the next machine ran again`, `${s.tq.length} bottles are still on the table 40 s after the next machine started again.`]]; },
       count: s => outB(s).length },
+    // (Part 6f) the checkweigher: the next machine stops for 4 s with a bad bottle on its way to the pusher; every bad bottle
+    // goes into its bin and no good one does; at 38 s the pusher's valve sticks, and the belt must stop after the miss
+    checkw: { seconds: 48, script: start.concat([{ t: 38, prop: { stuck: true } }]), unit: 'bottles', holds: [[12, 24]],
+      checks: s => { const n = s.weighed, srt = BT().DEFS.checkw.sorter(s), pre = s.missT === null || s.missT >= 38;
+        return [[n >= 30, `${n} bottles weighed`, `Only ${n} bottles were weighed in 48 s.`],
+          [s.holdT !== null, 'The next machine stopped for 4 s with a bad bottle on its way to the pusher', 'The next machine never stopped with a bad bottle between the scale and the pusher.'],
+          [n ? pre : null, srt ? 'Every bad bottle went into a bin' : 'Every bad bottle was pushed into the bin', 'A bad bottle got past the pusher before it stuck.', 'No bottles to check'],
+          [n ? s.rejGood === 0 : null, 'No good bottle rejected', `${s.rejGood} good bottle${s.rejGood > 1 ? 's were' : ' was'} pushed into the bin.`, 'No bottles to check'],
+          srt ? [n ? s.wrongBin === 0 : null, 'Underweight bottles in the reject bin, overweight ones in the rework bin', `${s.wrongBin} bottle${s.wrongBin > 1 ? 's' : ''} went into the wrong bin.`, 'No bottles to check'] : null,
+          [s.missT !== null ? !!s.stopAfterMiss : null, 'With the pusher stuck, the belt stopped after the missed reject', 'The pusher stuck at 38 s and the belt kept running: nothing proved the push.', 'No bad bottle reached the stuck pusher']].filter(Boolean); },
+      count: s => s.weighed, outs: s => s.weighed },
     palletizer: { seconds: 100, script: start, unit: 'bottles',
       checks: s => { const st = s.line.stats; return [[st.pallets >= 1, `${st.pallets} full pallet${st.pallets === 1 ? '' : 's'} sent out`, 'No full pallet was sent out in 100 s.'], [st.dropped === 0, 'No cases on the floor', `${st.dropped} cases ended up on the floor.`]]; },
       count: s => s.line.stats.onPallet * 6, outs: s => s.line.stats.onPallet, per: 6 }
@@ -610,7 +678,7 @@
     }
     let o = 0; for (let k = 0; k < 16; k++) if (plc.O[k]) o |= 1 << k;
     let d = 0; s.build.dev.forEach((x, k) => { if (s.build.state(s, x)) d |= 1 << k; });
-    return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0, tq: s.tq ? s.tq.length : 0 };
+    return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, p2: Math.round((s.pusher2 || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0, tq: s.tq ? s.tq.length : 0 };
   }
   // Why it failed, in plain words: missing jobs, sensors that never saw the product or switched twice per product,
   // and what the head and the devices' positions did
@@ -657,6 +725,7 @@
     }
     if (T === 'palletizer') { const d = b.dev.find(x => x.job === 'PE_PICK'); if (d && d.x > 4.88) add('PE_PICK is past where the cases stop at the end of the belt (4.90 m): it never sees one.'); }
     if (T === 'accum') { const d = b.dev.find(x => x.job === 'PE_FULL'); if (d) { const r = fullAt(b, d.x, size); if (r.text && r.ok === false) add('PE_FULL: ' + r.text); } }
+    if (T === 'checkw') for (const d of b.dev) { const r = d.job === 'PE_WEIGH' ? weighNote(d) : d.job === 'REJECT' || d.job === 'REJECT2' ? pushNote(b, d) : null; if (r && r.ok === false) add(`${d.job}: ${r.text}`); }
     // what the machine itself reported
     const ev = []; for (const m of s.events || []) { const t = typeof m === 'string' ? m : m && m.text; if (t && !ev.includes(t)) ev.push(t); }
     ev.slice(0, 2).forEach(t => add('The machine: ' + t));
@@ -710,7 +779,7 @@
   }
 
   const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, fullAt, H0, X0, X1, HMIN, HMAX, SZ,
-    MODELS, IP, PIN, modelOf, headOf, jobsOf, inlineJobs, inlineMaker, valveAt, pinAt, inlineNote,
+    MODELS, IP, PIN, modelOf, headOf, jobsOf, weighBit, weighNote, pushNote, inlineJobs, inlineMaker, valveAt, pinAt, inlineNote,
     startBuild, makerBuild, normBuild, keyOf, runtime, seesItem, verdict, sizesOf, stopAt, queue, measure, rejectBit, vendorProgram, ioFor,
     price, money, cm, fmtM, bench, benchRun, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };
   if (root.PLCF) root.PLCF.MK = MK;

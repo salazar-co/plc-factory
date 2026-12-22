@@ -10,6 +10,7 @@
  *   I:1.n   REAL tag: the scaled value (°C, kg, %...) that the program works out from IR:n with a CPT
  *   O:1.n   REAL alias tag of Local:4:O.Ch{nn}.Data, % (5069-OF4, scaled 0-100 % in its configuration)
  *   B3:0/n  BOOL tags            B3:1  DINT TRACK (shift register), B3:1/n = TRACK.n
+ *   B3:2    DINT TRACK2 (a second shift register, step 6 Part 6f: the two-way sorter), B3:2/n = TRACK2.n
  *   T4:n    TIMER TMRn (.PRE .ACC in ms, .EN .TT .DN)       C5:n  COUNTER CTRn (.PRE .ACC .CU .CD .DN)
  *   N7:n    DINT tags Nn          F8:n  REAL tags Fn
  * js/logix.js turns any text that still has an internal id in it into tags and Logix addresses.
@@ -72,10 +73,10 @@
     return { 1: 'I:0/' + n, 2: 'O:0/' + n, 3: 'IR:' + n, 4: 'O:1.' + n }[m[1]] || '';
   }
   function typeOf(id) {
-    if (/^(I:0\/|O:0\/|B3:0\/|B3:1\/)\d+$/.test(id) || /^(T4|C5):\d+\/\w+$/.test(id)) return 'BOOL';
+    if (/^(I:0\/|O:0\/|B3:0\/|B3:[12]\/)\d+$/.test(id) || /^(T4|C5):\d+\/\w+$/.test(id)) return 'BOOL';
     if (/^T4:\d+$/.test(id)) return 'TIMER';
     if (/^C5:\d+$/.test(id)) return 'COUNTER';
-    if (/^(N7:\d+|B3:1|(T4|C5):\d+\.(ACC|PRE))$/.test(id)) return 'DINT';
+    if (/^(N7:\d+|B3:[12]|(T4|C5):\d+\.(ACC|PRE))$/.test(id)) return 'DINT';
     if (/^(IR:\d+|I:1\.\d+|O:1\.\d+|F8:\d+)$/.test(id)) return 'REAL';
     if (isDrvBit(id)) return 'BOOL';
     if (isDrvWord(id)) return 'INT';
@@ -108,6 +109,7 @@
     for (let i = 0; i < NUM_N; i++) spare('N7:' + i, 'N' + i, 'DINT', 'Spare DINT tag (whole numbers)');
     for (let i = 0; i < NUM_F; i++) spare('F8:' + i, 'F' + i, 'REAL', 'Spare REAL tag (decimal numbers)');
     if (Object.keys(io).some(k => /^B3:1/.test(k))) T['B3:1'] = { tag: 'TRACK', desc: 'Shift register: one bit per product position (TRACK.0 to TRACK.15)', type: 'DINT' };
+    if (Object.keys(io).some(k => /^B3:2/.test(k))) T['B3:2'] = { tag: 'TRACK2', desc: 'Second shift register: one bit per product position (TRACK2.0 to TRACK2.15)', type: 'DINT' };
     for (const id in user) {
       const u = user[id];
       if (!u || !u.tag || !T[id] || !T[id].spare) continue; // only spare tags can be made into your own
@@ -124,7 +126,7 @@
     if (T[a]) return T[a].tag;
     let m;
     if ((m = /^(T4|C5):(\d+)[/.](\w+)$/.exec(a))) { const b = m[1] + ':' + m[2]; return (T[b] ? T[b].tag : (m[1] === 'T4' ? 'TMR' : 'CTR') + m[2]) + '.' + m[3]; }
-    if ((m = /^B3:1\/(\d+)$/.exec(a))) return (T['B3:1'] ? T['B3:1'].tag : 'TRACK') + '.' + m[1];
+    if ((m = /^B3:([12])\/(\d+)$/.exec(a))) { const r = 'B3:' + m[1]; return (T[r] ? T[r].tag : m[1] === '1' ? 'TRACK' : 'TRACK2') + '.' + m[2]; }
     if ((m = /^B3:0\/(\d+)$/.exec(a))) return 'B' + m[1];
     if ((m = /^N7:(\d+)$/.exec(a))) return 'N' + m[1];
     if ((m = /^F8:(\d+)$/.exec(a))) return 'F' + m[1];
@@ -144,7 +146,7 @@
     const base = N[m[1]], mem = m[2]; if (!base) return '';
     if (/^T4:\d+$/.test(base)) return ['DN', 'TT', 'EN'].includes(mem) ? base + '/' + mem : ['ACC', 'PRE'].includes(mem) ? base + '.' + mem : '';
     if (/^C5:\d+$/.test(base)) return ['DN', 'CU', 'CD'].includes(mem) ? base + '/' + mem : ['ACC', 'PRE'].includes(mem) ? base + '.' + mem : '';
-    if (base === 'B3:1' && /^\d+$/.test(mem) && +mem < 16) return 'B3:1/' + (+mem);
+    if ((base === 'B3:1' || base === 'B3:2') && /^\d+$/.test(mem) && +mem < 16) return base + '/' + (+mem);
     return '';
   }
   const TAG_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
@@ -189,9 +191,9 @@
     for (let i = 0; i < NUM_N; i++) { WORD_ADDRS.push('N7:' + i); DEST_ADDRS.push('N7:' + i); GSV_ADDRS.push('N7:' + i); }
     for (let i = 0; i < NUM_F; i++) { WORD_ADDRS.push('F8:' + i); DEST_ADDRS.push('F8:' + i); }
     // Machines that track product have a shift register, the DINT TRACK (bits TRACK.0 to TRACK.15)
-    if (TAGS['B3:1']) {
-      SHIFT_ADDRS.push('B3:1');
-      for (let i = 0; i < 16; i++) { const a = 'B3:1/' + i; CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); }
+    for (const r of ['B3:1', 'B3:2']) if (TAGS[r]) {
+      SHIFT_ADDRS.push(r);
+      for (let i = 0; i < 16; i++) { const a = r + '/' + i; CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); }
     }
   }
 
@@ -248,7 +250,7 @@
 
   // ---------- CPT expressions ----------
   // Stored with internal ids, e.g. "(IR:0 - 4.0) * 150.0 / 16.0 + 0.0"; shown and typed with tag names.
-  const ID_TOKEN = /^(IR:\d+|I:1\.\d+|O:1\.\d+|N7:\d+|F8:\d+|(?:T4|C5):\d+\.(?:ACC|PRE)|B3:1|VFD\d:[IO]\.(?:FreqCommand|OutputFreq))/;
+  const ID_TOKEN = /^(IR:\d+|I:1\.\d+|O:1\.\d+|N7:\d+|F8:\d+|(?:T4|C5):\d+\.(?:ACC|PRE)|B3:[12]|VFD\d:[IO]\.(?:FreqCommand|OutputFreq))/;
   const NUM_TOKEN = /^(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/;
   const NAME_TOKEN = /^(?:Local:\d:[IO]\.(?:Pt|Ch)\d+(?:\.Data)?|VFD\d:[IO]\.\w+|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)?)/;
   function tokens(s, byName, db) {
@@ -344,7 +346,7 @@
       if (o.op === 'CPT') { const c = compileExpr(o.expr); if (c.ids) c.ids.forEach(add); }
     }
     const base = new Set();
-    for (const a of S) { base.add(a); const m = /^((?:T4|C5):\d+)[/.]\w+$/.exec(a); if (m) base.add(m[1]); if (/^B3:1\//.test(a)) base.add('B3:1'); }
+    for (const a of S) { base.add(a); const m = /^((?:T4|C5):\d+)[/.]\w+$/.exec(a); if (m) base.add(m[1]); const r = /^(B3:[12])\//.exec(a); if (r) base.add(r[1]); }
     return base;
   }
   // The first spare tag of this type that nothing uses, for "New tag"
@@ -372,7 +374,7 @@
       this.AI = new Array(8).fill(0);  // the scaled REAL tags (I:1.n) the program writes
       this.O = new Array(16).fill(false);
       this.B = new Array(NUM_B).fill(false);
-      this.R = new Array(16).fill(false); this.bslPrev = {}; this.AO = new Array(8).fill(0); this.pidI = {};
+      this.R = new Array(16).fill(false); this.R2 = new Array(16).fill(false); this.bslPrev = {}; this.AO = new Array(8).fill(0); this.pidI = {};
       this.N = new Array(NUM_N).fill(0); this.F = new Array(NUM_F).fill(0);
       this.DO = {}; this.DI = {}; // (Part 5d) the drives' output and input tags: { VFD1: { Start, Stop, ClearFaults, FreqCommand } }, { VFD1: { Ready, ... } }
       this.HP = {}; this.HC = {}; // (Part 6b) the handshake it produces { Filler_HS: { ready } } and the one it consumes { Capper_HS: { ready, run, faulted } }
@@ -416,7 +418,7 @@
       if ((m = /^F8:(\d+)$/.exec(addr))) return this.F[+m[1]] || 0;
       if ((m = /^T4:(\d+)\.(ACC|PRE)$/.exec(addr))) { const t = this.T[+m[1]]; return t ? (m[2] === 'ACC' ? Math.round(t.acc) : t.pre) : 0; }
       if ((m = /^C5:(\d+)\.(ACC|PRE)$/.exec(addr))) { const c = this.C[+m[1]]; return c ? (m[2] === 'ACC' ? c.acc : c.pre) : 0; }
-      if (addr === 'B3:1') { let v = 0; for (let i = 0; i < 16; i++) if (this.R[i]) v |= 1 << i; return v; }
+      if (addr === 'B3:1' || addr === 'B3:2') { const R = addr === 'B3:1' ? this.R : this.R2; let v = 0; for (let i = 0; i < 16; i++) if (R[i]) v |= 1 << i; return v; }
       if ((m = DRV_RE.exec(addr))) { const d = (m[2] === 'O' ? this.DO : this.DI)[m[1]]; return d ? (+d[m[3]] || 0) : 0; }
       return 0;
     }
@@ -449,7 +451,7 @@
       if ((m = /^I:0\/(\d+)$/.exec(addr))) return this.I[+m[1]];
       if ((m = /^O:0\/(\d+)$/.exec(addr))) return this.O[+m[1]];
       if ((m = /^B3:0\/(\d+)$/.exec(addr))) return this.B[+m[1]];
-      if ((m = /^B3:1\/(\d+)$/.exec(addr))) return this.R[+m[1]];
+      if ((m = /^B3:([12])\/(\d+)$/.exec(addr))) return (m[1] === '1' ? this.R : this.R2)[+m[2]];
       if ((m = /^T4:(\d+)\/(EN|TT|DN)$/.exec(addr))) { const t = this.T[+m[1]]; return t ? t[m[2].toLowerCase()] : false; }
       if ((m = /^C5:(\d+)\/(CU|CD|DN)$/.exec(addr))) { const c = this.C[+m[1]]; return c ? c[m[2].toLowerCase()] : false; }
       if ((m = DRV_RE.exec(addr))) { const d = (m[2] === 'O' ? this.DO : this.DI)[m[1]]; return !!(d && d[m[3]]); }
@@ -466,7 +468,7 @@
       let m;
       if ((m = /^O:0\/(\d+)$/.exec(addr))) this.O[+m[1]] = v;
       else if ((m = /^B3:0\/(\d+)$/.exec(addr))) this.B[+m[1]] = v;
-      else if ((m = /^B3:1\/(\d+)$/.exec(addr))) this.R[+m[1]] = v;
+      else if ((m = /^B3:([12])\/(\d+)$/.exec(addr))) (m[1] === '1' ? this.R : this.R2)[+m[2]] = v;
       else if ((m = DRV_RE.exec(addr)) && m[2] === 'O' && DRV_O_BITS.includes(m[3])) (this.DO[m[1]] = this.DO[m[1]] || {})[m[3]] = !!v;
       else if ((m = HS_RE.exec(addr)) && (m[2] === 'Ready' || m[2] === '0') && !this.HC[m[1]] && !this.fieldH[m[1]]) (this.HP[m[1]] = this.HP[m[1]] || {}).ready = !!v;
     }
@@ -596,7 +598,7 @@
         case 'BSL': {
           // On each false->true of the rung: every bit moves up one (bit 0 -> 1 ...), the source bit goes into bit 0
           const was = !!this.bslPrev[o.addr]; this.bslPrev[o.addr] = on;
-          if (on && !was && o.addr === 'B3:1') { const n = Math.max(1, Math.min(16, o.pre | 0)); for (let i = n - 1; i > 0; i--) this.R[i] = this.R[i - 1]; this.R[0] = !!this.read(o.src); }
+          if (on && !was && (o.addr === 'B3:1' || o.addr === 'B3:2')) { const R = o.addr === 'B3:1' ? this.R : this.R2, n = Math.max(1, Math.min(16, o.pre | 0)); for (let i = n - 1; i > 0; i--) R[i] = R[i - 1]; R[0] = !!this.read(o.src); }
           break;
         }
         case 'PID': {

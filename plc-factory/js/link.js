@@ -45,7 +45,7 @@
   // machine that produces it; its data type: the UDT HANDSHAKE (ConnectionStatus : CONNECTION_STATUS first, then
   // Ready : BOOL) or a plain DINT (bit 0 is Ready, and nothing says whether the data is fresh)
   const VIAS = ['cable', 'net'];
-  const HS_NAME = { rinser: 'Rinser_HS', filler: 'Filler_HS', capper: 'Capper_HS', blabeler: 'Labeler_HS', casepacker: 'CasePacker_HS', palletizer: 'Palletizer_HS', fillcap: 'FillerCapper_HS', accum: 'AccumTable_HS' };
+  const HS_NAME = { rinser: 'Rinser_HS', filler: 'Filler_HS', capper: 'Capper_HS', blabeler: 'Labeler_HS', casepacker: 'CasePacker_HS', palletizer: 'Palletizer_HS', fillcap: 'FillerCapper_HS', accum: 'AccumTable_HS', checkw: 'Checkweigher_HS' };
   const HS_TYPES = {
     hs: { name: 'HANDSHAKE', short: 'HANDSHAKE (UDT)', what: 'a UDT: ConnectionStatus (CONNECTION_STATUS) first, then Ready (BOOL)' },
     dint: { name: 'DINT', short: 'DINT', what: 'a plain DINT: bit 0 is Ready, and nothing else' }

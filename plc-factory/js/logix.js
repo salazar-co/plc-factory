@@ -18,6 +18,7 @@
     wrapper: [[0, 250, '°C']],                  // L1 shrink tunnel
     filler: [[0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g'], [0, 2000, 'g']], // L2 filler scale (an inline filler has one per valve)
     fillcap: [[0, 2000, 'g']],                  // the filler-capper monoblock's scale under its fill valve (step 6 Part 6d)
+    checkw: [[0, 2000, 'g']],                   // the checkweigher's weigh belt load cell (step 6 Part 6f)
     mixer: [[0, 50, 'kg']],                     // L3 mixing bowl load cells
     proofer: [[0, 60, '°C']],                   // L3 proofer air
     oven: [[0, 400, '°C']],                     // L3 oven thermocouple transmitter
@@ -76,7 +77,7 @@
   function withoutScaling(prog) { return prog && prog.rungs ? Object.assign({}, prog, { rungs: prog.rungs.filter(r => !isScaleRung(r)) }) : prog; }
 
   // ---------- Text: internal ids -> tags and Logix addresses ----------
-  const ID_SRC = '(?:I:0\\/\\d+|O:0\\/\\d+|I:1\\.\\d+|O:1\\.\\d+|IR:\\d+|B3:0\\/\\d+|B3:1\\/\\d+|B3:1(?![\\/\\d])|T4:\\d+(?:[\\/.](?:DN|TT|EN|ACC|PRE))?|C5:\\d+(?:[\\/.](?:DN|CU|CD|ACC|PRE))?|N7:\\d+|F8:\\d+)';
+  const ID_SRC = '(?:I:0\\/\\d+|O:0\\/\\d+|I:1\\.\\d+|O:1\\.\\d+|IR:\\d+|B3:0\\/\\d+|B3:[12]\\/\\d+|B3:[12](?![\\/\\d])|T4:\\d+(?:[\\/.](?:DN|TT|EN|ACC|PRE))?|C5:\\d+(?:[\\/.](?:DN|CU|CD|ACC|PRE))?|N7:\\d+|F8:\\d+)';
   const ID_ANY = new RegExp('(?<![\\w:.])' + ID_SRC + '(?![\\w])', 'g');
   const PAREN = new RegExp('([A-Za-z_][A-Za-z0-9_]*)? ?\\((' + ID_SRC + ')\\)', 'g');
   const PAREN_LIST = new RegExp('([A-Za-z_][A-Za-z0-9_]*) \\((' + ID_SRC + '), ', 'g');

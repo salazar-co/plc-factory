@@ -491,8 +491,9 @@
           const rod = new THREE.Group(); g.add(rod); rod.add(at(box(0.16, 0.16, 0.03, mat(0xe0a800, { metalness: 0.3 })), 0, 0, 0));
           const shaft = cyl(0.012, 0.012, 0.6, steel); shaft.rotation.x = Math.PI / 2; rod.add(at(shaft, 0, 0, 0.3));
           g.add(at(box(0.6, 0.4, 0.5, mat(0xc0392b)), x, 0.4, -1.15));
-          this.label(g, 'Reject pusher', d.job ? 'REJECT ' + where + ', bin behind the belt' : 'spare, not wired to a job', x, 1.55, 0.75);
-          out.push({ update: () => rod.position.set(x, BT + 0.105, 0.5 - (cell.pusher || 0) * 0.6) });
+          const two = d.job === 'REJECT2'; // (Part 6f) the sorter's second pusher has its own valve and the rework bin
+          this.label(g, two ? 'Rework pusher' : 'Reject pusher', d.job ? d.job + ' ' + where + (two ? ', rework bin behind the belt' : ', bin behind the belt') : 'spare, not wired to a job', x, 1.55, 0.75);
+          out.push({ update: () => rod.position.set(x, BT + 0.105, 0.5 - ((two ? cell.pusher2 : cell.pusher) || 0) * 0.6) });
         } else if (d.kind === 'camera') {
           const cy = BT + 0.63;
           g.add(at(box(0.04, cy + 0.06 - 0.77, 0.04, steel), x, (cy + 0.06 + 0.77) / 2, 0.55)); g.add(at(box(0.04, 0.04, 0.55, steel), x, cy + 0.06, 0.29));
@@ -1391,6 +1392,46 @@
         if (!BLD) eyes.push(pe(1.5, 'I:0/2', 'PE_FULL'), pe(3.6, 'I:0/3', 'PE_LOW'));
         v.tbl = { g: new THREE.Group(), list: [], w }; g.add(v.tbl.g);
       }
+      if (T === 'checkw') {
+        // (Part 6f) the checkweigher: a 30 cm weigh belt on its load cell, the encoder wheel riding the main belt, and for each
+        // pusher a locked bin behind the belt with its confirmation eye, bin-full eye and door switch. A bar on the bin's
+        // front shows how full it is; the green lamp on the door is BIN_LOCKED. Your own pushers come from kitDevices.
+        const CW = BTL.CW, srt = BTL.DEFS.checkw.sorter(cell), wm = (CW.W0 + CW.W1) / 2, wl = CW.W1 - CW.W0;
+        hg.add(at(box(wl - 0.02, 0.025, 0.36, mat(0x30363d, { roughness: 0.8 })), wm, 0.93, 0));
+        for (const sx of [CW.W0, CW.W1]) { const rl = cyl(0.02, 0.02, 0.38, steel); rl.rotation.x = Math.PI / 2; hg.add(at(rl, sx, 0.92, 0)); }
+        hg.add(at(box(0.18, 0.08, 0.18, mat(0x2a6edb, { metalness: 0.3 })), wm, 0.85, 0));
+        hg.add(at(box(0.05, 0.12, 0.05, steel), wm, 0.76, 0));
+        this.label(hg, 'Weigh belt on its load cell', 'WEIGHT I:1.0 (g), PE_WEIGH I:0/2, bottles spaced 30 cm', wm, 1.75, -0.35);
+        this.hit(hg, m.id, 'inspect:loadcell', 0.3, wm, 0.86, 0.15, 'Inspect the load cell');
+        const enc = new THREE.Group(); at(enc, 0.7, 0.98, 0.24); g.add(enc); const ew = cyl(0.05, 0.05, 0.03, mat(0x222831)); ew.rotation.x = Math.PI / 2; enc.add(ew);
+        enc.add(at(box(0.012, 0.04, 0.034, mat(0xffffff)), 0, 0.025, 0)); g.add(at(box(0.05, 0.05, 0.08, mat(0xe0a800)), 0.7, 0.98, 0.3)); v.enc = enc;
+        this.label(g, 'Encoder wheel', 'ENC_PULSE I:0/4, one pulse each 5 cm of belt', 0.7, 1.45, 0.4);
+        const rt = BLD ? m.sim.build : null;
+        const pus = rt ? rt.dev.filter(d => d.kind === 'pusher' && (d.job === 'REJECT' || d.job === 'REJECT2')).map(d => ({ x: d.x, k: d.job === 'REJECT2' ? 2 : 1 }))
+          : [{ x: CW.PU, k: 1 }].concat(srt ? [{ x: CW.PU2, k: 2 }] : []);
+        v.cw = { bins: [] };
+        for (const p of pus) {
+          if (!BLD) {
+            const body = cyl(0.05, 0.05, 0.4, mat(0xb9c2c9, { metalness: 0.6 })); body.rotation.x = Math.PI / 2; g.add(at(body, p.x, 1.02, 0.75));
+            const rod = new THREE.Group(); g.add(rod); rod.add(at(box(0.16, 0.16, 0.03, yel), 0, 0, 0));
+            const sh = cyl(0.012, 0.012, 0.6, steel); sh.rotation.x = Math.PI / 2; rod.add(at(sh, 0, 0, 0.3));
+            g.add(at(box(0.6, 0.4, 0.5, mat(0xc0392b)), p.x, 0.4, -1.15));
+            this.label(g, p.k === 2 ? 'Rework pusher' : 'Reject pusher', p.k === 2 ? 'REJECT2 O:0/2' : 'REJECT O:0/1', p.x, 1.55, 0.75);
+            p.rod = rod;
+          }
+          // the chute's confirmation eye, the bin-full eye on the rim, the door with its switch and lamp
+          g.add(at(box(0.05, 0.05, 0.05, mat(0x2f7fd8)), p.x - 0.32, 0.72, -0.75));
+          g.add(at(box(0.05, 0.05, 0.05, mat(0x2b2f36)), p.x + 0.32, 0.66, -1.15));
+          g.add(at(box(0.5, 0.3, 0.015, mat(0x9b2c22)), p.x, 0.38, -0.895));
+          const lamp = led(0.02, 0x22dd55); g.add(at(lamp, p.x + 0.2, 0.5, -0.88));
+          const bar = box(0.04, 1, 0.01, mat(0xffffff)); g.add(bar);
+          this.label(g, p.k === 2 ? 'Rework bin (locked)' : 'Reject bin (locked)', 'PE_CONFIRM I:0/5, BIN_FULL I:0/6, BIN_LOCKED I:0/8', p.x, 0.95, -1.35);
+          this.hit(g, m.id, 'refill', 0.45, p.x, 0.55, -0.95, p.k === 2 ? 'Unlock and empty the bins' : 'Unlock and empty the reject bin');
+          v.cw.bins.push(Object.assign(p, { lamp, bar }));
+        }
+        this.label(g, srt ? 'Checkweigher with a two-way sorter' : 'Checkweigher', srt ? 'underweight to the reject bin, overweight to rework' : 'weighs every bottle, rejects by encoder tracking', wm, 2.2, 0);
+        if (!BLD) eyes.push(pe(CW.EYE, 'I:0/2', 'PE_WEIGH'));
+      }
       if (T === 'blabeler') {
         v.screw = new THREE.Group(); at(v.screw, 0.2, 1.0, 0.11); g.add(v.screw);
         const sc = cyl(0.04, 0.04, 0.6, mat(0x2ecc71)); sc.rotation.z = Math.PI / 2; v.screw.add(at(sc, 0.3, 0, 0));
@@ -1639,6 +1680,7 @@
         door: v.door || null, // the guard door on the capper, case packer and palletizer of your factory (Part 4d)
         mono: v.hf ? { f: v.hf.position.x + 2.5, c: v.hc.position.x + 2.5 } : null, // where the monoblock's two heads sit (Part 6d)
         tbl: v.tbl || null, // the accumulation table's crowd of bottles (Part 6e)
+        cw: v.cw || null, // the checkweigher's bins: where each pusher is, its fill bar and door lamp (Part 6f)
         update: (dt, t) => {
           fr.tex.offset.x = -cell.beltPos / (5 / 10); turnTex.forEach(tx => tx.offset.x = -cell.beltPos * 2); fr.rollers.forEach(r => r.rotation.y = -cell.beltPos / 0.07); fan.rotation.z = -cell.beltPos * 40;
           for (const e of eyes) e.v.update(cell.pe(e.x) ? 0.2 : null);
@@ -1662,6 +1704,16 @@
             if (T === 'filler') { v.stream.visible = !!cell.out[1]; }
             if (T === 'capper') { v.chuck.position.y = cell.out[1] ? 1.36 : 1.45; if (cell.out[1]) v.chuck.rotation.y += dt * 25; }
             if (T === 'fillcap') { v.stream.visible = !!cell.out[1]; v.chuck.position.y = cell.out[2] ? 1.36 : 1.45; if (cell.out[2]) v.chuck.rotation.y += dt * 25; }
+          }
+          if (v.cw) {
+            v.enc.rotation.z = -cell.beltPos / 0.05;
+            for (const p of v.cw.bins) {
+              if (p.rod) p.rod.position.set(p.x, 1.02, 0.5 - ((p.k === 2 ? cell.pusher2 : cell.pusher) || 0) * 0.6);
+              const n = (p.k === 2 ? cell.binN2 : cell.binN) || 0, f = Math.min(1, n / BTL.CW.BIN), h = Math.max(0.005, f * 0.28);
+              p.bar.scale.y = h; p.bar.position.set(p.x - 0.2, 0.24 + h / 2, -0.885);
+              p.bar.material.color.setHex(f >= 1 ? 0xff2a2a : f >= 0.8 ? 0xffb000 : 0x22dd55);
+              p.lamp.material.color.setHex(cell.locked ? 0x22dd55 : (Math.floor(t * 3) % 2 ? 0xffb000 : 0x3a2a00));
+            }
           }
           if (v.tbl && cell.tq) {
             // the crowd on the table: oldest nearest the discharge, perCol across, spread back as far as the count reaches

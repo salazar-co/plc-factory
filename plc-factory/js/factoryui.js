@@ -158,7 +158,7 @@
       const x = bx0 + 30 + i * ((bx1 - bx0 - 60) / (M.feeders - 1));
       o.push(L(x, by, x, by + 30), `<rect x="${x - 9}" y="${by + 30}" width="18" height="18" fill="#1b232a" stroke="${f.spare ? '#6d7b86' : '#ffd23f'}" stroke-width="2"/>`, L(x, by + 48, x, by + 84, f.spare ? '#6d7b86' : '#e9eef2'));
       o.push(`<path d="M${x - 5} ${by + 78} L${x} ${by + 88} L${x + 5} ${by + 78}" fill="none" stroke="${f.spare ? '#6d7b86' : '#e9eef2'}" stroke-width="2"/>`);
-      o.push(X(x, by + 106, 'F' + f.n, 's', 'middle'), X(x, by + 122, f.spare ? 'SPARE' : f.name, 'm', 'middle'));
+      o.push(X(x, by + 106, 'F' + f.n, 's', 'middle'), X(x, by + 122 + (i % 2) * 14, f.spare ? 'SPARE' : f.name, 'm', 'middle')); // every other name a line lower: 18 feeders are close together
     });
     o.push('</svg>');
     return o.join('');

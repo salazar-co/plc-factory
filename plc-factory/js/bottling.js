@@ -12,15 +12,16 @@
   const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
   const B = { L: 0.09, GAP: 0.03, PITCH: 0.25, TARE: 25, FLOW: 1000, V: 0.8, TOL: 0.03, CASE: 6, IDEAL_S: 11, HOPPER: 600, CAPS: 600, LABELS: 800, CASES: 80 };
   const TYPES = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer'];
-  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer', fillcap: 'Filler-capper', accum: 'Accumulation table' };
+  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer', fillcap: 'Filler-capper', accum: 'Accumulation table', checkw: 'Checkweigher' };
   // (step 6 Part 6d) your factory can fill and cap on one machine, the filler-capper monoblock: KINDS is every bottling
   // machine type (the save keys), NUM the number in each machine's id (f1..f7, the monoblock f8: an id never changes type)
-  const KINDS = TYPES.concat(['fillcap', 'accum']);
-  const NUM = { unscrambler: 1, rinser: 2, filler: 3, capper: 4, blabeler: 5, casepacker: 6, palletizer: 7, fillcap: 8, accum: 9 };
-  // (step 6 Part 6e) machines that sit between the line's machines: the accumulation table. One of each at most, after the
-  // machine you pick (layout.extra); EXTRAS lists them, AFTER where each may go.
-  const EXTRAS = ['accum'];
-  const AFTER = { accum: ['unscrambler', 'rinser', 'filler', 'capper', 'fillcap', 'blabeler', 'casepacker'] };
+  const KINDS = TYPES.concat(['fillcap', 'accum', 'checkw']);
+  const NUM = { unscrambler: 1, rinser: 2, filler: 3, capper: 4, blabeler: 5, casepacker: 6, palletizer: 7, fillcap: 8, accum: 9, checkw: 10 };
+  // (step 6 Part 6e) machines that sit between the line's machines: the accumulation table, and (Part 6f) the checkweigher.
+  // One of each at most, after the machine you pick (layout.extra); EXTRAS lists them, AFTER where each may go. Both after
+  // the same machine: the checkweigher comes first (it is put in last, right after that machine).
+  const EXTRAS = ['accum', 'checkw'];
+  const AFTER = { accum: ['unscrambler', 'rinser', 'filler', 'capper', 'fillcap', 'blabeler', 'casepacker'], checkw: ['capper', 'fillcap', 'blabeler'] };
   const fills = t => t === 'filler' || t === 'fillcap', caps = t => t === 'capper' || t === 'fillcap';
   // the monoblock's two heads on its 5 m frame: the fill valve and the capping chuck
   const FC = { F: 1.6, C: 3.3 };
@@ -43,8 +44,49 @@
     // (Part 6e) the accumulation table: single-file belts in and out (M1) and the table's own drive (M2)
     accum: { 'I:0/2': { tag: 'PE_FULL', desc: 'Photo-eye over the table at its full mark, ON while bottles stand under it' }, 'I:0/3': { tag: 'PE_LOW', desc: 'Photo-eye over the table near the discharge, OFF when the table is (nearly) empty' },
       'O:0/1': { tag: 'TABLE', desc: 'Table drive (M2): moves the bottles across the table to the discharge' },
-      'B3:0/1': { tag: 'TBL_FULL', desc: 'The table is full: held on for a moment after PE_FULL clears' } }
+      'B3:0/1': { tag: 'TBL_FULL', desc: 'The table is full: held on for a moment after PE_FULL clears' } },
+    // (Part 6f) the checkweigher: a weigh belt on its load cell, an encoder on the belt, a reject pusher and a locked reject
+    // bin with its confirmation eye, its full eye and its door switch, and an air switch on the pusher's supply
+    checkw: { 'I:0/2': { tag: 'PE_WEIGH', desc: 'Photo-eye on the weigh belt, ON while a bottle is in front of it' }, 'I:0/3': { tag: 'SIZE_1L', desc: 'Recipe selector from the HMI: ON = 1 litre limits, OFF = 500 ml' },
+      'I:0/4': { tag: 'ENC_PULSE', desc: 'Encoder on the belt: one pulse for every 5 cm of belt travel' },
+      'I:0/5': { tag: 'PE_CONFIRM', desc: 'Reject confirmation eye across the bin\'s mouth, ON while a pushed bottle falls past it' },
+      'I:0/6': { tag: 'BIN_FULL', desc: 'Photo-eye near the top of the reject bin, ON when the bin is full' },
+      'I:0/8': { tag: 'BIN_LOCKED', desc: 'Reject bin door switch, ON while the door is shut and locked' },
+      'I:0/9': { tag: 'AIR_OK', desc: 'Air pressure switch on the pusher\'s supply, ON above 4 bar' },
+      'I:1.0': { tag: 'WEIGHT', desc: 'Weigh belt load cell, grams (whatever is on the weigh belt)' },
+      'O:0/1': { tag: 'REJECT', desc: 'Reject pusher valve: pushes the bottle in front of it into the bin' },
+      'B3:0/1': { tag: 'W_ONS', desc: 'One-shot storage: weigh each bottle once' },
+      'B3:0/2': { tag: 'BAD', desc: 'The bottle just weighed is outside the limits (waits for the next encoder pulse)' },
+      'B3:0/4': { tag: 'REJ_FAULT', desc: 'A reject was not proven: the belt stays stopped until START' },
+      'B3:0/5': { tag: 'REJ_WAIT', desc: 'A reject is waiting for its confirmation' },
+      'B3:0/7': { tag: 'P_ONS', desc: 'One-shot storage: each push waits for its own confirmation' },
+      'B3:1/0': { tag: 'SR0', desc: 'Shift register bit 0: a bad bottle, 5 cm past where it was weighed' } }
   };
+  // The checkweigher (Part 6f): the weigh belt on its load cell runs from W0 to W1 on the frame; the infeed spaces the
+  // bottles at least GAP apart, so only one is ever on the weigh belt. The load cell reads what rests on the weigh belt (a
+  // bottle half on it weighs half) and settles with a time constant TAU. The encoder pulses every ENC of belt travel.
+  // LIM: a good bottle's weight, grams (the fill within 3 %, plus the 25 g bottle). The bin holds BIN bottles; the
+  // confirmation eye sees a pushed bottle CONF seconds after the push. EYE, PU: the machine maker's weigh eye and pusher.
+  const CW = { W0: 1.6, W1: 1.9, GAP: 0.3, ENC: 0.05, TAU: 0.015, SETTLE: 100, LIM: { 1000: [995, 1055], 500: [510, 540] }, BIN: 30, CONF: [0.08, 0.3], EYE: 1.72, PU: 2.2, PU2: 2.5 };
+  const grams = b => B.TARE + (b.fill || 0);
+  const wClass = b => { const L = CW.LIM[b.size === 500 ? 500 : 1000], w = grams(b); return w < L[0] ? 'under' : w > L[1] ? 'over' : 'ok'; };
+  // the sorter's I/O (n = 2): a second pusher for the overweight bottles, UNDER and OVER instead of BAD, and a second register
+  function ioCheckw(n) {
+    const io = Object.assign({}, PK.base, IO.checkw); delete io['I:0/5']; io['I:0/5'] = IO.checkw['I:0/5'];
+    if (n === 2) {
+      io['O:0/1'] = { tag: 'REJECT', desc: 'Pusher 1 valve: pushes an underweight bottle into the reject bin' };
+      io['O:0/2'] = { tag: 'REJECT2', desc: 'Pusher 2 valve: pushes an overweight bottle into the rework bin' };
+      io['B3:0/2'] = { tag: 'UNDER', desc: 'The bottle just weighed is underweight (waits for the next encoder pulse)' };
+      io['B3:0/3'] = { tag: 'OVER', desc: 'The bottle just weighed is overweight (waits for the next encoder pulse)' };
+      io['B3:0/6'] = { tag: 'W_ONS2', desc: 'One-shot storage for the overweight check' };
+      io['B3:0/8'] = { tag: 'P_ONS2', desc: 'One-shot storage: each push of pusher 2 waits for its own confirmation' };
+      io['B3:1/0'] = { tag: 'SR0', desc: 'Shift register bit 0: an underweight bottle, 5 cm past where it was weighed' };
+      io['B3:2/0'] = { tag: 'SR2_0', desc: 'Second shift register bit 0: an overweight bottle, 5 cm past where it was weighed' };
+      io['I:0/6'] = { tag: 'BIN_FULL', desc: 'Photo-eyes near the top of both bins, ON when either bin is full' };
+      io['I:0/5'] = { tag: 'PE_CONFIRM', desc: 'Reject confirmation eye along both bins\' mouths, ON while a pushed bottle falls past it' };
+    }
+    return io;
+  }
   // The table (Part 6e): bottles come off the infeed belt at TBL.IN, cross the table and go back to single file at
   // TBL.OUT. It holds CAP[model][size] bottles; a bottle needs TBL.T seconds to cross it.
   const TBL = { IN: 1.2, OUT: 3.8, T: 4, CAP: { small: { 500: 60, 1000: 40 }, large: { 500: 150, 1000: 100 } } };
@@ -84,6 +126,7 @@
   // n: how many valves (filler) or chucks (capper) the head has; 2 and up is an inline head
   function ioFor(t, n) {
     if (n > 1 && (t === 'filler' || t === 'capper')) return ioInline(t, Math.min(INLINE.MAX, n));
+    if (t === 'checkw') return ioCheckw(n);
     const io = Object.assign({}, PK.base, IO[t]);
     if (t === 'unscrambler') delete io['O:0/4'];
     if (t === 'palletizer') delete io['I:0/7']; else if (t !== 'casepacker' && t !== 'fillcap') delete io['I:0/5'];
@@ -292,6 +335,66 @@
         if (s.tq.length < C) s._ev.tip = false;
       },
       sound: s => ({ motor: s.v > 0 ? 0.16 : 0, freq: 88, rattle: s.out[1] && s.tq.length ? 0.12 : 0.03 }) },
+    // (Part 6f) the checkweigher. Each bottle crosses the weigh belt; the program weighs it once, tracks a bad one on the
+    // encoder and pushes it into the locked bin. s.wf: what the load cell reads. The sorter (a build of model 'sort') has a
+    // second pusher: the underweight bottles go into the reject bin (pusher 1), the overweight ones into the rework bin
+    // (pusher 2). s.conf: when pushed bottles fell into a bin (the confirmation eye sees each one for a moment).
+    // A bench (s.holdOnBad) stops the next machine once, for 4 s, while a bad bottle is on its way to the pusher.
+    checkw: { air: true, refill: ['doorT', 4, 'Reject bin unlocked and emptied. It locks again after a few seconds.'],
+      init(s) { s.sizeSel = 1000; s.gap = CW.GAP; s.wf = 0; s.pusher = 0; s.pusher2 = 0; s.binN = 0; s.binN2 = 0; s.locked = true; s.doorT = 0;
+        s.rejGood = 0; s.rejBad = 0; s.wrongBin = 0; s.missed = 0; s.missT = null; s.weighed = 0; s.badOut = 0; s.overflow = 0; s.airPush = 0; s.conf = []; s.holdT = null; },
+      sorter: s => !!(s.build && s.build.model === 'sort'),
+      inputs(s, I) {
+        const t = s.line.t;
+        I[2] = s.job('PE_WEIGH', CW.EYE); I[3] = s.sizeSel === 1000;
+        I[4] = !s.flt.enc && (s.beltPos % CW.ENC) < CW.ENC / 2;
+        I[5] = s.conf.some(c => t - c >= CW.CONF[0] && t - c <= CW.CONF[1]);
+        I[6] = s.binN >= CW.BIN || s.binN2 >= CW.BIN;
+        I[8] = s.locked;
+        I[9] = !s.dumped && !s.sfDump && (!s.line.air || s.airBar() > 4);
+      },
+      analog(s) { return [Math.max(0, Math.round(s.wf + (s.flt.tare ? 30 : 0)))]; },
+      step(s, dt, O, air, L) {
+        const t = L.t, srt = DEFS.checkw.sorter(s), inS = bottlesIn(s);
+        // the load cell: what rests on the weigh belt (a bottle half on it weighs half), settling with TAU
+        let raw = 0;
+        for (const b of inS) { const lx = b.x - s.x0, on = Math.max(0, Math.min(lx + b.L / 2, CW.W1) - Math.max(lx - b.L / 2, CW.W0)) / b.L; if (on > 0) raw += on * grams(b); }
+        s.wf += (raw - s.wf) * Math.min(1, dt / CW.TAU);
+        // the pushers: each pushes the bottle within 6 cm of it into its bin (a REJECT output with no pusher does nothing)
+        const pus = [[s.devOf('REJECT', CW.PU), 1, 'pusher']].concat(srt ? [[s.devOf('REJECT2', CW.PU2), 2, 'pusher2']] : []);
+        for (const [pu, k, key] of pus) {
+          const was = s[key]; s[key] = Math.max(0, Math.min(1, s[key] + (O[k] && air && pu && !s.flt.stuck && !s.faults.stuck && !s.stuck ? 1 : -1) * dt / 0.08));
+          if (!pu || !(was < 0.5 && s[key] >= 0.5)) continue;
+          const b = atX(s, pu.x, 0.06);
+          if (!b) { if (++s.airPush === 1) s.events.push('The reject pusher fired with no bottle in front of it.'); continue; }
+          b.state = 'rej'; b.t = 0; L.stats.rejected++;
+          const c = wClass(b);
+          if (c === 'ok') { s.rejGood++; L.stats.falseRej++; } else s.rejBad++;
+          if (srt && c !== 'ok' && c !== (k === 1 ? 'under' : 'over')) s.wrongBin++;
+          if ((k === 1 ? s.binN : s.binN2) >= CW.BIN) { s.overflow++; b.state = 'drop'; L.stats.dropped++; if (s.overflow === 1) s.events.push(`The ${k === 1 ? 'reject' : 'rework'} bin is full: the pusher knocked a bottle onto the floor.`); }
+          else { if (k === 1) s.binN++; else s.binN2++; s.conf.push(t); }
+        }
+        s.conf = s.conf.filter(c => t - c < 1);
+        // bottles weighed, bad ones that got past the pusher that should have taken them, bad ones that left the machine
+        for (const b of inS) {
+          const lx = b.x - s.x0, c = wClass(b);
+          if (!b.cwW && lx > CW.W1) { b.cwW = true; s.weighed++; }
+          for (const [pu, k] of pus) if (pu && c !== 'ok' && (!srt || c === (k === 1 ? 'under' : 'over')) && !b['cwP' + k] && lx > pu.x + 0.07) {
+            b['cwP' + k] = true; s.missed++; if (s.missT === null) s.missT = t;
+          }
+          if (!b.cwOut && lx > 4.8) { b.cwOut = true; if (c !== 'ok') { s.badOut++; s.events.push(`An ${c}weight bottle (${Math.round(grams(b))} g) got past the checkweigher.`); } }
+        }
+        // the bin door: unlocked to empty the bins, locked again after doorT seconds
+        if (s.doorT > 0) { if (s.locked) { s.binN = 0; s.binN2 = 0; s.overflow = 0; } s.locked = false; s.doorT -= dt; if (s.doorT <= 0) { s.doorT = 0; s.locked = true; } }
+        // a bench: the next machine stops once for 4 s while a bad bottle is between the weigh belt and the pusher
+        if (s.holdOnBad && s.holdT === null && t > 12 && s.v > 0) {
+          const p1 = s.devOf('REJECT', CW.PU);
+          if (p1 && inS.some(b => wClass(b) !== 'ok' && b.cwW && b.x - s.x0 < p1.x - 0.07)) { s.holdT = t; s.dsHold = true; }
+        }
+        if (s.holdT !== null && s.dsHold && t - s.holdT >= 4) s.dsHold = false;
+        if (s.missT !== null && s.v === 0 && t - s.missT <= 1) s.stopAfterMiss = true; // for the tests: the belt stopped after a missed reject
+      },
+      sound: s => ({ motor: s.v > 0 ? 0.16 : 0, freq: 100, rattle: s.v > 0 ? 0.04 : 0, hiss: s.out[1] || s.out[2] ? 0.14 : 0 }) },
     blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
       hold(s, b) { return b.kind === 'bottle' && !b.pocket && !!b.screwWait && b.x >= s.x0; },
       init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
@@ -488,6 +591,52 @@
       if (!o.starter) Lt[1] = ote('Amber: the table is full, or the next machine is not ready', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')], [null, c(o.raw ? 'XIC' : 'XIC', o.raw ? 'I:0/2' : 'B3:0/1')]], 'O:0/6', [[0, 1], [0, 2]]);
       R.push(...Lt);
     }
+    if (type === 'checkw') {
+      // (Part 6f) the checkweigher. Every program weighs each bottle once, 0.1 s after it is fully in front of PE_WEIGH
+      // (the scale has settled), against the recipe's limits. o.starter (the machine maker's first program): it times the
+      // reject with a TON from the weighing, and nothing proves the push. The answer tracks the bad bit on the encoder in
+      // TRACK (BSL, one bit per 5 cm) to the pusher, bit o.bit; every push must be seen by PE_CONFIRM within 0.5 s, and the
+      // belt runs only while a reject can be made and proven. o.n === 2: the sorter (UNDER to pusher 1, OVER on TRACK2 to
+      // pusher 2 at bit o.bit2).
+      const k = o.bit || 8, n2 = o.n === 2, k2 = o.bit2 || 14;
+      R.push(runRung(false));
+      if (o.starter) R.push(ote('Belt runs while the next machine is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+      else R.push(ote('Belt runs while the next machine is ready, and only while a reject can be made and proven', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7'), c('XIO', 'B3:0/4'), c('XIO', 'I:0/6'), c('XIC', 'I:0/8'), c('XIC', 'I:0/9')]], 'O:0/0'));
+      R.push(ready());
+      R.push(ton('Bottle on the weigh belt: let the scale settle', [[c('XIC', 'I:0/2')]], 'T4:0', CW.SETTLE));
+      const brW = [[0, 2], [0, 4], [1, 2], [1, 4], [2, 2], [2, 4]];
+      if (!n2) R.push(otl('Weigh it once: outside the limits for the recipe is BAD', [[c('XIC', 'T4:0/DN'), c('ONS', 'B3:0/1'), c('XIO', 'I:0/3'), cmp('LES', 'I:1.0', CW.LIM[500][0])],
+        [null, null, c('XIO', 'I:0/3'), cmp('GRT', 'I:1.0', CW.LIM[500][1])], [null, null, c('XIC', 'I:0/3'), cmp('LES', 'I:1.0', CW.LIM[1000][0])], [null, null, c('XIC', 'I:0/3'), cmp('GRT', 'I:1.0', CW.LIM[1000][1])]], 'B3:0/2', brW));
+      else {
+        R.push(otl('Weigh it once: underweight for the recipe', [[c('XIC', 'T4:0/DN'), c('ONS', 'B3:0/1'), c('XIO', 'I:0/3'), cmp('LES', 'I:1.0', CW.LIM[500][0])], [null, null, c('XIC', 'I:0/3'), cmp('LES', 'I:1.0', CW.LIM[1000][0])]], 'B3:0/2', [[0, 2], [0, 4]]));
+        R.push(otl('Weigh it once: overweight for the recipe', [[c('XIC', 'T4:0/DN'), c('ONS', 'B3:0/6'), c('XIO', 'I:0/3'), cmp('GRT', 'I:1.0', CW.LIM[500][1])], [null, null, c('XIC', 'I:0/3'), cmp('GRT', 'I:1.0', CW.LIM[1000][1])]], 'B3:0/3', [[0, 2], [0, 4]]));
+      }
+      if (o.starter) {
+        const ms = Math.round(((CW.PU - (CW.EYE + 0.025)) / B.V - 0.04) * 100) * 10;
+        R.push(ton(`Time from the scale to the pusher (${ms} ms at full belt speed)`, [[c('XIC', 'B3:0/2')]], 'T4:1', ms));
+        R.push(ote('Time is up: push', [[c('XIC', 'T4:1/DN')]], 'O:0/1'));
+        R.push(ton('Push for 0.1 s', [[c('XIC', 'O:0/1')]], 'T4:2', 100));
+        R.push(otu('Pushed: forget it', [[c('XIC', 'T4:2/DN')]], 'B3:0/2'));
+      } else {
+        R.push(rung('Every 5 cm of belt: shift the bad bit in', [[c('XIC', 'I:0/4')]], { op: 'BSL', addr: 'B3:1', src: 'B3:0/2', pre: 16 }));
+        R.push(otu('The bad bit is in the register: clear it', [[c('XIC', 'B3:1/0')]], 'B3:0/2'));
+        if (n2) {
+          R.push(rung('Every 5 cm of belt: shift the overweight bit in', [[c('XIC', 'I:0/4')]], { op: 'BSL', addr: 'B3:2', src: 'B3:0/3', pre: 16 }));
+          R.push(otu('The overweight bit is in the register: clear it', [[c('XIC', 'B3:2/0')]], 'B3:0/3'));
+        }
+        R.push(ote(`${n2 ? 'Underweight' : 'Bad'} bottle at the pusher (${k} pulses, ${k * 5} cm on): push`, [[c('XIC', 'B3:1/' + k)]], 'O:0/1'));
+        if (n2) R.push(ote(`Overweight bottle at pusher 2 (${k2} pulses, ${k2 * 5} cm on): push`, [[c('XIC', 'B3:2/' + k2)]], 'O:0/2'));
+        R.push(otl('Each push must be proven: wait for the confirmation eye', n2 ? [[c('XIC', 'O:0/1'), c('ONS', 'B3:0/7')], [c('XIC', 'O:0/2'), c('ONS', 'B3:0/8')]] : [[c('XIC', 'O:0/1'), c('ONS', 'B3:0/7')]], 'B3:0/5', n2 ? [[0, 0], [0, 2]] : undefined));
+        R.push(otu('Confirmed: the bottle fell into the bin', [[c('XIC', 'I:0/5')]], 'B3:0/5'));
+        R.push(ton('No confirmation within 0.5 s', [[c('XIC', 'B3:0/5')]], 'T4:1', 500));
+        R.push(otl('Reject not proven: stop the belt', [[c('XIC', 'T4:1/DN')]], 'B3:0/4'));
+        R.push(otu('START resets the reject fault (find the bottle that got past first)', [[c('XIC', 'I:0/0')]], 'B3:0/4'));
+        R.push(otu('START: forget the missed reject', [[c('XIC', 'I:0/0')]], 'B3:0/5'));
+      }
+      const Lt = lights(false);
+      if (!o.starter) Lt[2] = ote('Red: safety circuit open, a reject not proven, the bin full or unlocked, or low air', [[c('XIO', 'I:0/15')], [c('XIC', 'B3:0/4')], [c('XIC', 'I:0/6')], [c('XIO', 'I:0/8')], [c('XIO', 'I:0/9')]], 'O:0/7', [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0], [2, 1], [3, 0], [3, 1]]);
+      R.push(...Lt);
+    }
     if (type === 'blabeler') {
       R.push(runRung(false));
       R.push(ote('Belt runs while the case packer is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
@@ -519,7 +668,7 @@
       R.push(...lights(false, [c('XIC', 'B3:0/0'), c('XIO', 'I:0/4')]));
     }
     if (type === 'palletizer') return PK.program('palletizer', o);
-    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type)); // analog machines start with their CPT scaling rungs
+    return P.lx.withScaling({ version: 1, rungs: R }, type, ioFor(type, o.n)); // analog machines start with their CPT scaling rungs
   }
 
   // ---------- Test benches ----------
@@ -531,6 +680,8 @@
     capper: () => bottle(0, { fill: 1000 }),
     fillcap: () => bottle(),
     accum: () => bottle(0, { fill: 1000, capped: true, capTight: true }),
+    // (Part 6f) every 7th bottle underfilled, every 11th overfilled, the rest a few grams either side of the litre
+    checkw: n => bottle(0, { fill: n % 7 === 3 ? 940 : n % 11 === 6 ? 1075 : 1000 + ((n * 37) % 21) - 10, capped: true, capTight: true }),
     blabeler: n => bottle(0, { fill: n % 5 === 0 ? 700 : 1000, capped: true, capTight: true }),
     casepacker: () => bottle(0, { fill: 1000, capped: true, capTight: true, label: 'good' })
   });
@@ -600,6 +751,41 @@
             [s.rdyN <= 6, `READY changed ${s.rdyN} times`, `READY switched ${s.rdyN} times: it follows PE_FULL as the bottles flicker under it. Time it on and off.`],
             [out.length >= 30 && ord, `${out.length} bottles came out, in order`, out.length < 30 ? `Only ${out.length} bottles came out.` : 'The bottles came out in the wrong order.'],
             [s.tq.length <= 8, `The table emptied to ${s.tq.length} bottles once the next machine ran again`, `${s.tq.length} bottles are still on the table 40 s after the next machine started again.`]]; } } }],
+    // (step 6 Part 6f) the checkweigher: the machine maker's program times the reject from the scale, and proves nothing
+    checkw: [{ id: 'b10a', num: 'WO-9001', title: 'Track every reject, and prove it', from: 'Quality',
+      brief: 'A retailer\'s audit found an underweight bottle in a case. It got past the checkweigher while the case packer had the line stopped: the program times the reject with a TON from the scale, so a bad bottle that is between the scale and the pusher when the belt stops goes straight through once it starts again. And if the pusher missed, nobody would know. Track each bad bottle to the pusher on the belt\'s encoder, and make the reject fail-safe, the way retailers\' codes ask.',
+      req: ['BSL TRACK (B3:1), 16 bits, bit in BAD, on ENC_PULSE. Clear BAD once TRACK.0 has it. REJECT while TRACK.8 is on (the pusher is 8 pulses, 40 cm, on).',
+        'REJ_WAIT (B3:0/5) latches as REJECT comes on (an ONS: one push, one confirmation) and unlatches on PE_CONFIRM. Not confirmed within 0.5 s (T4:1): latch REJ_FAULT (B3:0/4). START unlatches both.',
+        'CONV only while RUN, DS_READY, no REJ_FAULT, BIN_FULL off, BIN_LOCKED on and AIR_OK on.',
+        'No bad bottle gets past when the belt stops with one on its way, and a stuck pusher, a full or open bin, or low air stops the belt.'],
+      learn: ['Track product on belt travel, not on time: when the belt stops, the encoder stops counting, but a timer keeps going. The labeler\'s pusher and the car parts plant\'s diverter do the same; here the bottles are not in pockets, so each bit is 5 cm of belt.',
+        'A reject you can\'t prove might not have happened. Retailers\' codes for checkweighers and metal detectors ask for a confirmation sensor, a bin-full sensor, a locked bin with a door switch and an air pressure switch, and the line stops when any of them is wrong.',
+        'The scale needs time to settle: a bottle still sliding onto the weigh belt weighs only part of what it should. The program waits 0.1 s after the eye, then weighs it once, with an ONS.'],
+      hints: ['Delete the T4:1 and T4:2 timer rungs. Rung: XIC ENC_PULSE to BSL TRACK, Bit in BAD, Length 16. Rung: XIC TRACK.0, OTU BAD. Rung: XIC TRACK.8, OTE REJECT.',
+        'Rungs: XIC REJECT, ONS P_ONS, OTL REJ_WAIT. XIC PE_CONFIRM, OTU REJ_WAIT. XIC REJ_WAIT, TON T4:1 500. XIC T4:1.DN, OTL REJ_FAULT. XIC START_PB, OTU REJ_FAULT, and XIC START_PB, OTU REJ_WAIT.',
+        'Belt rung: RUN, DS_READY, XIO REJ_FAULT, XIO BIN_FULL, XIC BIN_LOCKED, XIC AIR_OK.'],
+      starter: program('checkw', { starter: true }), answer: program('checkw'),
+      test: { kind: 'run', runs: [
+        { name: 'The next machine stops with a bad bottle on its way to the pusher', seconds: 50, script: startOnly, init: { holdOnBad: true },
+          checks: s => { const past = Math.max(s.badOut, s.missed);
+            return [[s.weighed >= 30, `${s.weighed} bottles weighed`, `Only ${s.weighed} bottles were weighed in 50 s.`],
+              [s.holdT !== null, 'The belt stopped for 4 s with a bad bottle between the scale and the pusher', 'The belt never stopped with a bad bottle between the scale and the pusher.'],
+              [past === 0, 'No bad bottle got past', `${past} bad bottle${past > 1 ? 's' : ''} got past the pusher${s.airPush ? ': the pusher fired at nothing while the belt was stopped' : ''}.`],
+              [s.rejGood === 0, 'No good bottle rejected', `${s.rejGood} good bottles were pushed into the bin.`]]; } },
+        { name: 'The pusher\'s valve sticks', seconds: 30, script: startOnly.concat([{ t: 12, fault: 'stuck' }]),
+          watch: (s, t, O, log) => { if (s.missT !== null && log.stopT === undefined && !O[0]) log.stopT = t; if (t >= 29.9) log.endRun = !!O[0]; },
+          checks: (s, log) => [[s.missT !== null, 'A bad bottle reached the stuck pusher', 'No bad bottle reached the pusher after it stuck.'],
+            [log.stopT !== undefined && log.stopT - s.missT <= 0.8, `The belt stopped ${log.stopT !== undefined ? (log.stopT - s.missT).toFixed(1) : '?'} s after the missed reject`, 'The belt kept running after the pusher missed a bad bottle: nothing proved the push.'],
+            [!log.endRun && s.missed <= 1, 'The belt stayed stopped, with only the one bad bottle past for someone to find', `${s.missed} bad bottles got past the stuck pusher.`]] },
+        { name: 'The reject bin fills up, then gets emptied', seconds: 45, script: startOnly.concat([{ t: 28, prop: { doorT: 4 } }]), init: { binN: CW.BIN - 2 },
+          watch: (s, t, O, log) => { if (s.binN >= CW.BIN && O[0]) log.ranFull = (log.ranFull || 0) + 1; if (!s.locked && O[0]) log.ranOpen = (log.ranOpen || 0) + 1; if (t > 33 && O[0]) log.ranAfter = true; },
+          checks: (s, log) => [[s.overflow === 0 && (log.ranFull || 0) <= 2, 'The belt stopped once the bin was full', `The belt kept running with the bin full${s.overflow ? `: ${s.overflow} rejects ended up on the floor` : ''}.`],
+            [(log.ranOpen || 0) <= 2, 'The belt stayed stopped while the bin door was open', 'The belt ran with the reject bin\'s door open.'],
+            [!!log.ranAfter, 'The belt ran again once the bin was emptied and locked', 'The belt did not run again after the bin was emptied and locked.']] },
+        { name: 'The air drops', seconds: 20, script: startOnly.concat([{ t: 8, prop: { dumped: true } }]),
+          watch: (s, t, O, log) => { if (t > 8.3 && O[0]) log.ranLow = true; },
+          checks: (s, log) => [[!log.ranLow, 'The belt stopped when the air dropped', 'The belt kept running with no air for the pusher.'],
+            [s.badOut === 0 && s.missed === 0, 'No bad bottle got past', `${s.missed} bad bottles got past the pusher with no air.`]] }] } }],
     blabeler: [{ id: 'b5a', num: 'WO-8501', title: 'Reject the right bottle', from: 'Quality',
       brief: 'The camera checks fill level, cap and label. The reject pusher is 1 m further on, 4 timing-screw pockets later, so by the time a bad bottle reaches the pusher the camera is looking at a different bottle. Rejecting "when the camera says bad" pushes off good bottles and lets bad ones through. Track each bottle with a shift register.',
       req: ['BSL B3:1, length 8, source BAD (I:0/3), clocked by SCREW_PULSE.', 'REJECT when B3:1/4 is on, during the pulse.', 'No bad bottle gets past, no good bottle rejected.'],
@@ -625,6 +811,7 @@
   WO.capper[0].test.Sim = bench('capper', 0.3);
   WO.fillcap[0].test.Sim = bench('fillcap', 0.3);
   WO.accum[0].test.Sim = PK.bench('accum', { line: LINE, gap: 1.0, ready: true });
+  WO.checkw[0].test.Sim = PK.bench('checkw', { line: LINE, gap: 0.5 });
   WO.blabeler[0].test.Sim = bench('blabeler', 0.18);
   WO.casepacker[0].test.Sim = bench('casepacker', 0.2);
 
@@ -724,6 +911,13 @@
       look: s => `The eye looks across the table at its full mark. About ${s.tq.length} bottles on the table; its LED ${s.inputs()[2] ? 'is on' : 'is off'}.`,
       meter: s => [['PE_FULL output', V(s.inputs()[2])], ['PE_LOW output', V(s.inputs()[3])]] },
     panel: panelPart([['START', 0], ['STOP', 1], ['PE_FULL', 2], ['PE_LOW', 3], ['DS_READY', 7]]) };
+  PARTS_BY_TYPE.checkw = { scale: { name: 'Weigh belt load cell and weight transmitter', actions: [['calibrate', 'Zero and calibrate'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace the load cell']],
+      look: s => (s.flt.tare ? 'With nothing on the weigh belt, the scale display reads 30 g: drink has dried on the belt.' : 'With nothing on the weigh belt, the scale display reads 0 g.') + ' ' + P.lx.rangeLook(s, 0),
+      meter: (s, m) => P.lx.txRows(s, m, 0, 'Scale display') },
+    pusher: { name: 'Reject pusher and the locked bin', actions: [['replace', 'Replace the pusher\'s valve'], ['clean', 'Clean the confirmation eye']],
+      look: s => (s.flt.stuck || s.faults.stuck || s.stuck ? 'The pusher\'s valve spool is stuck: the cylinder does not move when REJECT comes on.' : 'The cylinder snaps out and back when REJECT comes on.') + ` The reject bin holds ${s.binN} of ${CW.BIN} bottles; its door is ${s.locked ? 'locked' : 'open'}.`,
+      meter: s => { const i = s.inputs(); return [['REJECT valve coil', V(s.out[1])], ['PE_CONFIRM', V(i[5])], ['BIN_FULL', V(i[6])], ['BIN_LOCKED', V(i[8])], ['AIR_OK', V(i[9])]]; } },
+    panel: panelPart([['START', 0], ['STOP', 1], ['PE_WEIGH', 2], ['SIZE_1L', 3], ['ENC_PULSE', 4], ['PE_CONFIRM', 5], ['BIN_FULL', 6], ['DS_READY', 7]]) };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['b' + (i + 1)] = PARTS_BY_TYPE[t]; });
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);
 
@@ -746,7 +940,7 @@
     return M;
   }
   // Changeover: the line runs one bottle size at a time (set on the central HMI)
-  function changeover(line, size) { line.size = size; const f = line.stations.find(s => fills(s.type)); if (f) f.sizeSel = size; }
+  function changeover(line, size) { line.size = size; for (const s of line.stations) if (fills(s.type) || s.type === 'checkw') s.sizeSel = size; } // (Part 6f) and the checkweigher's limits
   const counters = PK.counters, runningOK = PK.runningOK;
   // HUD / HMI readout rows for each machine
   function readout(m) {
@@ -766,10 +960,15 @@
     if (m.st === 'casepacker') rows.push(['Cases left', s.cases, s.cases < 10 ? 'warm' : ''], ['Bottles counted', m.plc ? m.plc.C[0].acc : 0]);
     if (m.st === 'accum') { const C = DEFS.accum.cap(s), n = s.tq.length;
       rows.push(['On the table', `${n} of ${C} bottles`, n >= C ? 'bad' : n >= 0.85 * C ? 'warm' : ''], ['Table drive', s.out[1] ? 'Running' : 'Off'], ['Fallen over', s.tipped, s.tipped ? 'bad' : '']); }
+    if (m.st === 'checkw') { const srt = DEFS.checkw.sorter(s), hi = Math.max(s.binN, s.binN2);
+      rows.push(['Recipe', s.sizeSel === 1000 ? '1 litre' : '500 ml'], ['Scale', s.analog()[0] + ' g'], ['Weighed', s.weighed],
+        [srt ? 'Reject bin / rework bin' : 'Reject bin', (srt ? `${s.binN} / ${s.binN2}` : `${s.binN}`) + ` of ${CW.BIN}`, hi >= CW.BIN ? 'bad' : hi >= CW.BIN - 5 ? 'warm' : ''],
+        ['Bin door', s.locked ? 'Locked' : 'Open', s.locked ? '' : 'warm'], ['Bad bottles past', s.badOut, s.badOut ? 'bad' : ''],
+        ['Register', m.plc && m.plc.R ? m.plc.R.map(b => (b ? '1' : '0')).join('') : '-']); }
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, KINDS, NUM, EXTRAS, AFTER, TBL, FC, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, KINDS, NUM, EXTRAS, AFTER, TBL, FC, CW, wClass, grams, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }

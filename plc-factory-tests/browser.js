@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -1253,7 +1253,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.screenshot({ path: path.join(OUT, 'power-prints.png') });
       await p.evaluate(() => PLCF.prints.close());
     });
-    if (!live || live.mcc !== 7 || !(live.made > 10) || !(live.amps > 1) || !/^Yours: 11 feeders/.test(live.row || '') || live.trips.length || !/11 of its 12 feeder spaces/.test(live.msb.lead) || live.msb.rows !== 11 || !/set 1\.5 A/.test(live.print) || !/FROM MSB-1 F\d+ \(15 A\), \d+ M OF 14 AWG/.test(live.print) || !/0\.55 kW FLA 1\.5 A/.test(live.print)) notes.push('the line on your feeders: ' + JSON.stringify(live && Object.assign({}, live, { print: (live.print || '').slice(0, 200) })));
+    if (!live || live.mcc !== 7 || !(live.made > 10) || !(live.amps > 1) || !/^Yours: 11 feeders/.test(live.row || '') || live.trips.length || !/11 of its 18 feeder spaces/.test(live.msb.lead) || live.msb.rows !== 11 || !/set 1\.5 A/.test(live.print) || !/FROM MSB-1 F\d+ \(15 A\), \d+ M OF 14 AWG/.test(live.print) || !/0\.55 kW FLA 1\.5 A/.test(live.print)) notes.push('the line on your feeders: ' + JSON.stringify(live && Object.assign({}, live, { print: (live.print || '').slice(0, 200) })));
     let after = null;
     await step('take it out of service', async () => {
       await p.evaluate(() => PLCF.pwrPlan.open()); await p.waitForTimeout(400);
@@ -2860,6 +2860,111 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  accum      the table line (${line.ids}): ${run ? `${run.maxN} bottles on the table at most while the labeler was stopped, ${run.tipped} fell over` : '?'}, bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (step 6 Part 6f) the checkweigher: picked in the planner after the capper, an eight-machine line, bad bottles pushed
+  // into its locked bin in 3D, the sorter model and the bench test in the machine builder, its HMI rows, and taken out again
+  if (part('checkw')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    const clearJob = async () => {
+      await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    };
+    if (await p.evaluate(() => !!PLCF.game.save.factory)) await step('checkw: clear the old job', clearJob);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    let pl = null;
+    await step('checkw: a checkweigher after the capper in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.selectOption('#fp-checkw', 'capper'); await p.waitForTimeout(300);
+      const t = await toasts();
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      pl = await p.evaluate(() => { const f = PLCF.game.save.factory, L = f.plan, v = PLCF.FACTORY.validate(f, L), side = (document.querySelector('#fp-side') || document.body).textContent.replace(/\s+/g, ' ');
+        return { extra: L && L.extra, n: L ? L.m.length : 0, ok: v.ok, sel: (document.querySelector('#fp-checkw') || {}).value, between: /Between machines/.test(side), help: /locked bin/.test(side), list: v.cat.map(c => c.type).join(',') }; });
+      pl.toast = t;
+      await p.screenshot({ path: path.join(OUT, 'checkw-plan.png') });
+      await p.click('#fp-build'); await waitLine();
+    });
+    if (!pl || !pl.extra || pl.extra.checkw !== 'capper' || pl.n !== 8 || !pl.ok || pl.sel !== 'capper' || !pl.between || !pl.help || !/checkweigher goes after the capper/.test(pl.toast) || pl.list.split(',')[4] !== 'checkw') notes.push('planner: ' + JSON.stringify(pl));
+    const line = await p.evaluate(() => { const G = PLCF.game, M = G.MACHINES.filter(m => m.kind !== 'utility'), m = G.byId('f10'), v = m && G.scene.views.find(x => x.m === m);
+      return { ids: M.map(x => x.id + ':' + x.st).join(' '), bins: v && v.cw ? v.cw.bins.length : 0, name: m ? m.name : '' }; });
+    if (!/f4:capper f10:checkw f5:blabeler/.test(line.ids) || line.ids.split(' ').length !== 8 || line.bins !== 1) notes.push('the line: ' + JSON.stringify(line));
+    let run = null;
+    await step('checkw: bad bottles go into the bin', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.filter(m => m.kind !== 'utility').every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      run = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults, cw = PLCF.game.byId('f10');
+        let marked = 0, want = 0;
+        for (let i = 0; i < 12000; i++) {
+          if (i >= 2000 && i < 10000 && i % 2000 === 0) want++;
+          if (want > marked) { const a = cw.sim.lx(0), b = cw.sim.line.items.filter(q => (!q.state || q.state === 'belt') && q.x < a && q.capped && !q.mk).sort((x, y) => y.x - x.x)[0]; if (b) { b.fill = marked % 2 ? 1060 : 930; b.mk = true; marked++; } }
+          for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+        }
+        for (const m of M) m.sim.events.length = 0;
+        const s = cw.sim, rows = PLCF.BOTTLE.readout(cw).map(r => r[0] + ': ' + r[1]).join('; ');
+        return { marked, rejBad: s.rejBad, rejGood: s.rejGood, badOut: s.badOut, weighed: s.weighed, binN: s.binN, rows, dropped: PLCF.game.LINE.stats.dropped };
+      });
+      await p.evaluate(() => { const G = PLCF.game, S = G.scene, v = S.views.find(x => x.m.id === 'f10'); G.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.0, 0.8, -0.3)); Object.assign(S.orbit, { theta: 0.6 + v.g.rotation.y, phi: 1.0, r: 3.6 }); S.orbit.target.copy(c); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'checkw-3d.png') });
+    });
+    if (!run || !(run.marked >= 3) || run.rejBad < run.marked - 1 || run.rejGood || run.badOut || run.dropped || !/Reject bin: \d+ of 30/.test(run.rows)) notes.push('bad bottles: ' + JSON.stringify(run));
+    const S = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { T: s.type, m: s.build.head.m || 'std', testing: s.testing, play: !!s.play, dev: JSON.stringify(s.build.dev),
+      last: s.last ? { pass: s.last.pass, runs: s.last.runs.map(r => r.name + ' ' + (r.pass ? 'pass' : 'fail: ' + r.lines.filter(l => !l.pass).map(l => l.text).join('; '))).join(' / ') } : null,
+      side: (document.querySelector('#mb-side') || {}).textContent || '', svg: !!document.querySelector('.mb-weigh'), cell: !!document.querySelector('.mb-cell') }; });
+    let b0 = null, b1 = null, b2 = null;
+    await step('checkw: the sorter in the machine builder', async () => {
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      await p.click('[data-type=checkw]'); await p.waitForTimeout(300);
+      b0 = await S();
+      await p.click('[data-sel-head]').catch(() => {}); await p.waitForTimeout(150);
+      const so = await p.$('[data-model="sort"]'); if (so) { await so.click(); await p.waitForTimeout(150); }
+      b1 = await S();
+      const d0 = b1.dev;
+      await p.click('#mb-maker'); await p.waitForTimeout(100);
+      if ((await S()).dev === d0 && d0) await p.click('#mb-maker');
+      await p.waitForTimeout(200);
+      await p.click('#mb-test');
+      for (let k = 0; k < 160; k++) { await p.waitForTimeout(250); b2 = await S(); if (!b2.testing && b2.last) break; }
+      await p.screenshot({ path: path.join(OUT, 'checkw-builder.png') });
+      if (b2.play) await p.click('#mb-stopw');
+      await p.click('#mb-close'); await p.waitForTimeout(300);
+    });
+    if (!b0 || b0.T !== 'checkw' || !b0.svg || !b0.cell || !/checkweigher/i.test(b0.side)) notes.push('builder: ' + JSON.stringify(b0 && { T: b0.T, svg: b0.svg, cell: b0.cell, side: b0.side.slice(0, 120) }));
+    if (!b1 || b1.m !== 'sort' || !/rework bin/.test(b1.side)) notes.push('the sorter: ' + JSON.stringify(b1 && { m: b1.m, side: b1.side.slice(0, 200) }));
+    if (!b2 || !b2.last || !b2.last.pass || (JSON.parse(b2.dev || '[]').filter(d => d.kind === 'pusher' && d.job).length !== 2)) notes.push('bench test: ' + JSON.stringify(b2 && { last: b2.last, dev: b2.dev }));
+    let hm = '';
+    await step('checkw: its HMI', async () => {
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.byId('f10'))); await p.waitForTimeout(500);
+      hm = await p.evaluate(() => document.querySelector('#hmi').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!/Checkweigher/.test(hm) || !/Reject bin/.test(hm)) notes.push('HMI: ' + hm.slice(0, 200));
+    let out = null;
+    await step('checkw: no checkweigher again in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.selectOption('#fp-checkw', ''); await p.waitForTimeout(300);
+      out = await p.evaluate(() => { const L = PLCF.game.save.factory.plan; return { extra: L.extra || null, n: L.m.length, placed: L.m.filter(Boolean).length, built: !!(PLCF.game.save.factory.layout.extra) }; });
+      out.toast = await toasts();
+      await p.evaluate(() => { const b = document.querySelector('#fp-close'); if (b) b.click(); });
+      await p.waitForTimeout(300);
+    });
+    if (!out || out.extra || out.n !== 7 || out.placed !== 7 || !out.built || !/No checkweigher/.test(out.toast)) notes.push('no checkweigher again: ' + JSON.stringify(out));
+    await step('checkw: clear the job', async () => {
+      await clearJob();
+      for (let k = 0; k < 20; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !PLCF.game.MACHINES.length)) break; } catch (e) { /* reloading */ } }
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  checkw     the checkweigher line (${line.ids}): ${run ? `${run.rejBad} of ${run.marked} bad bottles in the bin, ${run.rejGood} good rejected` : '?'}, sorter bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

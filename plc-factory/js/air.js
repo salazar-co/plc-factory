@@ -111,6 +111,8 @@
     // (Part 6d) the filler-capper monoblock: its fill valve actuator (O:0/1) and its capping chuck (O:0/2) on one drop
     fillcap: { out: { 1: 2.8, 2: 6.0 }, bleed: 0.4, what: 'the fill valve actuator and the capping chuck', pulses: [[1, 2.8, sz => (sz === 500 ? 0.42 : 0.81), 1], [2, 6.0, 0.43, 1]] },
     blabeler: { out: { 1: 2.0 }, bleed: 0.3, what: 'the reject pusher', pulses: [[1, 2.0, 0.16, 25]] },
+    // (Part 6f) the checkweigher's reject pusher (O:0/1) and the sorter's rework pusher (O:0/2); the maker counts on 1 reject in 25
+    checkw: { out: { 1: 2.0, 2: 2.0 }, bleed: 0.2, what: 'the reject pusher (two on the sorter)', pulses: [[1, 2.0, 0.16, 25]] },
     casepacker: { out: { 1: 12, 2: 1.0 }, bleed: 0.4, what: 'the vacuum gripper and the bottle gate', pulses: [[1, 12, 1.5, 6], [2, 1.0, 1.8, 6]] }
   };
   const aoddAir = set => 6 * Math.max(1, Math.min(7, set || 6)) / 7; // an air-operated pump uses about 6 L/s at 7 bar while it runs

@@ -661,7 +661,7 @@
     const bools = Object.keys(T).filter(id => /^B3:0\//.test(id) && shown(id));
     $('#bits').innerHTML = bools.length ? bools.map(id => `<span title="${esc(T[id].desc || '')}"><i class="led" data-bool="${id}"></i>${esc(T[id].tag)}</span>`).join('') : '<span class="help">No BOOL tags in this program.</span>';
     ioTC = Object.keys(T).filter(id => /^(T4|C5):\d+$/.test(id) && shown(id));
-    const words = Object.keys(T).filter(id => /^(N7|F8):\d+$|^B3:1$/.test(id) && shown(id));
+    const words = Object.keys(T).filter(id => /^(N7|F8):\d+$|^B3:[12]$/.test(id) && shown(id));
     $('#words').innerHTML = words.length ? words.map(id => `<span title="${esc(T[id].desc || '')}"><b>${esc(T[id].tag)}</b> <small>${esc(T[id].type)}</small> <em data-w="${id}"></em></span>`).join('') : '<span class="help">No DINT or REAL tags in this program.</span>';
   }
   // ---------- I/O forcing ----------

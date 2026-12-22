@@ -89,7 +89,7 @@
   // ---------- Main switchboard ----------
   // A 1000 kVA transformer gives 1203 A at 480 V, so a 1200 A main and bus. Its 5.75 % impedance limits a bolted fault to
   // about 21 kA with a stiff utility (1203 A / 0.0575), so the label says 20 kA available and the breakers are 35 kA rated.
-  const MSB = { id: 'MSB-1', volts: 480, ln: 277, hz: 60, phases: 3, wires: 4, main: 1200, bus: 1200, feeders: 12, sections: 5,
+  const MSB = { id: 'MSB-1', volts: 480, ln: 277, hz: 60, phases: 3, wires: 4, main: 1200, bus: 1200, feeders: 18, sections: 5,
     fault: 20, aic: 35, // available fault current and the breakers' interrupting rating, kA
     xfmr: { id: 'T-1', kva: 1000, pri: '13.8 kV', sec: '480Y/277 V', z: 5.75, conn: 'delta to wye, neutral solidly grounded' },
     utility: 'Utility transformer T-1 outside the back wall: 1000 kVA, 13.8 kV to 480Y/277 V, 5.75 % impedance',
@@ -217,7 +217,7 @@
     // what you use on it: action, x, y, z, aim box size, what it is
     uses: [['start', 0.6, 1.15, 1.42, 0.16, 'START and STOP buttons'], ['estop', 0.6, 1.36, 1.45, 0.15, 'E-stop'], ['disc', 1.35, 1.25, 1.42, 0.4, 'main disconnect'],
       ['computer', 2.4, 1.05, 2.35, 0.6, 'programming laptop'], ['cabinet', 4.35, 1.1, 1.5, 1.15, 'control panel'], ['hmi', 4.8, 1.35, 2.18, 0.42, 'machine HMI']],
-    refill: { unscrambler: [1, 1.8, -0.5, 0.6, 'bottle hopper'], capper: [1.7, 2.1, -0.75, 0.45, 'cap hopper'], blabeler: [1.25, 1.85, -0.6, 0.35, 'label reel'], casepacker: [4.25, 0.6, -1, 0.5, 'case blanks'] },
+    refill: { unscrambler: [1, 1.8, -0.5, 0.6, 'bottle hopper'], capper: [1.7, 2.1, -0.75, 0.45, 'cap hopper'], blabeler: [1.25, 1.85, -0.6, 0.35, 'label reel'], casepacker: [4.25, 0.6, -1, 0.5, 'case blanks'], checkw: [2.2, 0.7, -0.95, 0.5, 'reject bin'] },
     belt: 0.45                                     // half the width of a link conveyor (its walk block)
   };
   const WALK = { eye: 1.62, reach: 2.6, r: 0.3, margin: 0.4, cell: 0.1 }; // as in the 3D hall: eye height, reach, the tech's radius
@@ -248,14 +248,16 @@
   const MONO_STEP = { id: 'fill', ids: ['fill', 'cap'], name: 'Fill and cap', does: 'Fills each bottle by weight and screws its cap on, on one frame' };
   // (Part 6e) the accumulation table does no step of the product: it keeps the machines before it running through short stops
   const ACCUM_STEP = { id: 'buffer', ids: [], name: 'Buffer', does: 'Takes bottles while the machine after it is stopped and gives them back once it runs again' };
+  // (Part 6f) nor does the checkweigher: it weighs every bottle and takes the bad ones out
+  const CHECKW_STEP = { id: 'check', ids: [], name: 'Check weight', does: 'Weighs every bottle and pushes the ones outside the limits into a locked bin' };
   function catalog(f, L) {
     const B = P.BOTTLE, p = product((f && f.product) || 'bottles');
     if (!B || !p || p.id !== 'bottles') return [];
-    return types(f, L).map((t, i) => ({ i, type: t, num: B.NUM[t], name: B.NAMES[t], step: t === 'fillcap' ? MONO_STEP : t === 'accum' ? ACCUM_STEP : p.steps[B.TYPES.indexOf(t)],
+    return types(f, L).map((t, i) => ({ i, type: t, num: B.NUM[t], name: B.NAMES[t], step: t === 'fillcap' ? MONO_STEP : t === 'accum' ? ACCUM_STEP : t === 'checkw' ? CHECKW_STEP : p.steps[B.TYPES.indexOf(t)],
       air: t !== 'palletizer' && t !== 'accum', refill: MACH.refill[t === 'fillcap' ? 'capper' : t] || null }));
   }
   const stepCount = (f, L) => catalog(f, L).length;
-  const idOf = t => 'f' + ((P.BOTTLE && P.BOTTLE.NUM[t]) || 0); // your factory's machine ids: f1..f7, the monoblock f8
+  const idOf = t => 'f' + ((P.BOTTLE && P.BOTTLE.NUM[t]) || 0); // your factory's machine ids: f1..f7, the monoblock f8, the table f9, the checkweigher f10
   // the built line's machine types (for the HUD rows' counts), and a count in words ("All seven", "All six")
   const lineTypes = f => (f && f.layout ? types(f, f.layout) : P.BOTTLE ? P.BOTTLE.TYPES.slice() : []);
   const nWord = n => ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] || String(n);
@@ -486,8 +488,9 @@
   function list(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 
   // A first layout to start from: an S in three rows, like the bottling plant's line, that passes every check
-  // (Part 6d/6e) sh: the shape to suggest for (a layout, or true for the monoblock): six, seven or eight spots along the same S
-  const S_SPOTS = [[-3, 5, 1], [5, 5, 1], [13, 5, 1], [18, 12, -1], [10, 12, -1], [5, 17, 1], [13, 17, 1], [21, 17, 1]];
+  // (Part 6d/6e) sh: the shape to suggest for (a layout, or true for the monoblock): six to nine spots along the same S
+  // (Part 6f: the table and the checkweigher both make nine)
+  const S_SPOTS = [[-3, 5, 1], [5, 5, 1], [13, 5, 1], [18, 12, -1], [10, 12, -1], [5, 17, 1], [13, 17, 1], [21, 17, 1], [27, 17, 1]];
   function suggest(f, sh) {
     const shape = sh && typeof sh === 'object' ? { mono: !!sh.mono, extra: extraOf(sh) } : { mono: !!sh }, n = stepCount(f, shape);
     if (n < 6 || n > S_SPOTS.length) return emptyLayout(n, shape);
@@ -535,7 +538,7 @@
   const built = f => !!(f && f.layout && validate(f, f.layout).ok);
 
   const FACTORY = { SHIFT_S, PRODUCTS, HALL, MSB, meter, product, obstacles, uses, feeders, defaults, norm, takt, perMin, fmtS, sizeOf, sizeLabel, rateText, steps, board, readout,
-    MACH, WALK, DESK_BLOCK, types, typesOf, lineTypes, nWord, catalog, idOf, setMono, setExtra, extraOf, MONO_STEP, ACCUM_STEP, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
+    MACH, WALK, DESK_BLOCK, types, typesOf, lineTypes, nWord, catalog, idOf, setMono, setExtra, extraOf, MONO_STEP, ACCUM_STEP, CHECKW_STEP, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
   P.FACTORY = FACTORY;
   if (P.PLANTS) { const pl = P.PLANTS.find(x => x.id === 'factory'); if (pl) pl.built = true; }
   if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY };

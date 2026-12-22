@@ -152,6 +152,14 @@
       const step = C > 80 ? 25 : 10;
       for (let n = step; n <= C; n += step) { const x = TB.OUT - L0 * n / C; s += Ln(x, -0.035, x, -0.08, 'mb-tick') + Tx(x, -0.1, String(n), 'mb-ax', ' text-anchor="middle"'); }
     }
+    if (T === 'checkw') {
+      // (Part 6f) the weigh belt on its load cell, the infeed that spaces the bottles, and the encoder on the belt
+      const CW = BT.CW;
+      s += R(CW.W0, -0.03, CW.W1 - CW.W0, 0.03, 'mb-weigh') + R((CW.W0 + CW.W1) / 2 - 0.05, 0.02, 0.1, 0.12, 'mb-cell');
+      s += Tx((CW.W0 + CW.W1) / 2, -0.36, 'weigh belt', 'mb-hl', ' text-anchor="middle"') + Tx((CW.W0 + CW.W1) / 2, 0.36, 'load cell', 'mb-ax', ' text-anchor="middle"');
+      s += Tx(0.8, -0.36, 'spaced 30 cm apart', 'mb-ax', ' text-anchor="middle"');
+      s += `<circle cx="3.6" cy="0.07" r="0.05" class="mb-prox"/>` + Tx(3.6, 0.36, 'encoder, 5 cm a pulse', 'mb-ax', ' text-anchor="middle"');
+    }
     if (!H.fixed) s += Ln(hx, -0.7, hx, 0.01, 'mb-hx') + Tx(hx, -0.72, H.point, 'mb-hl', ' text-anchor="middle"');
     // where the head works on a bottle
     if (T === 'filler' || T === 'capper') for (let k = 1; k <= (H.n || 1); k++) { const x = MK.valveAt(hx, k); s += R(x - 0.03, -0.006, 0.06, 0.012, 'mb-win'); }
@@ -223,8 +231,9 @@
       s += tagSVG(d, L) + R(d.x - 0.06, -0.2, 0.12, 0.34, 'mb-hit');
     } else if (d.kind === 'pusher') {
       const p = on ? 1 : 0;
-      s += R(d.x - 0.08, -0.19, 0.16, 0.16, 'mb-pface', p ? ' opacity="0.95"' : '') + R(d.x - 0.3, 0.42, 0.6, 0.4, 'mb-bin');
-      s += Tx(d.x, 0.66, 'reject bin', 'mb-hl', ' text-anchor="middle"') + tagSVG(d, L);
+      const bw = T === 'checkw' ? 0.26 : 0.6; // (Part 6f) the sorter's two bins sit 30 cm apart
+      s += R(d.x - 0.08, -0.19, 0.16, 0.16, 'mb-pface', p ? ' opacity="0.95"' : '') + R(d.x - bw / 2, 0.42, bw, 0.4, 'mb-bin');
+      s += Tx(d.x, 0.66, d.job === 'REJECT2' ? 'rework bin' : 'reject bin', 'mb-hl', ' text-anchor="middle"') + tagSVG(d, L);
       s += R(d.x - 0.09, -0.25, 0.18, 0.3, 'mb-hit');
     } else if (d.kind === 'camera') {
       s += `<path d="M${n4(d.x - 0.025)} -0.6 L${n4(d.x - 0.05)} -0.03 L${n4(d.x + 0.05)} -0.03 L${n4(d.x + 0.025)} -0.6 z" class="mb-cone"/>`;
@@ -396,7 +405,8 @@
     edit(() => {
       const K = MK.DEVS[kind], id = B.dev.reduce((m, d) => Math.max(m, d.id), 0) + 1;
       const free = MK.jobsOf(B).find(j => (j.dev === 'sense' ? K.sense : j.dev === kind) && !B.dev.some(d => d.job === j.tag)), H = MK.headOf(B);
-      let x = kind === 'camera' ? B.head.x + 0.75 : kind === 'pusher' ? B.head.x + 1.75 : kind === 'gate' ? (H.inline ? MK.valveAt(B.head.x, H.n) - 0.105 : B.head.x - 2) : B.head.x + 0.3;
+      const cw = T === 'checkw' ? root.PLCF.BOTTLE.CW : null; // (Part 6f) the checkweigher's weigh eye and pushers start where the maker's are
+      let x = cw && kind === 'pusher' ? (B.dev.some(d => d.kind === 'pusher') ? cw.PU2 : cw.PU) : cw && K.sense ? cw.EYE : kind === 'camera' ? B.head.x + 0.75 : kind === 'pusher' ? B.head.x + 1.75 : kind === 'gate' ? (H.inline ? MK.valveAt(B.head.x, H.n) - 0.105 : B.head.x - 2) : B.head.x + 0.3;
       x = Math.max(MK.X0, Math.min(MK.X1, x));
       while (B.dev.some(d => Math.abs(d.x - x) < 0.04) && x < MK.X1 - 0.1) x += 0.1;
       B.dev.push({ id, kind, job: free ? free.tag : null, x: Math.round(x * 200) / 200, h: K.sense ? MK.H0 : 0 });

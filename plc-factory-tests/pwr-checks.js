@@ -32,7 +32,7 @@ module.exports = function pwrChecks(P, check) {
   rising(W.VFD_IDS.map(k => W.VFDS[k].out), 'drive amps'); rising(Object.keys(W.KS).map(k => W.KS[k].a), 'contactor amps');
   if (W.AWG_IDS[0] !== '14' || W.AWG_IDS[W.AWG_IDS.length - 1] !== '1') cat.push('cable order ' + W.AWG_IDS.join());
   if (W.PROT.tdf.max !== 1.75 || W.PROT.fast.max !== 3 || W.PROT.mcbC.max !== 2.5 || W.PROT.mcbD.max !== 2.5) cat.push('NEC 430.52 limits ' + W.PROT_IDS.map(k => W.PROT[k].max).join());
-  if (W.BRK[0] !== 15 || W.SPACES !== 12) cat.push('smallest breaker ' + W.BRK[0] + ', spaces ' + W.SPACES);
+  if (W.BRK[0] !== 15 || W.SPACES !== 18) cat.push('smallest breaker ' + W.BRK[0] + ', spaces ' + W.SPACES);
   if (W.necRow(1.5)[2] !== 3.4 || W.necRow(7.5)[2] !== 14 || W.necRow(4)[2] !== 7.6) cat.push('NEC rows ' + [1.5, 7.5, 4].map(k => W.necRow(k)[2]).join());
   if (W.protMax('tdf', 3.4) !== 6 || W.protMax('fast', 0.8) !== 2.5 || W.protMax('mcbD', 3.4) !== 10) cat.push('protMax ' + [W.protMax('tdf', 3.4), W.protMax('fast', 0.8), W.protMax('mcbD', 3.4)].join());
   check(G, 'catalog', !cat.length, cat.length ? cat.join('; ') : `${W.NEC.length} NEC rows, ${W.FUSE_SIZES.length} fuse sizes, ${Object.keys(W.MPCB).length} 140MT ranges, ${W.VFD_IDS.length} drives, breakers ${W.BRK[0]}-${W.BRK[W.BRK.length - 1]} A, cables 14-1 AWG; limits 175/300/250%`);
@@ -56,7 +56,7 @@ module.exports = function pwrChecks(P, check) {
   const junk = { v: 9, br: { 'filler:M1': { prot: 'tdf', a: 1.3, st: 'dol', k: 'C99', coil: 'ac230', ol: 'E1B', dial: '0.8', leads: '4321' }, 'x y': { prot: 'tdf' },
     'capper:M1': { prot: 'mpcb', r: 'C10', a: 2, dial: 0.8, st: 'dol', k: 'C09', coil: 'dc24', ol: 'E1B', leads: '132' },
     'rinser:M1': { prot: 'fast', a: 2, st: 'vfd', vfd: 'D1P4', p: { 33: '0.8', 46: 2.4, 99: 5 } } },
-    fd: { 'mach:filler': { sp: 13, a: 17, awg: '0' }, 'pkg:C-1': { sp: '3', a: 30, awg: '10' } }, junk: 1 };
+    fd: { 'mach:filler': { sp: 19, a: 17, awg: '0' }, 'pkg:C-1': { sp: '3', a: 30, awg: '10' } }, junk: 1 };
   const nj = W.normSys(junk), fb = nj.br['filler:M1'], cb = nj.br['capper:M1'], rb = nj.br['rinser:M1'];
   const svOK = fb && fb.a === null && fb.k === null && fb.coil === null && fb.dial === 0.8 && fb.leads === '123' && !nj.br['x y'] && cb.r === 'C10' && cb.a === undefined && cb.ol === undefined
     && rb.p && rb.p[33] === 0.8 && rb.p[46] === 2 && rb.p[31] === 460 && rb.p[99] === undefined && eq(nj.fd['mach:filler'], { sp: null, a: null, awg: null }) && eq(nj.fd['pkg:C-1'], { sp: 3, a: 30, awg: '10' })

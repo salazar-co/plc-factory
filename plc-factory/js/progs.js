@@ -23,9 +23,9 @@
   const MK = () => P.MK, PK = () => P.PACK, LX = () => P.lx, TR = () => P.trace;
   const clone = o => JSON.parse(JSON.stringify(o));
   // (Part 6d) the filler-capper monoblock last: its work order is WO-9181
-  // (Part 6e) and the accumulation table after it: WO-9191
-  const ORDER = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer', 'fillcap', 'accum'];
-  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper', accum: 'accumulation table' };
+  // (Part 6e) and the accumulation table after it: WO-9191; (Part 6f) the checkweigher: WO-9201
+  const ORDER = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer', 'fillcap', 'accum', 'checkw'];
+  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper', accum: 'accumulation table', checkw: 'checkweigher' };
   const NEXT = { unscrambler: 'rinser', rinser: 'filler', filler: 'capper', capper: 'labeler', blabeler: 'case packer', casepacker: 'palletizer', fillcap: 'labeler' };
   // the machine after this one on your line (the table, when it sits in between)
   function nextName(f, type) {
@@ -33,12 +33,12 @@
     return k >= 0 && k < T.length - 1 ? NAME[T[k + 1]] : NEXT[type] || 'next machine';
   }
   const woId = type => 'own-' + type;
-  const woNum = type => 'WO-91' + (ORDER.indexOf(type) + 1) + '1';
+  const woNum = type => (type === 'checkw' ? 'WO-9201' : 'WO-91' + (ORDER.indexOf(type) + 1) + '1');
   const addrOf = (io, tag) => Object.keys(io || {}).find(a => io[a] && io[a].tag === tag) || null;
   const pt = a => +String(a).split('/')[1];
   const list = a => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
   // Outputs that a stopped machine may leave on: the amber and red lights, and the pins and gates that hold bottles
-  const MAY_STAY = ['LT_AMBER', 'LT_RED', 'GATE', 'IN_GATE', 'OUT_GATE'];
+  const MAY_STAY = ['LT_AMBER', 'LT_RED', 'GATE', 'IN_GATE', 'OUT_GATE', 'REJECT', 'REJECT2']; // (Part 6f) a pusher may stay out with its bottle, the belt stopped
 
   // ---------- (Part 5c) The modules on your network that a machine's points are on ----------
   // While your network is in service: VB1 (the filler's valves) and RIO1 (the palletizer's eyes), with what VB1 does with
@@ -529,6 +529,13 @@
       req: 'The table takes bottles while the next machine is stopped for 80 s, no bottle falls over, READY changes no more than 6 times, every bottle comes out in order, and the table empties again, for each bottle size you make',
       hints: ['Start with the starter rungs, then take XIC DS_READY out of the belt rung: the table keeps running while the next machine waits.', 'TABLE: XIC RUN.',
         'TBL_FULL (a BOOL you latch): TON T4:0 1000 ms on XIC PE_FULL, OTL TBL_FULL on T4:0.DN; TON T4:1 3000 ms on XIO PE_FULL, OTU TBL_FULL on T4:1.DN.', 'READY: XIC RUN, XIO TBL_FULL.'] },
+    // (Part 6f) the checkweigher; the sorter's hints come from sortHints
+    checkw: { job: 'weighs each bottle once, 0.1 s after the weigh eye (PE_WEIGH) sees it, against the recipe\'s limits (SIZE_1L), tracks each bad one to the pusher on the belt\'s encoder (ENC_PULSE) and pushes it into the locked bin (REJECT); every push must be proven by the confirmation eye (PE_CONFIRM) within 0.5 s, and the belt only runs while no push is unproven, the bin is not full (BIN_FULL) and is locked (BIN_LOCKED), and the pusher has air (AIR_OK)',
+      req: 'At least 30 bottles weighed in 48 s, every bad bottle in the bin even when the next machine stops with one on its way to the pusher, no good bottle rejected, and the belt stopped once the stuck pusher missed one, for each bottle size you make',
+      hints: ['Start with the starter rungs (they scale WEIGHT), and add to the belt rung: XIO REJ_FAULT, XIO BIN_FULL, XIC BIN_LOCKED, XIC AIR_OK.',
+        'TON T4:0 100 ms on PE_WEIGH: the scale has settled. BAD (a BOOL you latch): XIC T4:0.DN, ONS, then one branch per limit: XIO SIZE_1L with LES WEIGHT 510 or GRT WEIGHT 540, XIC SIZE_1L with LES WEIGHT 995 or GRT WEIGHT 1055.',
+        'BSL TRACK (16 bits) on ENC_PULSE, Bit in BAD; XIC TRACK.0 unlatches BAD; REJECT on XIC TRACK.{rb} (your pusher is {rb} pulses after the weighing).',
+        'Prove each push: XIC REJECT, ONS, OTL REJ_WAIT; XIC PE_CONFIRM, OTU REJ_WAIT; TON 500 ms on REJ_WAIT; its DN latches REJ_FAULT; START unlatches REJ_FAULT and REJ_WAIT.'] },
     casepacker: { job: 'counts six bottles past the gate (PE_COUNT), closes the gate (GATE), and once the six are queued and settled at ZONE_FULL, calls the robot (PACK) to put them in a case (PACKED when done), while there are cases (CASES_OK)',
       req: 'At least 4 cases packed in 60 s, every case with 6 bottles',
       hints: ['Start with the starter rungs.', 'CTU C5:0, preset 6, on PE_COUNT. GATE on C5:0/DN.', 'A TON (400 ms) on C5:0/DN, ZONE_FULL and CONV: the six have settled. Then XIC RUN, XIC T4:0/DN, XIC CASES_OK: OTL PACK.', 'PACKED: OTU PACK and RES C5:0 for the next six.'] },
@@ -560,7 +567,11 @@
     // (Part 5d) the drives your 480 V side runs over EtherNet/IP (on your network or not yet): a load they start leaves the I/O
     const nd = netDrives(f, t), gone = new Set(nd.filter(d => d.p[46] === 5).map(d => d.out));
     const tags = Object.keys(m.io).filter(a => /^(I:0|O:0|I:1)/.test(a) && !gone.has(a)).map(a => m.io[a].tag);
-    let hints = J.hints.map(h => h.replace(/\{rb\}/g, String(t === 'blabeler' ? M.rejectBit(b) : '')));
+    let hints = J.hints.map(h => h.replace(/\{rb\}/g, String(t === 'blabeler' ? M.rejectBit(b) : t === 'checkw' ? M.weighBit(b, 'REJECT') : '')));
+    // (Part 6f) the two-way sorter: two registers, one per pusher
+    if (t === 'checkw' && H.n === 2) hints = [hints[0], hints[1].replace('BAD (a BOOL you latch)', 'UNDER and OVER (BOOLs you latch, each with its own ONS)').replace(/, then one branch per limit.*$/, ': UNDER below the limit for the recipe (LES WEIGHT 510 or 995), OVER above it (GRT WEIGHT 540 or 1055).'),
+      `BSL TRACK on ENC_PULSE with Bit in UNDER, and BSL TRACK2 on ENC_PULSE with Bit in OVER; TRACK.0 unlatches UNDER, TRACK2.0 unlatches OVER. REJECT on XIC TRACK.${M.weighBit(b, 'REJECT')}, REJECT2 on XIC TRACK2.${M.weighBit(b, 'REJECT2')}.`,
+      hints[3].replace('XIC REJECT, ONS, OTL REJ_WAIT', 'XIC REJECT, ONS (or XIC REJECT2 with its own ONS), OTL REJ_WAIT')];
     if (H.inline) hints = inlineHints(b, H.n, t === 'filler' ? 'fill each valve to its weight (FILLn while its FULLn is off)' : 'cap each bottle (CHUCKn until its TORQUE_OKn, or 2 s)');
     for (const d of nd) if (d.p[46] === 5 && m.io[d.out]) { const re = new RegExp('\\b' + m.io[d.out].tag + '\\b', 'g'), nb = drvBool(d); hints = hints.map(h => h.replace(re, nb)); }
     if (nd.length) hints = hints.map(h => h.replace(/the belt on RUN and DS_READY/, 'the belt\'s rung on RUN and DS_READY').replace(/^Start with the starter rungs([^.]*)\./, `Start with the starter rungs$1 (with ${list(nd.filter(d => d.p[46] === 5).map(d => d.id)) || 'the drives'} on the network they leave the drive${nd.length > 1 ? 's\'' : '\'s'} rungs to you).`));

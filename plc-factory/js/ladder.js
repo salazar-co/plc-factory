@@ -127,12 +127,13 @@
     if (e && e.alias) return e.alias.replace(/\.Data$/, '');
     const mem = /^(?:T4|C5):\d+[/.](\w+)$/.exec(a); if (mem) return MEMBER_WORDS[mem[1]] || mem[1];
     if (/^B3:1\//.test(a)) return 'TRACK bit';
+    if (/^B3:2\//.test(a)) return 'TRACK2 bit';
     if (/^I:1\./.test(a)) return 'REAL, scaled';
     return P.typeOf(a);
   }
   const GROUPS = [[/^I:0\//, 'Inputs (Local:1)'], [/^O:0\//, 'Outputs (Local:2)'], [/^IR:/, 'Analog in, raw mA (Local:3)'], [/^I:1\./, 'Analog in, scaled'], [/^O:1\./, 'Analog out (Local:4)'],
     [/^VFD\d:O\./, 'Drive outputs (EtherNet/IP)'], [/^VFD\d:I\./, 'Drive inputs (EtherNet/IP)'], [/^[A-Z][A-Za-z]*_HS\./, 'Handshakes (produced and consumed)'],
-    [/^B3:0\//, 'BOOL tags'], [/^B3:1/, 'TRACK'], [/^T4:/, 'TIMER tags'], [/^C5:/, 'COUNTER tags'], [/^N7:/, 'DINT tags'], [/^F8:/, 'REAL tags']];
+    [/^B3:0\//, 'BOOL tags'], [/^B3:1/, 'TRACK'], [/^B3:2/, 'TRACK2'], [/^T4:/, 'TIMER tags'], [/^C5:/, 'COUNTER tags'], [/^N7:/, 'DINT tags'], [/^F8:/, 'REAL tags']];
   const groupOf = a => (GROUPS.find(g => g[0].test(a)) || [null, 'Other'])[1];
   function addrOptions(list, sel) {
     let html = '', cur = '';
@@ -642,8 +643,8 @@
     renderTags() {
       const el = this.tagEl, used = P.usedIds(this.prog), plc = this.livePlc, user = this.prog.tags || {};
       const ids = Object.keys(P.TAGS);
-      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Drives on EtherNet/IP (module-defined tags)', id => /^VFD\d:/.test(id)], ['Handshakes over EtherNet/IP (produced and consumed tags)', id => !!(P.isHsBit && P.isHsBit(id))], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:1\//.test(id)],
-        ['TIMER', id => /^T4/.test(id)], ['COUNTER', id => /^C5/.test(id)], ['DINT', id => /^(N7|B3:1$)/.test(id)], ['REAL', id => /^F8/.test(id)]];
+      const groups = [['I/O (alias tags)', id => /^(I:0|O:0|IR|O:1)/.test(id)], ['Drives on EtherNet/IP (module-defined tags)', id => /^VFD\d:/.test(id)], ['Handshakes over EtherNet/IP (produced and consumed tags)', id => !!(P.isHsBit && P.isHsBit(id))], ['Analog, scaled (REAL)', id => /^I:1\./.test(id)], ['BOOL', id => /^B3:0/.test(id) || /^B3:[12]\//.test(id)],
+        ['TIMER', id => /^T4/.test(id)], ['COUNTER', id => /^C5/.test(id)], ['DINT', id => /^(N7|B3:[12]$)/.test(id)], ['REAL', id => /^F8/.test(id)]];
       const row = id => {
         const e = P.TAGS[id], mine = !!user[id];
         return `<tr class="${mine ? 'mine' : ''}"><td><b>${esc(e.tag)}</b>${mine ? ` <button class="ghost tx" data-ren="${id}" title="Rename" aria-label="Rename ${esc(e.tag)}">✎</button><button class="ghost tx" data-del="${id}" title="Delete" aria-label="Delete ${esc(e.tag)}">✕</button>` : ''}</td>
@@ -849,7 +850,7 @@
       this.rungsEl.querySelectorAll('[data-word]').forEach(el => { el.textContent = online ? '= ' + valueOf(plc, el.dataset.word) : ''; });
       this.rungsEl.querySelectorAll('[data-acc]').forEach(el => {
         const a = el.dataset.acc, t = plc.timer(a), cn = plc.counter(a);
-        if (a === 'B3:1') { const n = +el.dataset.len || 8; el.textContent = online && plc.R ? plc.R.slice(0, n).map((b, i) => b ? i : '·').join(' ') : '-'; return; }
+        if (a === 'B3:1' || a === 'B3:2') { const n = +el.dataset.len || 8, R = a === 'B3:1' ? plc.R : plc.R2; el.textContent = online && R ? R.slice(0, n).map((b, i) => b ? i : '·').join(' ') : '-'; return; }
         if (t || cn) { el.textContent = online ? String(t ? Math.round(t.acc) : cn.acc) : '0'; return; }
         const name = el.dataset.name || '';
         el.textContent = online ? `${name} = ${valueOf(plc, a)}` : name;

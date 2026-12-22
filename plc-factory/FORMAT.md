@@ -1214,6 +1214,55 @@ Tests: run-all group `accum6e` (`plc-factory-tests/accum-checks.js`) and the bro
 
 Not in 6e: the reject diverter with a checkweigher and the sorter (Part 6f), a bi-directional side table (off the line).
 
+### The checkweigher and the two-way sorter (Part 6f)
+
+Plan it can put a checkweigher after the capper, the monoblock or the labeler ("Between machines", `#fp-checkw`). With the
+accumulation table after the same machine, the checkweigher comes first. A line can have nine machines.
+
+- Type `checkw` (`BOTTLE.NAMES.checkw` "Checkweigher", `NUM.checkw` 10, so `f10`). `BOTTLE.EXTRAS = ['accum', 'checkw']`,
+  `AFTER.checkw = ['capper', 'fillcap', 'blabeler']`. Catalog step `CHECKW_STEP` (`id 'check'`, "Check weight"); `air: true`.
+  `save.factory.layout.extra.checkw = <type it follows>`, through `setExtra(L, 'checkw', t)` like the table. `S_SPOTS` has a
+  ninth spot (27, 17).
+- `BOTTLE.CW = { W0 1.6, W1 1.9, GAP 0.3, ENC 0.05, TAU 0.015, SETTLE 100, LIM, BIN 30, CONF, EYE 1.72, PU 2.2, PU2 2.5 }`: the
+  weigh belt from 1.60 to 1.90 m, bottles spaced at least 30 cm (`s.gap`), one encoder pulse per 5 cm, the load cell's
+  filter, 100 ms to settle, limits `LIM[1000] = [995, 1055]` and `LIM[500] = [510, 540]` g (gross: 25 g of bottle + fill;
+  `grams(b)`, `wClass(b)` under/over/ok), 30 bottles a bin. The load cell reads the fraction of each bottle that stands on
+  the weigh belt (`I:1.0`, g).
+- I/O (`BOTTLE.IO.checkw`): I:0/2 PE_WEIGH, I:0/3 SIZE_1L, I:0/4 ENC_PULSE, I:0/5 PE_CONFIRM (the bin's chute), I:0/6
+  BIN_FULL, I:0/8 BIN_LOCKED (door switch), I:0/9 AIR_OK, I:1.0 WEIGHT; O:0/1 REJECT; B3:0/1 W_ONS, B3:0/2 BAD, B3:0/4
+  REJ_FAULT, B3:0/5 REJ_WAIT, B3:0/7 P_ONS, B3:1 TRACK. `ioFor('checkw', 2)` (the sorter) adds O:0/2 REJECT2, B3:0/2 UNDER,
+  B3:0/3 OVER, B3:0/6 W_ONS2, B3:0/8 P_ONS2 and B3:2 TRACK2.
+- PLC: a second shift register `B3:2` (`TRACK2`, `plc.R2`, 16 bits) for the sorter; `BSL` takes B3:1 or B3:2.
+- Engine (`DEFS.checkw`): pushers ramp out over 0.08 s and push a bottle at the 0.5 crossing within 6 cm (`s.pusher`,
+  `s.pusher2`); a stuck valve (`flt.stuck`, `faults.stuck`, `s.stuck`) does not move. Counters `weighed`, `rejGood`,
+  `rejBad`, `wrongBin`, `missed`, `badOut`, `overflow` (a push into a full bin drops the bottle on the floor). Each push
+  into the bin makes PE_CONFIRM blink (`s.conf`). `refill` is the bin door: `doorT` 4 s unlocked, the bins emptied. Bench
+  props: `holdOnBad` (the next machine stops for 4 s with a weighed bad bottle short of the pusher), `stopAfterMiss`.
+- Program (`BOTTLE.program('checkw', o)`): the belt on RUN, DS_READY, not REJ_FAULT, not BIN_FULL, BIN_LOCKED and AIR_OK;
+  TON T4:0 100 ms on PE_WEIGH, then weigh once (ONS) against the recipe's limits into BAD; BSL TRACK on ENC_PULSE with BAD
+  as the source; REJECT on TRACK.k (`o.bit`, default 8); REJ_WAIT latched on REJECT's rising edge, unlatched by PE_CONFIRM;
+  TON T4:1 500 ms on REJ_WAIT latches REJ_FAULT; START resets. `o.n === 2`: UNDER and OVER, TRACK2 and REJECT2 on bit
+  `o.bit2` (default 14). `{ starter: true }`: a TON from the weighing to the pusher at full belt speed, nothing proven.
+- Work order WO-9001 "Track every reject, and prove it" (`BOTTLE.WO.checkw`, from Quality): four runs on the bench (feed
+  0.5 m apart, every 7th bottle under, every 11th over): the next machine stops with a bad bottle on its way (50 s), the
+  pusher's valve sticks (30 s), the bin fills and is emptied (45 s), the air drops (20 s).
+- Machine builder: `MK.HEADS.checkw` (fixed weigh belt at 1.6 m, $24,000) with `MK.MODELS.checkw` std and `sort` (two
+  pushers, $31,000, jobs add REJECT2; the maker's REJECT2 at 2.5 m). `MK.weighBit(b, job)` is the bit that puts the pusher
+  nearest the bottle (5 cm a bit, 1 to 15); `vendorProgram` passes it. Notes: `weighNote` (the eye too early: part of the
+  bottle not on the belt yet when weighed), `pushNote` (over the weigh belt, no eye, too close, beyond 15 pulses, less
+  than 20 cm from the other pusher). The commissioning test (48 s) holds the line from 12 to 24 s and sticks the valve at
+  38 s.
+- Your own program (`progs.js`, WO-9201). Air: `AIR.USE.checkw` (the pushers, 2 L/s each while out; 1 reject in 25 for
+  the air test). Links `Checkweigher_HS`; acceptance name "checkweigher". MSB-1 has 18 feeder spaces (`PWR.SPACES`,
+  `FACTORY.MSB.feeders`: 6 a section), since nine machines and the utilities need 13.
+- 3D: the weigh belt on its load cell, the encoder wheel, for each pusher a locked bin with its confirmation eye, bin-full
+  eye, door lamp and a fill bar (`view.cw`). HUD rows: recipe, scale, weighed, the bins, the door, bad bottles past.
+
+Tests: run-all group `checkw6f` (`plc-factory-tests/checkw-checks.js`) and the browser part `checkw`.
+
+Not in 6f: a metal detector, a reject with an air blast or a flipper arm, statistics (mean, standard deviation, the
+average-fill rules) on the HMI.
+
 ## Game loop
 
 Each 10 ms tick, in this order:
