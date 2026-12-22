@@ -1370,6 +1370,27 @@
         if (!BLD) eyes.push(pe(FC.F + 0.045, 'I:0/2', 'PE_FILL'), pe(FC.C + 0.045, 'I:0/4', 'PE_CAP'));
         v.hc = hc; v.hf = hf;
       }
+      if (T === 'accum') {
+        // (Part 6e) the accumulation table: a slat deck from 1.20 m to 3.80 m, side guides that funnel the bottles back into
+        // single file at the discharge, the table drive M2 under it. The bottles on it (cell.tq) are drawn as a crowd that
+        // fills from the discharge back, as far as the eyes over the table see it.
+        const TB = BTL.TBL, big = cell.build && cell.build.model === 'large', w = big ? 0.9 : 0.5, L0 = TB.OUT - TB.IN, xm = (TB.IN + TB.OUT) / 2;
+        const slat = mat(0x8a96a0, { metalness: 0.55, roughness: 0.35 }), guide = mat(0xd8dee4, { metalness: 0.7, roughness: 0.25 });
+        g.add(at(box(L0, 0.03, w, slat), xm, 0.9, 0));
+        for (let x = TB.IN + 0.1; x < TB.OUT; x += 0.2) g.add(at(box(0.012, 0.005, w - 0.02, dark), x, 0.917, 0));
+        const fx = TB.OUT - 0.5;
+        for (const sd of [-1, 1]) {
+          g.add(at(box(fx - TB.IN, 0.04, 0.02, guide), (TB.IN + fx) / 2, 1.0, sd * (w / 2 + 0.01)));
+          const dz = w / 2 - 0.05, len = Math.hypot(0.5, dz), fn = box(len, 0.04, 0.02, guide); fn.rotation.y = sd * Math.atan2(dz, 0.5); g.add(at(fn, fx + 0.25, 1.0, sd * (0.05 + dz / 2 + 0.01)));
+          for (const x of [TB.IN + 0.2, fx - 0.2]) g.add(at(box(0.03, 0.12, 0.03, steel), x, 0.95, sd * (w / 2 + 0.03)));
+        }
+        this.motor(g, 3.1, -0.98);
+        this.label(g, 'M2 table drive', 'TABLE O:0/1', 3.1, 1.45, -1.0);
+        this.label(g, big ? 'Accumulation table, large' : 'Accumulation table', 'PE_FULL I:0/2, PE_LOW I:0/3', xm, 1.85, 0);
+        this.hit(g, m.id, 'inspect:fulleye', 0.35, 1.5, 1.05, 0, 'Inspect the table full eye');
+        if (!BLD) eyes.push(pe(1.5, 'I:0/2', 'PE_FULL'), pe(3.6, 'I:0/3', 'PE_LOW'));
+        v.tbl = { g: new THREE.Group(), list: [], w }; g.add(v.tbl.g);
+      }
       if (T === 'blabeler') {
         v.screw = new THREE.Group(); at(v.screw, 0.2, 1.0, 0.11); g.add(v.screw);
         const sc = cyl(0.04, 0.04, 0.6, mat(0x2ecc71)); sc.rotation.z = Math.PI / 2; v.screw.add(at(sc, 0.3, 0, 0));
@@ -1617,6 +1638,7 @@
         heads: v.heads ? v.heads.length : 0, // an inline head's valves or chucks (Part 4b)
         door: v.door || null, // the guard door on the capper, case packer and palletizer of your factory (Part 4d)
         mono: v.hf ? { f: v.hf.position.x + 2.5, c: v.hc.position.x + 2.5 } : null, // where the monoblock's two heads sit (Part 6d)
+        tbl: v.tbl || null, // the accumulation table's crowd of bottles (Part 6e)
         update: (dt, t) => {
           fr.tex.offset.x = -cell.beltPos / (5 / 10); turnTex.forEach(tx => tx.offset.x = -cell.beltPos * 2); fr.rollers.forEach(r => r.rotation.y = -cell.beltPos / 0.07); fan.rotation.z = -cell.beltPos * 40;
           for (const e of eyes) e.v.update(cell.pe(e.x) ? 0.2 : null);
@@ -1640,6 +1662,18 @@
             if (T === 'filler') { v.stream.visible = !!cell.out[1]; }
             if (T === 'capper') { v.chuck.position.y = cell.out[1] ? 1.36 : 1.45; if (cell.out[1]) v.chuck.rotation.y += dt * 25; }
             if (T === 'fillcap') { v.stream.visible = !!cell.out[1]; v.chuck.position.y = cell.out[2] ? 1.36 : 1.45; if (cell.out[2]) v.chuck.rotation.y += dt * 25; }
+          }
+          if (v.tbl && cell.tq) {
+            // the crowd on the table: oldest nearest the discharge, perCol across, spread back as far as the count reaches
+            const TB = BTL.TBL, C = BTL.DEFS.accum.cap(cell), q = cell.tq, big = v.tbl.w > 0.7, per = (big ? 8 : 4) + ((m.line.size || 1000) === 500 ? (big ? 2 : 1) : 0);
+            const pitch = (TB.OUT - TB.IN) / Math.ceil(C / per), dz = (v.tbl.w - 0.08) / per, L = v.tbl.list;
+            while (L.length < q.length) { const o = this.bottleMesh(q[L.length]); v.tbl.g.add(o); L.push(o); }
+            L.forEach((o, k) => {
+              const b = q[k]; o.visible = !!b; if (!b) return;
+              this.bottleUpdate(o, b);
+              const col = Math.floor(k / per), row = k % per;
+              o.position.set(TB.OUT - pitch * (col + 0.5) + ((b.id * 37) % 7 - 3) * 0.006, 0.915, (row - (per - 1) / 2) * dz + ((b.id * 13) % 5 - 2) * 0.006);
+            });
           }
           if (T === 'blabeler') { v.screw.children.forEach((c, i) => { if (i) c.position.x = 0.06 + ((i - 1) * 0.12 + cell.beltPos * 0.48) % 0.6; }); if (v.rod) v.rod.position.set(3.0, 1.02, 0.5 - cell.pusher * 0.6); if (v.camLed) v.camLed.material.color.setHex(cell.inputs()[3] ? 0xff2a2a : cell.inputs()[2] ? 0x22dd55 : 0x333333); v.roll.scale.set(1, Math.max(0.3, cell.labels / 800), Math.max(0.3, cell.labels / 800)); }
           if (T === 'casepacker') { if (v.gate) v.gate.position.set(1.52, cell.out[2] ? 1.0 : 1.25, 0.15); const r = cell.robot || 0, ph = r < 0.5 ? r * 2 : 1, lift = r < 0.5 ? 0 : (r - 0.5) * 2; v.head.position.set(2.9 + ph * (1.35 * lift), 1.45 - 0.2 * Math.sin(Math.min(1, ph) * Math.PI) + 0.3 * lift, 0); }

@@ -25,7 +25,7 @@
     g.add(at(box(0.31, 0.62, 0.44, dark), 0.0, 1.5, 0));
     const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.6), new THREE.MeshStandardMaterial({ color: 0xcfe9f5, transparent: true, opacity: 0.22, roughness: 0.1, depthWrite: false }));
     glass.rotation.y = Math.PI / 2; g.add(at(glass, 0.158, 1.5, 0));
-    const sw = N.SWITCHES[on.L.sw] || N.SWITCHES.bms10, nports = Math.min(16, sw.ports || 10);
+    const sw = N.SWITCHES[on.L.sw] || N.SWITCHES.bms10, nports = Math.min(18, sw.ports || 10);
     g.add(at(box(0.04, 0.09, 0.4, blue), 0.15, 1.62, 0));
     g.add(at(box(0.04, 0.07, 0.4, mat(0x2b2d33)), 0.15, 1.42, 0)); // the patch panel
     const leds = [], pw = 0.36 / nports;

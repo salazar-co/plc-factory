@@ -1160,6 +1160,60 @@ Tests: run-all group `mono6d` (`plc-factory-tests/mono-checks.js`) and the brows
 Not in 6d: rotary monoblocks (many valves on a turret), a rinser in the same frame (a "tribloc"), the custom transfer,
 diverter and sorter machines (Part 6e).
 
+### The accumulation table (Part 6e)
+
+Plan it can put an accumulation table between two machines of the line: "Between machines" in the planner's side panel
+(`#fp-accum`: None, or after one of the machines). The line is then a list of eight machines (seven with the monoblock).
+
+- Type `accum` (`BOTTLE.NAMES.accum` "Accumulation table", `NUM.accum` 9, so `f9`). `BOTTLE.KINDS` = the seven `TYPES` +
+  `fillcap` + `accum`. `BOTTLE.EXTRAS` lists the machines that go between others; `BOTTLE.AFTER.accum` the types it may
+  follow (not the palletizer). `BOTTLE.TBL = { IN: 1.2, OUT: 3.8, T: 4, CAP }`: the table from 1.20 m to 3.80 m on its
+  frame; a bottle needs T seconds to cross; it holds `CAP[small|large][500|1000]` bottles (60/40, 150/100).
+- `save.factory.layout.extra = { accum: <type it follows> }` (and `plan.extra`). `FACTORY.typesOf(L)` inserts it after that
+  type (`sameStep`: after the filler or the capper means after the monoblock when mono is on); `setExtra(L, 'accum',
+  after | null)` and `setMono(L, on)` both go through `reshape(L, shape)`: every machine keeps its spot, a new one waits
+  to be placed, a link keeps its route pick only while it joins the same two spots. `extraOf(L)`; `normLayout` keeps
+  mono and extra; `norm` drops the extra (then mono) when a save's spots don't fit its shape. `emptyLayout(n, shape)` and
+  `suggest(f, shape)` take a layout (or `true` for the monoblock): `suggest` gives the first 6, 7 or 8 spots of one S
+  (`S_SPOTS`), which validates for every table position. The table's catalog step is `ACCUM_STEP` (`id 'buffer'`, `ids
+  []`: it marks no product step done); `air: false`.
+- I/O (`BOTTLE.IO.accum`): I:0/2 PE_FULL, I:0/3 PE_LOW, O:0/0 CONV (its belts), O:0/1 TABLE (the table drive M2), B3:0/1
+  TBL_FULL, plus the usual START/STOP/DS_READY/READY/lights.
+- Engine (`DEFS.accum`): with TABLE on, a bottle reaching IN goes onto the table (`state 'table'`, out of `line.items`,
+  into `s.tq`); the oldest that has crossed for T s goes back onto the belt at OUT when there is room (first in, first
+  out: `s.outOrder`). A bottle at IN waits while TABLE is off or the table is full (`hold`). The table fills from the
+  discharge back, so an eye over it at x sees the crowd at `C x (OUT - x) / (OUT - IN)` bottles, and flickers within 2 of
+  that count while bottles move on or off (`tableEye`; a device you placed must see the bottle there, `MK.seesItem`,
+  with a retro eye counted as seeing a crowd). Line pressure: the table full, 5 or more bottles standing on its infeed,
+  and the machine before still running (on a bench: READY on) for 2.5 s knocks one over (`s.tipped`, `stats.dropped`,
+  an event). `s.tookHeld` counts bottles taken while DS_READY was off; `s.rdyN` counts READY changes.
+- Program (`BOTTLE.program('accum')`): CONV and TABLE on RUN (not DS_READY); TON T4:0 1000 ms on PE_FULL and T4:1 3000
+  ms on its inverse latch and unlatch TBL_FULL; READY = RUN and not TBL_FULL. `{ starter: true }`: the belts on RUN and
+  DS_READY (a plain conveyor's habit); `{ raw: true }`: READY straight off PE_FULL (no timers).
+- Work order WO-8901 "Keep the filler running while the labeler is down" (`BOTTLE.WO.accum`): 130 s bench, feed 48 a
+  minute that stops while READY is off (`PK.bench(..., { ready: true })`), the next machine held from 10 s to 90 s.
+  Checks: took at least 15 while held; none fell over; READY changed at most 6 times; at least 30 out, in order; at most
+  8 left on the table at the end. The starter takes none, raw chatters (about 27 changes), READY never off tips bottles.
+- Machine builder: `MK.HEADS.accum` (fixed, x 1.2) with `MK.MODELS.accum` std (small, $26,000) and `large` ($41,000);
+  `runtime().model` is the head model's id. Jobs PE_FULL (need) and PE_LOW; the maker's drawing has clear-object eyes at
+  1.5 and 3.6 m. `MK.fullAt(b, x, size)` gives the count READY goes off at; the drawing note and the failed test's
+  explanation say it (fail below a quarter of the table, a note at the very end). The bench feed for the table (`FEED.accum`,
+  1 m apart) stops while READY is off; eyes over the table are not counted as "never came on". The builder draws the
+  table with count marks and, in a replay, the crowd (`frame.tq`).
+- Your own program (`progs.js`, WO-9191): the basics run checks the table keeps running while the next machine is not
+  ready and READY stays on; `nextName(f, type)` names the machine after each one on your line.
+- 480 V: the table drive M2 is `PWR.TABLE_M2` (1/2 hp, FLC 1.1 A at 460 V, O:0/1; `motorDef(type, ld)`, `loadsOf(type)`);
+  `BOTTLE.LOADS('accum')` has K2/OL2 "TABLE DRIVE". A drive on the network names it "table drive" and its BOOL
+  `TABLE_RUN`. Network: 9 controllers + the central HMI + the laptop need 11 ports, so the suggested line switch is the
+  `bms20` (Stratix 5700 1783-BMS20CGL, 16 Fast Ethernet + 2 Gigabit combo ports) when the `bms10` is too small. Links:
+  `AccumTable_HS`. Not guarded, no air.
+- 3D: the slat deck, side guides and discharge funnel, the M2 motor, the crowd from `s.tq` (`view.tbl`). HUD rows: on
+  the table n of C, the table drive, fallen over.
+
+Tests: run-all group `accum6e` (`plc-factory-tests/accum-checks.js`) and the browser part `accum`.
+
+Not in 6e: the reject diverter with a checkweigher and the sorter (Part 6f), a bi-directional side table (off the line).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

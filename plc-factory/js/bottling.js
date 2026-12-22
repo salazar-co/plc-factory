@@ -12,11 +12,15 @@
   const otl = (cm, rows, addr, links) => rung(cm, rows, { op: 'OTL', addr, pre: 0 }, links);
   const B = { L: 0.09, GAP: 0.03, PITCH: 0.25, TARE: 25, FLOW: 1000, V: 0.8, TOL: 0.03, CASE: 6, IDEAL_S: 11, HOPPER: 600, CAPS: 600, LABELS: 800, CASES: 80 };
   const TYPES = ['unscrambler', 'rinser', 'filler', 'capper', 'blabeler', 'casepacker', 'palletizer'];
-  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer', fillcap: 'Filler-capper' };
+  const NAMES = { unscrambler: 'Bottle unscrambler', rinser: 'Rinser', filler: 'Filler', capper: 'Capper', blabeler: 'Bottle labeler', casepacker: 'Case packer', palletizer: 'Palletizer', fillcap: 'Filler-capper', accum: 'Accumulation table' };
   // (step 6 Part 6d) your factory can fill and cap on one machine, the filler-capper monoblock: KINDS is every bottling
   // machine type (the save keys), NUM the number in each machine's id (f1..f7, the monoblock f8: an id never changes type)
-  const KINDS = TYPES.concat(['fillcap']);
-  const NUM = { unscrambler: 1, rinser: 2, filler: 3, capper: 4, blabeler: 5, casepacker: 6, palletizer: 7, fillcap: 8 };
+  const KINDS = TYPES.concat(['fillcap', 'accum']);
+  const NUM = { unscrambler: 1, rinser: 2, filler: 3, capper: 4, blabeler: 5, casepacker: 6, palletizer: 7, fillcap: 8, accum: 9 };
+  // (step 6 Part 6e) machines that sit between the line's machines: the accumulation table. One of each at most, after the
+  // machine you pick (layout.extra); EXTRAS lists them, AFTER where each may go.
+  const EXTRAS = ['accum'];
+  const AFTER = { accum: ['unscrambler', 'rinser', 'filler', 'capper', 'fillcap', 'blabeler', 'casepacker'] };
   const fills = t => t === 'filler' || t === 'fillcap', caps = t => t === 'capper' || t === 'fillcap';
   // the monoblock's two heads on its 5 m frame: the fill valve and the capping chuck
   const FC = { F: 1.6, C: 3.3 };
@@ -35,8 +39,15 @@
       'I:0/4': { tag: 'PE_CAP', desc: 'Photo-eye under the capping chuck, ON when a bottle is in place' }, 'I:0/5': { tag: 'CAP_OK', desc: 'Cap chute sensor, ON while there are caps' },
       'I:0/6': { tag: 'TORQUE_OK', desc: 'Chuck clutch switch, ON when the cap is screwed down tight' }, 'I:1.0': { tag: 'WEIGHT', desc: 'Load cell under the fill valve, grams (bottle plus drink)' },
       'O:0/1': { tag: 'FILL', desc: 'Fill valve solenoid' }, 'O:0/2': { tag: 'CHUCK', desc: 'Capping chuck: picks a cap and screws it on' },
-      'B3:0/1': { tag: 'FULL', desc: 'The bottle under the valve has reached its fill weight' }, 'B3:0/2': { tag: 'CAPPED', desc: 'The bottle under the chuck is done' } }
+      'B3:0/1': { tag: 'FULL', desc: 'The bottle under the valve has reached its fill weight' }, 'B3:0/2': { tag: 'CAPPED', desc: 'The bottle under the chuck is done' } },
+    // (Part 6e) the accumulation table: single-file belts in and out (M1) and the table's own drive (M2)
+    accum: { 'I:0/2': { tag: 'PE_FULL', desc: 'Photo-eye over the table at its full mark, ON while bottles stand under it' }, 'I:0/3': { tag: 'PE_LOW', desc: 'Photo-eye over the table near the discharge, OFF when the table is (nearly) empty' },
+      'O:0/1': { tag: 'TABLE', desc: 'Table drive (M2): moves the bottles across the table to the discharge' },
+      'B3:0/1': { tag: 'TBL_FULL', desc: 'The table is full: held on for a moment after PE_FULL clears' } }
   };
+  // The table (Part 6e): bottles come off the infeed belt at TBL.IN, cross the table and go back to single file at
+  // TBL.OUT. It holds CAP[model][size] bottles; a bottle needs TBL.T seconds to cross it.
+  const TBL = { IN: 1.2, OUT: 3.8, T: 4, CAP: { small: { 500: 60, 1000: 40 }, large: { 500: 150, 1000: 100 } } };
   // Faster heads (step 6 Part 4b): an inline filler with n valves or an inline twin capper. The belt keeps running and
   // two pins hold the bottles: the entry gate (a stop gate you place, IN_GATE) and the exit pin (part of the head,
   // OUT_GATE). Valve or chuck k is at the head's point minus (k-1) x INLINE.P; the exit pin is INLINE.PIN past valve 1.
@@ -83,6 +94,20 @@
   // ---------- Machine behaviour (plugs into packaging.js Station) ----------
   const bottlesIn = s => s.line.items.filter(b => b.kind === 'bottle' && b.state === 'belt' && b.x >= s.x0 && b.x < s.x1);
   const atX = (s, x, tol) => s.line.items.find(b => b.kind === 'bottle' && b.state === 'belt' && Math.abs(b.x - s.lx(x)) <= tol);
+  // (Part 6e) an eye over the accumulation table sees the bottles standing under it: the table fills from the discharge
+  // back, so with n of C on it the bottles reach back to OUT - (OUT - IN) x n / C. While bottles go on or off near the
+  // eye's mark it flickers (the gaps between moving bottles). Off the table it is an ordinary eye over the belt.
+  function tableEye(s, tag, x) {
+    const d = s.devOf(tag, x); if (!d) return false;
+    if (d.x < TBL.IN || d.x > TBL.OUT) return s.job(tag, x);
+    // a device you placed sees the bottles on the table as it would one on the belt (across a crowd of bottles a retro
+    // eye's beam is broken by their walls, so it sees them like a clear-object eye)
+    const MK = root.PLCF && root.PLCF.MK, last = s.tq[s.tq.length - 1];
+    if (s.build && d.kind && MK && MK.seesItem && last && !MK.seesItem(d.kind === 'pe_retro' ? 'pe_clear' : d.kind, s.lx(d.x), d.h || 0, Object.assign({}, last, { x: s.lx(d.x) }))) return false;
+    const C = DEFS.accum.cap(s), thr = C * (TBL.OUT - d.x) / (TBL.OUT - TBL.IN), n = s.tq.length;
+    if (Math.abs(n - thr) <= 2 && s.mv < 0.6) return (Math.floor(s.line.t / 0.15) + n) % 2 === 0;
+    return n >= thr;
+  }
   const fillOK = b => b.size && Math.abs(b.fill - b.size) <= b.size * B.TOL;
   // the head of a machine you built: how many valves or chucks, and where valve k is (1 = nearest the outfeed)
   const nOf = s => (s.build && s.build.n) || 1;
@@ -230,6 +255,43 @@
         capStep(s, dt, O, air, L, [{ k: 1, x: X.c, out: 2 }], 'fillcap');
       },
       sound: s => ({ motor: s.v > 0 ? 0.18 : 0, freq: 96, rattle: s.v > 0 ? 0.04 : 0, water: s.out[1] ? 0.25 : 0, whine: s.out[2] ? 0.05 : 0, wfreq: 520 }) },
+    // (Part 6e) the accumulation table. While the machine after it is stopped, the bottles that keep coming go onto the
+    // table instead of stopping the machines before it; when it runs again the table feeds them back, first in first out.
+    // s.tq: the bottles on the table (out of line.items while they are there). Full: the bottles that still come stand on
+    // the infeed belt, and while the machine before keeps pushing into them they fall over (READY off stops that).
+    accum: { air: false,
+      init(s) { s.tq = []; s.tipped = 0; s.mv = 9; s.pushT = 0; s.took = 0; s.tookHeld = 0; s.maxN = 0; s.outOrder = []; s.rdyN = 0; s.rdy = null; },
+      cap(s) { const m = s.build && s.build.model === 'large' ? 'large' : 'small'; return TBL.CAP[m][(s.line.size || 1000) === 500 ? 500 : 1000]; },
+      // a bottle that has reached the table's edge waits there while the table is stopped or full
+      hold(s, b) { return b.kind === 'bottle' && b.x + b.L / 2 >= s.lx(TBL.IN) - 0.005 && b.x - b.L / 2 < s.lx(TBL.IN) && (!s.out[1] || s.tq.length >= DEFS.accum.cap(s)); },
+      inputs(s, I) { I[2] = tableEye(s, 'PE_FULL', 1.5); I[3] = tableEye(s, 'PE_LOW', 3.6); },
+      step(s, dt, O, air, L) {
+        const C = DEFS.accum.cap(s); s.mv += dt;
+        if (O[1]) {
+          // onto the table: the bottle at the edge, if there is room
+          const b = L.items.find(x => x.kind === 'bottle' && x.state === 'belt' && x.x + x.L / 2 >= s.lx(TBL.IN) - 0.005 && x.x - x.L / 2 < s.lx(TBL.IN) + 0.05);
+          if (b && s.tq.length < C) { b.state = 'table'; b.tt = 0; s.tq.push(b); s.took++; if (!s.dsReady()) s.tookHeld++; s.mv = 0; }
+          for (const q of s.tq) q.tt += dt;
+          // back to single file: the oldest bottle that has crossed, when the discharge belt has room for it
+          const q = s.tq[0], at = s.lx(TBL.OUT) + B.L / 2;
+          if (q && q.tt >= TBL.T && s.v > 0 && !L.items.some(x => x.state === 'belt' && Math.abs(x.x - at) < x.L / 2 + B.L / 2 + 0.02)) {
+            s.tq.shift(); q.state = 'belt'; q.x = at; L.items.push(q); s.outOrder.push(q.id); s.mv = 0;
+          }
+        }
+        s.maxN = Math.max(s.maxN, s.tq.length);
+        // line pressure: the table full, its infeed belt full of standing bottles, and the machine before still pushing
+        // (on a bench the feed is the machine before: it feeds while READY is on)
+        const p = s.prev(), standing = bottlesIn(s).filter(x => x.x < s.lx(TBL.IN)).length, pushing = p ? p.v > 0 : !!s.readyOut;
+        if (s.tq.length >= C && standing >= 5 && pushing) s.pushT += dt; else s.pushT = 0; // the infeed belt backed up from the table's edge
+        if (s.rdy !== null && s.rdy !== s.readyOut) s.rdyN++; s.rdy = s.readyOut;
+        if (s.pushT > 2.5) {
+          s.pushT = 0; const v = s.tq.splice(Math.floor(Math.random() * Math.min(8, s.tq.length)), 1)[0];
+          if (v) { v.state = 'drop'; v.t = 0; v.x = s.lx(TBL.IN + 0.2); L.items.push(v); L.stats.dropped++; s.tipped++; }
+          s.once('tip', true, `Bottles are falling over on the ${NAMES.accum.toLowerCase()}: it is full and the ${p ? (NAMES[p.type] || p.type).toLowerCase() : 'machine before'} keeps pushing into it.`);
+        }
+        if (s.tq.length < C) s._ev.tip = false;
+      },
+      sound: s => ({ motor: s.v > 0 ? 0.16 : 0, freq: 88, rattle: s.out[1] && s.tq.length ? 0.12 : 0.03 }) },
     blabeler: { air: true, refill: ['labels', B.LABELS, 'New label roll loaded.'],
       hold(s, b) { return b.kind === 'bottle' && !b.pocket && !!b.screwWait && b.x >= s.x0; },
       init(s) { s.labels = B.LABELS; s.gap = B.PITCH - B.L; s.pusher = 0; s.rejGood = 0; s.rejBad = 0; s.n = 0; },
@@ -400,6 +462,32 @@
       Lt[1] = ote('Amber: waiting for the next machine or for caps', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')], [null, c('XIO', 'I:0/5')]], 'O:0/6', [[0, 1], [0, 2]]);
       R.push(...Lt);
     }
+    if (type === 'accum') {
+      // (Part 6e) the accumulation table: the belts and the table run whenever the machine runs, so the bottles that the
+      // next machine can't take go onto the table; READY tells the machine before to stop only once the table is full.
+      // o.starter: the habit from every other machine (belt with DS_READY, READY with the belt): the table never fills.
+      // o.raw: READY straight off PE_FULL, with no timers: it chatters while the table empties.
+      R.push(runRung(false));
+      if (o.starter) {
+        R.push(ote('Belts run while the next machine is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
+        R.push(ote('Table runs with the belts', [[c('XIC', 'O:0/0')]], 'O:0/1'));
+        R.push(ready());
+      } else {
+        R.push(ote('Belts run while the machine runs (not only while the next one is ready)', [[c('XIC', 'B3:0/0')]], 'O:0/0'));
+        R.push(ote('Table runs while the machine runs', [[c('XIC', 'B3:0/0')]], 'O:0/1'));
+        if (o.raw) R.push(ote('Tell the machine before: ready unless the table is full', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/2')]], 'O:0/4'));
+        else {
+          R.push(ton('PE_FULL on for 1 s: the table is full', [[c('XIC', 'I:0/2')]], 'T4:0', 1000));
+          R.push(ton('PE_FULL off for 3 s: there is room again', [[c('XIO', 'I:0/2')]], 'T4:1', 3000));
+          R.push(otl('Table full', [[c('XIC', 'T4:0/DN')]], 'B3:0/1'));
+          R.push(otu('Room again', [[c('XIC', 'T4:1/DN')]], 'B3:0/1'));
+          R.push(ote('Tell the machine before: ready unless the table is full', [[c('XIC', 'B3:0/0'), c('XIO', 'B3:0/1')]], 'O:0/4'));
+        }
+      }
+      const Lt = lights(false);
+      if (!o.starter) Lt[1] = ote('Amber: the table is full, or the next machine is not ready', [[c('XIC', 'B3:0/0'), c('XIO', 'I:0/7')], [null, c(o.raw ? 'XIC' : 'XIC', o.raw ? 'I:0/2' : 'B3:0/1')]], 'O:0/6', [[0, 1], [0, 2]]);
+      R.push(...Lt);
+    }
     if (type === 'blabeler') {
       R.push(runRung(false));
       R.push(ote('Belt runs while the case packer is ready', [[c('XIC', 'B3:0/0'), c('XIC', 'I:0/7')]], 'O:0/0'));
@@ -442,6 +530,7 @@
     filler: () => bottle(),
     capper: () => bottle(0, { fill: 1000 }),
     fillcap: () => bottle(),
+    accum: () => bottle(0, { fill: 1000, capped: true, capTight: true }),
     blabeler: n => bottle(0, { fill: n % 5 === 0 ? 700 : 1000, capped: true, capTight: true }),
     casepacker: () => bottle(0, { fill: 1000, capped: true, capTight: true, label: 'good' })
   });
@@ -496,6 +585,21 @@
       test: { kind: 'run', seconds: 50, script: startOnly,
         checks: s => { const out = outB(s), bad = out.filter(b => !fillOK(b)).length, un = out.filter(b => !b.capped || !b.capTight).length;
           return [[out.length >= 8, `${out.length} bottles came through`, `Only ${out.length} bottles came through.`], [bad === 0, 'Every bottle filled within 3%', `${bad} bottles were filled wrong.`], [un === 0, 'Every bottle capped tight', `${un} bottles left with no cap or a loose one.`]]; } } }],
+    accum: [{ id: 'b9a', num: 'WO-8901', title: 'Keep the filler running while the labeler is down', from: 'Line lead',
+      brief: 'The accumulation table is there so that a short stop after it does not stop the machines before it. Its program came from a plain conveyor: the belts stop when the next machine is not ready, so the table never takes a bottle and the filler stops with the labeler. Run the belts and the table whenever the machine runs, and tell the machine before to stop only once the table is full.',
+      req: ['CONV and TABLE run while RUN, not only while DS_READY.', 'READY off once the table is full: PE_FULL on for 1 s (T4:0). READY back on after PE_FULL has been off for 3 s (T4:1).', 'No bottle falls over, every bottle comes out in order, and READY does not chatter.'],
+      learn: ['A buffer between machines keeps the line running through short stops: while the next machine is stopped, the table takes what the machine before still makes, and gives it back once the next one runs again. Its size is time: bottles it holds over bottles a minute.',
+        'The machines after a buffer must run faster than the ones before it, or the table never empties after a stop. That is why line builders set the speeds in a V: the filler slowest, the machines either side of it faster.',
+        'An eye over moving bottles flickers at its mark. A TON on the eye and another on its inverse turn the flicker into one clean change each way (a debounce, with hysteresis).'],
+      hints: ['Take XIC DS_READY out of the belt rung, and run TABLE off RUN.', 'TON T4:0 1000 ms on XIC PE_FULL, TON T4:1 3000 ms on XIO PE_FULL; OTL TBL_FULL (B3:0/1) on T4:0.DN, OTU it on T4:1.DN.', 'READY: XIC RUN, XIO TBL_FULL.'],
+      starter: program('accum', { starter: true }), answer: program('accum'),
+      test: { kind: 'run', seconds: 130, script: startOnly.concat([{ t: 10, prop: { dsHold: true } }, { t: 90, prop: { dsHold: false } }]),
+        checks: s => { const out = outB(s), ord = out.every((b, i) => !i || b.id > out[i - 1].id);
+          return [[s.tookHeld >= 15, `The table took ${s.tookHeld} bottles while the next machine was stopped`, s.tookHeld ? `The table took only ${s.tookHeld} bottles while the next machine was stopped for 80 s.` : 'The table took no bottles while the next machine was stopped: the belts stopped with DS_READY, so the machine before had to stop too.'],
+            [s.tipped === 0, 'No bottle fell over', `${s.tipped} bottles fell over: the table was full and READY stayed on, so the machine before kept pushing.`],
+            [s.rdyN <= 6, `READY changed ${s.rdyN} times`, `READY switched ${s.rdyN} times: it follows PE_FULL as the bottles flicker under it. Time it on and off.`],
+            [out.length >= 30 && ord, `${out.length} bottles came out, in order`, out.length < 30 ? `Only ${out.length} bottles came out.` : 'The bottles came out in the wrong order.'],
+            [s.tq.length <= 8, `The table emptied to ${s.tq.length} bottles once the next machine ran again`, `${s.tq.length} bottles are still on the table 40 s after the next machine started again.`]]; } } }],
     blabeler: [{ id: 'b5a', num: 'WO-8501', title: 'Reject the right bottle', from: 'Quality',
       brief: 'The camera checks fill level, cap and label. The reject pusher is 1 m further on, 4 timing-screw pockets later, so by the time a bad bottle reaches the pusher the camera is looking at a different bottle. Rejecting "when the camera says bad" pushes off good bottles and lets bad ones through. Track each bottle with a shift register.',
       req: ['BSL B3:1, length 8, source BAD (I:0/3), clocked by SCREW_PULSE.', 'REJECT when B3:1/4 is on, during the pulse.', 'No bad bottle gets past, no good bottle rejected.'],
@@ -520,6 +624,7 @@
   WO.filler[0].test.Sim = (() => { const S = bench('filler', 0.3), T = WO.filler[0].test; return class { constructor() { const s = new S(); T.before(s); return s; } }; })();
   WO.capper[0].test.Sim = bench('capper', 0.3);
   WO.fillcap[0].test.Sim = bench('fillcap', 0.3);
+  WO.accum[0].test.Sim = PK.bench('accum', { line: LINE, gap: 1.0, ready: true });
   WO.blabeler[0].test.Sim = bench('blabeler', 0.18);
   WO.casepacker[0].test.Sim = bench('casepacker', 0.2);
 
@@ -615,12 +720,17 @@
     palletizer: PK.PARTS.k7
   };
   PARTS_BY_TYPE.fillcap = Object.assign({}, PARTS_BY_TYPE.filler, PARTS_BY_TYPE.capper);
+  PARTS_BY_TYPE.accum = { fulleye: { name: 'Table full eye', actions: [['clean', 'Clean the lens'], ['adjust', 'Re-aim the eye']],
+      look: s => `The eye looks across the table at its full mark. About ${s.tq.length} bottles on the table; its LED ${s.inputs()[2] ? 'is on' : 'is off'}.`,
+      meter: s => [['PE_FULL output', V(s.inputs()[2])], ['PE_LOW output', V(s.inputs()[3])]] },
+    panel: panelPart([['START', 0], ['STOP', 1], ['PE_FULL', 2], ['PE_LOW', 3], ['DS_READY', 7]]) };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['b' + (i + 1)] = PARTS_BY_TYPE[t]; });
   if (root.PLCF && root.PLCF.faults) Object.assign(root.PLCF.faults.PARTS, PARTS);
 
   // ---------- The plant ----------
   const LOADS = t => [{ k: 'K1', ol: 'OL1', load: 'M1', what: NAMES[t].toUpperCase() + ' CONVEYOR', rating: '0.25 kW  FLA 0.8 A', out: 'O:0/0' }]
-    .concat(t === 'palletizer' ? [{ k: 'K2', ol: 'OL2', load: 'M2', what: 'PALLET CONVEYOR', rating: '0.55 kW', out: 'O:0/2' }] : []);
+    .concat(t === 'palletizer' ? [{ k: 'K2', ol: 'OL2', load: 'M2', what: 'PALLET CONVEYOR', rating: '0.55 kW', out: 'O:0/2' }] : [])
+    .concat(t === 'accum' ? [{ k: 'K2', ol: 'OL2', load: 'M2', what: 'TABLE DRIVE', rating: '0.37 kW', out: 'O:0/1' }] : []);
   const PLAN = PK.PLAN;
   // The plant's line. Your own factory (step 6) builds the same machines on its own floor plan: o.plan (place, ext, turns,
   // like PLAN), o.prefix for the ids (f1..f7), o.size (500 or 1000 mL) and o.lineName for the signs.
@@ -631,7 +741,7 @@
     const line = new PK.Line(T, Object.assign({ ext: plan.ext }, LINE, o.plan ? { plan } : {}));
     line.size = o.size || 1000;
     const M = T.map((t, i) => ({ id: (o.prefix || 'b') + NUM[t], kind: 'station', st: t, mod: 'bottling', lineName: o.lineName || null, name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [plan.place[i][0], plan.place[i][1]], rot: plan.place[i][2], turn: plan.turns[i] || null, link: plan.turns[i] ? 0 : (plan.ext[i] || 0),
-      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' }));
+      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' && t !== 'accum' }));
     if (o.size) changeover(line, o.size); // the filler's recipe matches the bottles on the line
     return M;
   }
@@ -654,10 +764,12 @@
     else if (m.st === 'capper') rows.push(['Caps left', s.caps, s.caps < 60 ? 'warm' : ''], ['Chuck', s.out[1] ? 'Running' : 'Off']);
     if (m.st === 'blabeler') rows.push(['Labels left', s.labels, s.labels < 80 ? 'warm' : ''], ['Rejected (bad / good)', s.rejBad + ' / ' + s.rejGood, s.rejGood ? 'bad' : ''], ['Register', m.plc && m.plc.R ? m.plc.R.slice(0, 8).map(b => b ? '1' : '0').join('') : '-']);
     if (m.st === 'casepacker') rows.push(['Cases left', s.cases, s.cases < 10 ? 'warm' : ''], ['Bottles counted', m.plc ? m.plc.C[0].acc : 0]);
+    if (m.st === 'accum') { const C = DEFS.accum.cap(s), n = s.tq.length;
+      rows.push(['On the table', `${n} of ${C} bottles`, n >= C ? 'bad' : n >= 0.85 * C ? 'warm' : ''], ['Table drive', s.out[1] ? 'Running' : 'Off'], ['Fallen over', s.tipped, s.tipped ? 'bad' : '']); }
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, KINDS, NUM, FC, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, KINDS, NUM, EXTRAS, AFTER, TBL, FC, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }

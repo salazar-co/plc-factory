@@ -130,7 +130,11 @@
     for (const k of ['plan', 'layout']) {
       let src = f[k] || null;
       // (Part 6d) a monoblock layout has one spot fewer than two machines; a save where it doesn't is a two-machine layout
-      if (src && src.mono && Array.isArray(src.m) && src.m.length !== catalog(out, src).length) src = Object.assign({}, src, { mono: false });
+      // (Part 6e) and one with a machine between has one more: a save whose spots don't fit its shape loses the extra, then the monoblock
+      if (src && Array.isArray(src.m) && src.m.length !== catalog(out, src).length) {
+        const tries = [{ extra: null }, { mono: false }, { mono: false, extra: null }].map(o => Object.assign({}, src, o));
+        src = tries.find(t => t.m.length === catalog(out, t).length) || tries[2];
+      }
       const n = catalog(out, src).length, L = n ? normLayout(src, n) : null; if (L) out[k] = L; else delete out[k];
     }
     // Part 2: the machines you build (drafts, the ones installed on the line, their last commissioning tests)
@@ -225,18 +229,30 @@
   // (Part 6d) the machines your line is made of, in line order: the seven bottling machines, or six with the filler-capper
   // monoblock (layout.mono: true), which does the fill and the cap step on one frame. L: the layout (default: the built one,
   // else the one being planned).
+  // (Part 6e) and the machines you put between them (layout.extra: { accum: the type it goes after }).
   function types(f, L) {
     const B = P.BOTTLE, p = product((f && f.product) || 'bottles');
     if (!B || !p || p.id !== 'bottles') return [];
     if (L === undefined) L = f && (f.layout || f.plan);
-    return L && L.mono ? B.TYPES.filter(t => t !== 'capper').map(t => (t === 'filler' ? 'fillcap' : t)) : B.TYPES.slice();
+    return typesOf(L);
   }
+  function typesOf(L) {
+    const B = P.BOTTLE; if (!B) return [];
+    const T = L && L.mono ? B.TYPES.filter(t => t !== 'capper').map(t => (t === 'filler' ? 'fillcap' : t)) : B.TYPES.slice();
+    const x = L && L.extra;
+    if (x) for (const t of B.EXTRAS || []) { const k = x[t] ? T.indexOf(sameStep(x[t], T)) : -1; if (k >= 0 && k < T.length - 1) T.splice(k + 1, 0, t); }
+    return T;
+  }
+  // the machine on a line that does the step of type t (the monoblock stands for the filler and the capper)
+  function sameStep(t, T) { if (T.includes(t)) return t; if (t === 'filler' || t === 'capper') return T.includes('fillcap') ? 'fillcap' : null; if (t === 'fillcap') return T.includes('capper') ? 'capper' : null; return null; }
   const MONO_STEP = { id: 'fill', ids: ['fill', 'cap'], name: 'Fill and cap', does: 'Fills each bottle by weight and screws its cap on, on one frame' };
+  // (Part 6e) the accumulation table does no step of the product: it keeps the machines before it running through short stops
+  const ACCUM_STEP = { id: 'buffer', ids: [], name: 'Buffer', does: 'Takes bottles while the machine after it is stopped and gives them back once it runs again' };
   function catalog(f, L) {
     const B = P.BOTTLE, p = product((f && f.product) || 'bottles');
     if (!B || !p || p.id !== 'bottles') return [];
-    return types(f, L).map((t, i) => ({ i, type: t, num: B.NUM[t], name: B.NAMES[t], step: t === 'fillcap' ? MONO_STEP : p.steps[B.TYPES.indexOf(t)],
-      air: t !== 'palletizer', refill: MACH.refill[t === 'fillcap' ? 'capper' : t] || null }));
+    return types(f, L).map((t, i) => ({ i, type: t, num: B.NUM[t], name: B.NAMES[t], step: t === 'fillcap' ? MONO_STEP : t === 'accum' ? ACCUM_STEP : p.steps[B.TYPES.indexOf(t)],
+      air: t !== 'palletizer' && t !== 'accum', refill: MACH.refill[t === 'fillcap' ? 'capper' : t] || null }));
   }
   const stepCount = (f, L) => catalog(f, L).length;
   const idOf = t => 'f' + ((P.BOTTLE && P.BOTTLE.NUM[t]) || 0); // your factory's machine ids: f1..f7, the monoblock f8
@@ -248,23 +264,48 @@
   //   { v: 1, m: [{ x, z, dir } or null, one per step], r: [route pick per link, -1 = the shortest clear one] }
   function normLayout(L, n) {
     if (!L || typeof L !== 'object' || !Array.isArray(L.m) || !n) return null;
-    const mono = !!L.mono && n === 6;
     const m = Array.from({ length: n }, (_, i) => {
       const q = L.m[i]; if (!q || typeof q !== 'object') return null;
       const x = Math.round(+q.x), z = Math.round(+q.z), dir = +q.dir === -1 ? -1 : 1;
       return Number.isFinite(x) && Number.isFinite(z) && Math.abs(x) < 100 && Math.abs(z) < 100 ? { x, z, dir } : null;
     });
     const r = Array.from({ length: n - 1 }, (_, i) => { const v = Math.round(+((L.r || [])[i])); return Number.isFinite(v) && v >= 0 && v < 30 ? v : -1; });
-    return mono ? { v: 1, mono: true, m, r } : { v: 1, m, r };
+    return shaped(L, m, r);
   }
-  const emptyLayout = (n, mono) => (mono ? { v: 1, mono: true, m: new Array(n).fill(null), r: new Array(Math.max(0, n - 1)).fill(-1) } : { v: 1, m: new Array(n).fill(null), r: new Array(Math.max(0, n - 1)).fill(-1) });
+  // a layout's shape: the monoblock (layout.mono) and the machines between (layout.extra), kept on a new m and r
+  function extraOf(L) {
+    const B = P.BOTTLE, x = L && L.extra, o = {};
+    if (x && typeof x === 'object' && B) for (const t of B.EXTRAS || []) if (B.AFTER[t] && B.AFTER[t].includes(x[t])) o[t] = x[t];
+    return Object.keys(o).length ? o : null;
+  }
+  function shaped(L, m, r) {
+    const o = { v: 1 }; if (L && L.mono) o.mono = true;
+    const x = extraOf(L); if (x) o.extra = x;
+    o.m = m; o.r = r; return o;
+  }
+  const emptyLayout = (n, sh) => shaped(sh && typeof sh === 'object' ? sh : { mono: !!sh }, new Array(n).fill(null), new Array(Math.max(0, n - 1)).fill(-1));
+  // (Part 6e) the same layout in a new shape: each machine keeps its spot, a new one waits to be placed, and a link keeps its
+  // route pick only while it joins the same two spots
+  function reshape(L, to) {
+    const T0 = typesOf(L), T1 = typesOf(to), old = t => (T0.includes(t) ? T0.indexOf(t) : t === 'fillcap' ? T0.indexOf('filler') : t === 'filler' ? T0.indexOf('fillcap') : -1);
+    const m = T1.map(t => { const k = old(t); return k >= 0 ? L.m[k] || null : null; });
+    const r = T1.slice(0, -1).map((t, j) => { const a = old(t), b = old(T1[j + 1]); return a >= 0 && b === a + 1 && L.r[a] >= 0 ? L.r[a] : -1; });
+    return shaped(to, m, r);
+  }
   // (Part 6d) the same layout with the monoblock on or off: on, it takes the filler's spot and the capper's goes; off, the
   // capper needs placing again (its links' route picks go back to the shortest clear one)
   function setMono(L, on) {
     if (!L || !!L.mono === !!on) return L;
-    const m = L.m.slice(), r = L.r.slice();
-    if (on) { m.splice(3, 1); r.splice(2, 2, -1); return { v: 1, mono: true, m, r }; }
-    m.splice(3, 0, null); r.splice(2, 1, -1, -1); return { v: 1, m, r };
+    const x = extraOf(L), to = { mono: !!on };
+    // a table after the filler or the capper goes after the monoblock, and after the capper once it is two machines again
+    if (x) { to.extra = {}; for (const t in x) to.extra[t] = on && (x[t] === 'filler' || x[t] === 'capper') ? 'fillcap' : !on && x[t] === 'fillcap' ? 'capper' : x[t]; }
+    return reshape(L, to);
+  }
+  // (Part 6e) put a machine between two of the line's machines (after: the type it follows), or take it out (after: null)
+  function setExtra(L, t, after) {
+    if (!L) return L;
+    const x = Object.assign({}, extraOf(L) || {}); if (after) x[t] = after; else delete x[t];
+    return reshape(L, { mono: !!L.mono, extra: x });
   }
 
   // ---------- Geometry (world metres) ----------
@@ -347,7 +388,7 @@
   // Everything about a layout: each link's route, the checks (all must pass to build it), notes, and the line plan for the
   // line engine (packaging.js Line: place, ext, turns, the same shape as a plant's PLAN)
   function validate(f, layout) {
-    const L0 = layout || (f && (f.plan || f.layout)) || null, cat = catalog(f, L0), n = cat.length, L = normLayout(L0, n) || emptyLayout(n, L0 && L0.mono);
+    const L0 = layout || (f && (f.plan || f.layout)) || null, cat = catalog(f, L0), n = cat.length, L = normLayout(L0, n) || emptyLayout(n, L0);
     const m = L.m, Bd = HALL.build, checks = [], notes = [], bad = { m: {}, link: {}, use: {} };
     const placed = m.filter(Boolean).length;
     // the links: the picked route, or the shortest one that runs clear of the machines, the hall and the links before it
@@ -445,11 +486,12 @@
   function list(a) { return a.length <= 1 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
 
   // A first layout to start from: an S in three rows, like the bottling plant's line, that passes every check
-  function suggest(f, mono) {
-    const n = stepCount(f, mono ? { mono: true } : null);
-    if (mono && n === 6) return { v: 1, mono: true, m: [{ x: -3, z: 5, dir: 1 }, { x: 5, z: 5, dir: 1 }, { x: 13, z: 5, dir: 1 }, { x: 18, z: 12, dir: -1 }, { x: 10, z: 12, dir: -1 }, { x: 5, z: 17, dir: 1 }], r: new Array(n - 1).fill(-1) };
-    if (n !== 7) return emptyLayout(n);
-    return { v: 1, m: [{ x: -3, z: 5, dir: 1 }, { x: 5, z: 5, dir: 1 }, { x: 13, z: 5, dir: 1 }, { x: 18, z: 12, dir: -1 }, { x: 10, z: 12, dir: -1 }, { x: 5, z: 17, dir: 1 }, { x: 13, z: 17, dir: 1 }], r: new Array(n - 1).fill(-1) };
+  // (Part 6d/6e) sh: the shape to suggest for (a layout, or true for the monoblock): six, seven or eight spots along the same S
+  const S_SPOTS = [[-3, 5, 1], [5, 5, 1], [13, 5, 1], [18, 12, -1], [10, 12, -1], [5, 17, 1], [13, 17, 1], [21, 17, 1]];
+  function suggest(f, sh) {
+    const shape = sh && typeof sh === 'object' ? { mono: !!sh.mono, extra: extraOf(sh) } : { mono: !!sh }, n = stepCount(f, shape);
+    if (n < 6 || n > S_SPOTS.length) return emptyLayout(n, shape);
+    return shaped(shape, S_SPOTS.slice(0, n).map(([x, z, dir]) => ({ x, z, dir })), new Array(n - 1).fill(-1));
   }
 
   // Your built line: the stand-in machines placed as laid out, on one line engine with your conveyors
@@ -493,7 +535,7 @@
   const built = f => !!(f && f.layout && validate(f, f.layout).ok);
 
   const FACTORY = { SHIFT_S, PRODUCTS, HALL, MSB, meter, product, obstacles, uses, feeders, defaults, norm, takt, perMin, fmtS, sizeOf, sizeLabel, rateText, steps, board, readout,
-    MACH, WALK, DESK_BLOCK, types, lineTypes, nWord, catalog, idOf, setMono, MONO_STEP, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
+    MACH, WALK, DESK_BLOCK, types, typesOf, lineTypes, nWord, catalog, idOf, setMono, setExtra, extraOf, MONO_STEP, ACCUM_STEP, normLayout, emptyLayout, zoneW, rectW, toW, outfeed, routes, segs, segRect, blocksFor, walkMap, validate, suggest, machines, built, fmtM, TOPS, lineTop };
   P.FACTORY = FACTORY;
   if (P.PLANTS) { const pl = P.PLANTS.find(x => x.id === 'factory'); if (pl) pl.built = true; }
   if (typeof module !== 'undefined' && module.exports) module.exports = { FACTORY };

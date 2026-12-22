@@ -35,7 +35,9 @@
     us5: { name: 'Stratix 2000 1783-US5T', short: 'US5T, 5 ports', ports: 5, price: 310, what: 'Unmanaged, 5 ports, link LEDs' },
     us8: { name: 'Stratix 2000 1783-US8T', short: 'US8T, 8 ports', ports: 8, price: 520, what: 'Unmanaged, 8 ports, link LEDs' },
     us16: { name: 'Stratix 2000 1783-US16T', short: 'US16T, 16 ports', ports: 16, price: 1050, what: 'Unmanaged, 16 ports, link LEDs' },
-    bms10: { name: 'Stratix 5700 1783-BMS10CGL', short: 'BMS10CGL, 10 ports, managed', ports: 10, price: 3150, managed: true, what: 'Managed, 10 ports: each port\'s link, speed and errors' }
+    bms10: { name: 'Stratix 5700 1783-BMS10CGL', short: 'BMS10CGL, 10 ports, managed', ports: 10, price: 3150, managed: true, what: 'Managed, 10 ports: each port\'s link, speed and errors' },
+    // (Part 6e) a line with a machine in between has 9 controllers: with the central HMI and the laptop that is 11 ports
+    bms20: { name: 'Stratix 5700 1783-BMS20CGL', short: 'BMS20CGL, 18 ports, managed', ports: 18, price: 4950, managed: true, what: 'Managed, 16 Fast Ethernet and 2 Gigabit combo ports: each port\'s link, speed and errors' }
   };
   const SW_IDS = Object.keys(SWITCHES);
   // boot: about how many seconds after power-on each kind is on the network (who is first to an address)
@@ -200,7 +202,7 @@
   // Apprentice, "Set it up for me": the makers' machine networks and a line network on 10.10.20.x through a managed switch
   function suggest(f) {
     const ctx = ctxOf(f), s = empty(); if (!ctx) return s;
-    s.line = { sw: 'bms10', hmi: { how: 'static', ip: LINE_NET + 10, to: {} } };
+    s.line = { sw: ctx.mach.length + 2 <= SWITCHES.bms10.ports ? 'bms10' : 'bms20', hmi: { how: 'static', ip: LINE_NET + 10, to: {} } };
     ctx.mach.forEach((cm, i) => { const m = makerMach(cm); m.a1 = LINE_NET + (cm.util ? 30 : 11 + i); s.m[cm.t] = m; s.line.hmi.to[cm.t] = m.a1; });
     return normSys(s);
   }
@@ -716,7 +718,7 @@
     const V = VFD(), nd = netDrives(m, cm); if (!nd.length) return;
     m.io = Object.assign({}, m.io); m.drv = {};
     for (const d of nd) {
-      const what = `${m.short || m.name || ''} ${d.load === 'M2' ? 'pallet conveyor' : 'belt'}, ${d.load}`.trim();
+      const what = `${m.short || m.name || ''} ${d.load === 'M2' ? (m.st === 'accum' ? 'table drive' : 'pallet conveyor') : 'belt'}, ${d.load}`.trim();
       Object.assign(m.io, V.io(d, what));
       if (d.p[46] === 5) delete m.io[d.out];
       m.drv[d.id] = Object.assign(V.create(d), { k: +String(d.out).split('/')[1] });

@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2754,6 +2754,112 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  mono       the monoblock line (${line.ids}): ${made ? made.made : '?'} bottles in 180 s, the builder's chuck moved alone, bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' / ') + (errs.length > e0 ? ' / errors: ' + errs.slice(e0).join(' | ') : '')}`);
+  }
+  // (step 6 Part 6e) the accumulation table: picked in the planner after the capper, an eight-machine line, the table in
+  // 3D filling while the labeler is stopped, its build and bench test, its HMI rows, and taken out again
+  if (part('accum')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    const toasts = () => p.evaluate(() => [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent).join(' | '));
+    const clearJob = async () => {
+      await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    };
+    if (await p.evaluate(() => !!PLCF.game.save.factory)) await step('accum: clear the old job', clearJob);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    let pl = null;
+    await step('accum: a table after the capper in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.selectOption('#fp-accum', 'capper'); await p.waitForTimeout(300);
+      const t = await toasts();
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      pl = await p.evaluate(() => { const f = PLCF.game.save.factory, L = f.plan, v = PLCF.FACTORY.validate(f, L), side = (document.querySelector('#fp-side') || document.body).textContent.replace(/\s+/g, ' ');
+        return { extra: L && L.extra, n: L ? L.m.length : 0, ok: v.ok, sel: (document.querySelector('#fp-accum') || {}).value, between: /Between machines/.test(side), help: /keep running/.test(side), list: v.cat.map(c => c.type).join(',') }; });
+      pl.toast = t;
+      await p.screenshot({ path: path.join(OUT, 'accum-plan.png') });
+      await p.click('#fp-build'); await waitLine();
+    });
+    if (!pl || !pl.extra || pl.extra.accum !== 'capper' || pl.n !== 8 || !pl.ok || pl.sel !== 'capper' || !pl.between || !pl.help || !/goes after the capper/.test(pl.toast) || pl.list.split(',')[4] !== 'accum') notes.push('planner: ' + JSON.stringify(pl));
+    const line = await p.evaluate(() => { const G = PLCF.game, M = G.MACHINES.filter(m => m.kind !== 'utility'), m = G.byId('f9'), v = m && G.scene.views.find(x => x.m === m);
+      return { ids: M.map(x => x.id + ':' + x.st).join(' '), tbl: !!(v && v.tbl), name: m ? m.name : '' }; });
+    if (!/f4:capper f9:accum f5:blabeler/.test(line.ids) || line.ids.split(' ').length !== 8 || !line.tbl) notes.push('the line: ' + JSON.stringify(line));
+    let run = null;
+    await step('accum: the labeler stops, the table fills', async () => {
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector('#hm-lstart').click());
+      for (let k = 0; k < 20 && !(await p.evaluate(() => PLCF.game.MACHINES.filter(m => m.kind !== 'utility').every(m => m.plc.out()[0]))); k++) await p.waitForTimeout(150);
+      await p.evaluate(() => PLCF.hmi.close());
+      run = await p.evaluate(() => {
+        const M = PLCF.game.MACHINES, F = PLCF.faults, lab = PLCF.game.byId('f5'), acc = PLCF.game.byId('f9');
+        let maxN = 0;
+        for (let i = 0; i < 30000; i++) {
+          lab.sim.stopHeld = i >= 3000 && i < 3030;
+          for (const m of M) { m.plc.setInputs(F.elecIn(m, m.sim.inputs(), 0.01)); if (m.sim.analog) m.plc.setAnalog(PLCF.lx.ai(m.sim)); m.plc.scan(10); m.sim.applyOutputs(F.elecOut(m, m.plc.out(), 0.01)); if (m.sim.setAO) m.sim.setAO(m.plc.AO); m.sim.step(0.01); }
+          maxN = Math.max(maxN, acc.sim.tq.length);
+        }
+        for (const m of M) m.sim.events.length = 0;
+        const rows = PLCF.BOTTLE.readout(acc).map(r => r[0] + ': ' + r[1]).join('; ');
+        return { made: PLCF.game.LINE.stats.made, dropped: PLCF.game.LINE.stats.dropped, tq: acc.sim.tq.length, maxN, tipped: acc.sim.tipped, rows, labRun: !!lab.plc.out()[0] };
+      });
+      await p.evaluate(() => { const G = PLCF.game, S = G.scene, v = S.views.find(x => x.m.id === 'f9'); G.setMode('orbit'); S.goal = null; const c = v.g.localToWorld(new THREE.Vector3(2.5, 0.9, 0)); Object.assign(S.orbit, { theta: 0.5 + v.g.rotation.y, phi: 0.95, r: 4.2 }); S.orbit.target.copy(c); });
+      await p.waitForTimeout(1500);
+      await p.screenshot({ path: path.join(OUT, 'accum-3d.png') });
+    });
+    if (!run || run.labRun || !(run.tq >= 10) || run.tipped || run.dropped || !/On the table: \d+ of (40|60) bottles/.test(run.rows)) notes.push('the table filling: ' + JSON.stringify(run));
+    const S = () => p.evaluate(() => { const s = PLCF.machineBuilder.state(); return { T: s.type, m: s.build.head.m || 'std', testing: s.testing, play: !!s.play, dev: JSON.stringify(s.build.dev),
+      last: s.last ? { pass: s.last.pass, runs: s.last.runs.map(r => r.name + ' ' + (r.pass ? 'pass' : 'fail: ' + r.lines.filter(l => !l.pass).map(l => l.text).join('; '))).join(' / ') } : null,
+      side: (document.querySelector('#mb-side') || {}).textContent || '', svg: !!document.querySelector('.mb-table'), crowd: !!document.querySelector('.mb-crowd') }; });
+    let b0 = null, b1 = null, b2 = null;
+    await step('accum: the table in the machine builder', async () => {
+      await p.click('#build-mach'); await p.waitForTimeout(500);
+      await p.click('[data-type=accum]'); await p.waitForTimeout(300);
+      b0 = await S();
+      await p.click('[data-sel-head]').catch(() => {}); await p.waitForTimeout(150);
+      const lg = await p.$('[data-model="large"]'); if (lg) { await lg.click(); await p.waitForTimeout(150); }
+      b1 = await S();
+      const sm = await p.$('[data-model="std"]'); if (sm) { await sm.click(); await p.waitForTimeout(150); }
+      const d0 = (await S()).dev;
+      await p.click('#mb-maker'); await p.waitForTimeout(100);
+      if ((await S()).dev === d0 && d0) await p.click('#mb-maker');
+      await p.waitForTimeout(200);
+      await p.click('#mb-test');
+      for (let k = 0; k < 120; k++) { await p.waitForTimeout(250); b2 = await S(); if (!b2.testing && b2.last) break; }
+      await p.screenshot({ path: path.join(OUT, 'accum-builder.png') });
+      if (b2.play) await p.click('#mb-stopw');
+      await p.click('#mb-close'); await p.waitForTimeout(300);
+    });
+    if (!b0 || b0.T !== 'accum' || !b0.svg || !/accumulation table/i.test(b0.side)) notes.push('builder: ' + JSON.stringify(b0 && { T: b0.T, svg: b0.svg, side: b0.side.slice(0, 120) }));
+    if (!b1 || b1.m !== 'large' || !/150 of 500 mL|100 bottles/.test(b1.side)) notes.push('the large table: ' + JSON.stringify(b1 && { m: b1.m, side: b1.side.slice(0, 200) }));
+    if (!b2 || !b2.last || !b2.last.pass) notes.push('bench test: ' + JSON.stringify(b2 && b2.last));
+    let hm = '';
+    await step('accum: its HMI', async () => {
+      await p.evaluate(() => PLCF.hmi.open(PLCF.game.byId('f9'))); await p.waitForTimeout(500);
+      hm = await p.evaluate(() => document.querySelector('#hmi').textContent.replace(/\s+/g, ' '));
+      await p.evaluate(() => PLCF.hmi.close());
+    });
+    if (!/Accumulation table/.test(hm)) notes.push('HMI: ' + hm.slice(0, 160));
+    let out = null;
+    await step('accum: no table again in the planner', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.selectOption('#fp-accum', ''); await p.waitForTimeout(300);
+      out = await p.evaluate(() => { const L = PLCF.game.save.factory.plan; return { extra: L.extra || null, n: L.m.length, placed: L.m.filter(Boolean).length, built: !!(PLCF.game.save.factory.layout.extra) }; });
+      out.toast = await toasts();
+      await p.evaluate(() => { const b = document.querySelector('#fp-close'); if (b) b.click(); });
+      await p.waitForTimeout(300);
+    });
+    if (!out || out.extra || out.n !== 7 || out.placed !== 7 || !out.built || !/No accumulation table/.test(out.toast)) notes.push('no table again: ' + JSON.stringify(out));
+    await step('accum: clear the job', async () => {
+      await clearJob();
+      for (let k = 0; k < 20; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !PLCF.game.MACHINES.length)) break; } catch (e) { /* reloading */ } }
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  accum      the table line (${line.ids}): ${run ? `${run.maxN} bottles on the table at most while the labeler was stopped, ${run.tipped} fell over` : '?'}, bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

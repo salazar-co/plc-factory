@@ -143,6 +143,15 @@
       s += R(2.4, 0.71, 1.2, 0.14, 'mb-pallet') + R(4.92, -0.12, 0.03, 0.12, 'mb-stop');
       if (o && o.pal) for (let k = 0; k < Math.min(8, o.pal); k++) s += R(2.42 + (k % 4) * 0.29, 0.71 - 0.17 * (1 + Math.floor(k / 4)), 0.27, 0.16, 'mb-case');
     }
+    if (T === 'accum') {
+      // (Part 6e) the table from 1.20 m to 3.80 m, with the count the crowd reaches each mark at (the job's first bottle
+      // size), and in a replay the crowd itself, filling from the discharge back
+      const TB = BT.TBL, sz = MK.sizesOf(job())[0] || 1000, C = TB.CAP[H.id === 'large' ? 'large' : 'small'][sz === 500 ? 500 : 1000], L0 = TB.OUT - TB.IN;
+      s += R(TB.IN, -0.035, L0, 0.035, 'mb-table') + Tx((TB.IN + TB.OUT) / 2, -0.33, `table: ${C} bottles of ${sz === 500 ? '500 mL' : '1 L'}`, 'mb-hl', ' text-anchor="middle"');
+      if (o && o.tq) s += R(TB.OUT - L0 * Math.min(1, o.tq / C), -0.22, L0 * Math.min(1, o.tq / C), 0.185, 'mb-crowd');
+      const step = C > 80 ? 25 : 10;
+      for (let n = step; n <= C; n += step) { const x = TB.OUT - L0 * n / C; s += Ln(x, -0.035, x, -0.08, 'mb-tick') + Tx(x, -0.1, String(n), 'mb-ax', ' text-anchor="middle"'); }
+    }
     if (!H.fixed) s += Ln(hx, -0.7, hx, 0.01, 'mb-hx') + Tx(hx, -0.72, H.point, 'mb-hl', ' text-anchor="middle"');
     // where the head works on a bottle
     if (T === 'filler' || T === 'capper') for (let k = 1; k <= (H.n || 1); k++) { const x = MK.valveAt(hx, k); s += R(x - 0.03, -0.006, 0.06, 0.012, 'mb-win'); }
@@ -302,6 +311,7 @@
   function headCard(open) {
     const H = MK.headOf(B), ML = MK.MODELS[T];
     if (!open && H.x2 !== undefined) return `<div class="mb-headline"><span><b>Heads:</b> ${esc(H.point)} at ${MK.fmtM(B.head.x)}, ${esc(H.point2)} at ${MK.fmtM(B.head.x2)}</span><button data-sel-head="1">Move them</button></div>`;
+    if (!open && H.fixed && ML.length > 1) return `<div class="mb-headline"><span><b>Head:</b> ${esc(H.name)}</span><button data-sel-head="1">Change it</button></div>`; // (Part 6e) the table: small or large
     if (!open) return `<div class="mb-headline"><span><b>Head:</b> ${esc(H.name)}, ${esc(H.point)} at ${MK.fmtM(B.head.x)}</span>${H.fixed ? '' : `<button data-sel-head="1">${ML.length > 1 ? 'Move or change it' : 'Move it'}</button>`}</div>`;
     if (H.x2 !== undefined) {
       // (Part 6d) the monoblock: each head on its own
@@ -312,6 +322,7 @@
     }
     const models = ML.length < 2 ? '' : `<p class="mb-lab">Model</p><div class="fp-row mb-chips">${ML.map(h => `<button data-model="${h.id}" aria-pressed="${h === H}">${esc(modelName(h))} · ${money(h.price)}</button>`).join('')}</div>
       <p class="mb-small">A new model keeps your parts where they are; jobs it doesn't have go spare. "Start from the machine maker's drawing" lays the parts out for it.</p>`;
+    if (H.fixed) return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p>${models}<p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p></div>`;
     return `<div class="fp-sel"><p><b>${esc(H.name)}</b> · ${money(H.price)}</p>${models}<p class="mb-small">${esc(H.does)}</p><p class="mb-small">Comes with: ${H.comes.map(esc).join('; ')}.</p>
       <p>${esc(H.point.replace(/^./, c => c.toUpperCase()))} at <b>${MK.fmtM(B.head.x)}</b> (it can go from ${MK.fmtM(H.min)} to ${MK.fmtM(H.max)}).</p>
       <div class="fp-row"><button data-hmv="-0.05" aria-label="Move the head back 5 cm">◀ 5 cm</button><button data-hmv="-0.01" aria-label="Move the head back 1 cm">◀ 1 cm</button><button data-hmv="0.01" aria-label="Move the head on 1 cm">1 cm ▶</button><button data-hmv="0.05" aria-label="Move the head on 5 cm">5 cm ▶</button></div>

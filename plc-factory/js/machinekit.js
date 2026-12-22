@@ -87,7 +87,11 @@
     fillcap: { name: 'Monoblock heads: one fill valve and one capping chuck', price: 39500, x: 1.6, min: 0.6, max: 3.6, point: 'fill valve',
       x2: 3.3, min2: 1.2, max2: 4.4, point2: 'chuck', gap2: 0.6,
       does: 'A fill valve over its load cell and a capping chuck with its cap chute, on one frame over one belt. Each only works on a bottle within 3 cm of it, and every stop of the belt stops both.',
-      comes: ['Fill valve (FILL, output Pt01)', 'Load cell and weight transmitter (WEIGHT, 4-20 mA, Ch00)', 'Recipe selector on the HMI (SIZE_1L)', 'Capping chuck (CHUCK, output Pt02)', 'Cap hopper and chute sensor (CAP_OK, input Pt05)', 'Clutch torque switch (TORQUE_OK, input Pt06)'] }
+      comes: ['Fill valve (FILL, output Pt01)', 'Load cell and weight transmitter (WEIGHT, 4-20 mA, Ch00)', 'Recipe selector on the HMI (SIZE_1L)', 'Capping chuck (CHUCK, output Pt02)', 'Cap hopper and chute sensor (CAP_OK, input Pt05)', 'Clutch torque switch (TORQUE_OK, input Pt06)'] },
+    // (step 6 Part 6e) the accumulation table between two machines: fixed on its frame from 1.20 m to 3.80 m
+    accum: { name: 'Inline accumulation table, small', short: 'Small table', price: 26000, x: 1.2, min: 1.2, max: 1.2, point: 'table', fixed: true,
+      does: 'A wide slat-chain table between the infeed belt and the outfeed belt, from 1.20 m to 3.80 m. While the outfeed backs up, bottles spread across it in a crowd; side guides funnel them back into single file at the discharge. It holds 40 bottles of 1 L or 60 of 500 mL, and a bottle takes about 4 s to cross it. It fills from the discharge back, so an eye over the table sees the crowd reach it at a certain count.',
+      comes: ['Table drive M2 (TABLE, output Pt01)', 'Side guides and the discharge funnel'] }
   };
   // The jobs (tags) of the machine maker's program that a device you place does. dev: what kind of device can do it.
   // what: the product the sensor looks at there. need: without it the machine can't do its job.
@@ -115,14 +119,19 @@
     fillcap: [{ tag: 'PE_FILL', dev: 'sense', what: 'empty', on: 'a bottle is in place under the fill valve', where: 'so a bottle stops centred under the valve', need: true,
       missing: 'the program never knows a bottle is under the valve, so it never fills.' },
     { tag: 'PE_CAP', dev: 'sense', what: 'full', on: 'a bottle is in place under the chuck', where: 'so a bottle stops centred under the chuck', need: true,
-      missing: 'the program never knows a bottle is under the chuck, so it never caps.' }]
+      missing: 'the program never knows a bottle is under the chuck, so it never caps.' }],
+    accum: [{ tag: 'PE_FULL', dev: 'sense', what: 'full', on: 'the crowd of bottles on the table has reached it', where: 'over the table, at the count where the machine before should stop', need: true,
+      missing: 'the program never knows the table is full, so READY stays on and the machine before keeps pushing bottles into a full table.' },
+    { tag: 'PE_LOW', dev: 'sense', what: 'full', on: 'bottles stand on the table near its discharge', where: 'over the table, near the discharge', need: false,
+      missing: 'nothing tells the HMI that the table is (nearly) empty.' }]
   };
   // The machine maker's drawing: the stand-in's own devices (a line of these runs exactly like the bottling plant)
   const MAKER = {
     unscrambler: [['pe_clear', 'PE_BACKUP', 4.5]], rinser: [['pe_clear', 'PE_RINSE', 2.5]], filler: [['pe_clear', 'PE_FILL', 2.545]],
     capper: [['pe_clear', 'PE_CAP', 2.545]], blabeler: [['camera', 'CAMERA', 2.0], ['pusher', 'REJECT', 3.0]],
     casepacker: [['gate', 'GATE', 1.545], ['pe_clear', 'PE_COUNT', 1.7], ['pe_clear', 'ZONE_FULL', 2.48]], palletizer: [['pe_clear', 'PE_PICK', 4.6]],
-    fillcap: [['pe_clear', 'PE_FILL', 1.645], ['pe_clear', 'PE_CAP', 3.345]]
+    fillcap: [['pe_clear', 'PE_FILL', 1.645], ['pe_clear', 'PE_CAP', 3.345]],
+    accum: [['pe_clear', 'PE_FULL', 1.5], ['pe_clear', 'PE_LOW', 3.6]]
   };
   // (Part 6d) the monoblock: which head a job works at (the chuck for PE_CAP), and that head's point on a build
   const headX = (b, job) => (b.type === 'fillcap' && job === 'PE_CAP' ? b.head.x2 : b.head.x);
@@ -150,6 +159,8 @@
         does: 'Two capping chucks 21 cm apart. The belt keeps running: your entry gate lets two bottles in, the exit pin holds them while each chuck screws a cap on until its clutch says tight, then lets them out while the next two come in. A chuck only caps a bottle within 3 cm of it.',
         comes: ['Capping chucks CHUCK1 and CHUCK2 (outputs Pt01, Pt08)', 'Clutch torque switches TORQUE_OK1 and TORQUE_OK2 (inputs Pt04, Pt08)', 'Cap hopper and chute sensor (CAP_OK)', 'Exit pin OUT_GATE (output Pt03)'] })]
   };
+  MODELS.accum = [Object.assign({ id: 'std', n: 1 }, HEADS.accum), Object.assign({}, HEADS.accum, { id: 'large', n: 1, name: 'Inline accumulation table, large', short: 'Large table', price: 41000,
+    does: HEADS.accum.does.replace('40 bottles of 1 L or 60 of 500 mL', '100 bottles of 1 L or 150 of 500 mL').replace('A wide slat-chain table', 'A wider slat-chain table') })];
   for (const t of TYPES) if (!MODELS[t]) MODELS[t] = [Object.assign({ id: 'std', n: 1 }, HEADS[t])];
   const modelOf = (type, id) => (MODELS[type] || []).find(h => h.id === id) || (MODELS[type] || [])[0] || null;
   // the head of a build (its model, with its catalog data)
@@ -252,7 +263,7 @@
     const dev = b.dev.map(d => Object.assign({}, d));
     const H = headOf(b);
     return {
-      type: b.type, hx: b.head.x, hx2: b.head.x2, n: H.n, inline: !!H.inline, dev, build: b,
+      type: b.type, hx: b.head.x, hx2: b.head.x2, n: H.n, inline: !!H.inline, model: H.id, dev, build: b,
       devOf(job) { return dev.find(d => d.job === job) || null; },
       sense(s, job) { const d = this.devOf(job); return d ? this.state(s, d) : false; },
       // a device's output now: sensors by what they see (late ones lag), the camera while a bottle is in front of it,
@@ -381,6 +392,12 @@
           out[d.id] = n < 0.5 ? { ok: false, text: 'It is not after the camera: a bottle would reach it before it has been checked.' }
             : k > 15 ? { ok: false, text: 'It is more than 15 pockets after the camera; the shift register only holds 16.' }
               : { ok: off > -0.02 && off < 0.07, text: `${k} pockets after the camera${Math.abs(off) > 0.005 ? `, ${cm(off)} ${off < 0 ? 'short of' : 'past'} the pocket line` : ''}. The program pushes when the bottle's bit reaches ${k}.` }; }
+      } else if (T === 'accum' && d.job === 'PE_FULL') {
+        // (Part 6e) the count the crowd reaches it at, for each bottle size the job makes
+        const r = sizes.map(sz => fullAt(b, d.x, sz)), bad = r.find(x => x.ok === false), soft = r.find(x => x.ok === null);
+        out[d.id] = bad ? { ok: false, text: bad.text.replace(/^./, c => c.toUpperCase()) } : soft ? { ok: null, text: soft.text } : { ok: true, text: `READY goes off at about ${r.map(x => `${x.n} of ${x.C} bottles (${SZ[x.sz]})`).join(', ')}. The program waits 1 s before it turns READY off.` };
+      } else if (T === 'accum' && d.job === 'PE_LOW') {
+        const TB = BT().TBL; out[d.id] = { ok: d.x >= TB.IN && d.x <= TB.OUT ? null : false, text: d.x >= TB.IN && d.x <= TB.OUT ? 'Over the table: OFF once the crowd no longer reaches it.' : 'Off the table: it sees bottles going past, not the table.' };
       } else out[d.id] = { ok: null, text: '' };
       // what the sensor can see at its job (only a datasheet note: the test is the judge)
       if (DEVS[d.kind].sense) { const j = JB.find(q => q.tag === d.job), v = verdict(d.kind, d.h, j.what, sizes); out[d.id].sees = v; }
@@ -430,6 +447,8 @@
     filler: [0.15, sz => () => bottle(sz)],
     capper: [0.15, sz => () => bottle(sz, { fill: sz })],
     fillcap: [0.15, sz => () => bottle(sz)],
+    // (Part 6e) full, capped bottles 1 m apart (48 a minute), from a machine before that stops while READY is off
+    accum: [1.0, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true }), true],
     blabeler: [0.3, sz => n => bottle(sz, { fill: n % 5 === 0 ? Math.round(sz * 0.7) : sz, capped: true, capTight: true })],
     casepacker: [0.25, sz => () => bottle(sz, { fill: sz, capped: true, capTight: true, label: 'good' })],
     palletizer: [1.3, sz => () => ({ kind: 'case', L: 0.5, n: 6, good: true, size: sz })]
@@ -444,7 +463,7 @@
     const mv = line.move.bind(line); let acc = 0, n = 0;
     line.move = dt => {
       // the infeed: the next product once the belt has moved a pitch and the infeed is clear
-      if (fd && s.v > 0 && !s.noFeed) {
+      if (fd && s.v > 0 && !s.noFeed && (!fd[2] || s.readyOut)) {
         acc += s.v * dt; const pr = fd[1](size)(n + 1), L = pr.L;
         if (acc >= fd[0] && !line.items.some(x => x.state === 'belt' && x.x - x.L / 2 < s.x0 + L + 0.005)) { acc = 0; n++; line.newItem(s.x0 + L / 2, pr); }
       }
@@ -491,11 +510,30 @@
           [o.length ? lo === 0 : null, 'Every cap tight', `${lo} of ${o.length} caps went on loose.`, 'No bottles to check for caps'],
           [s.spilled === 0, 'No drink spilled', `The valve opened with no bottle under it: ${Math.round(s.spilled / 1000 * 10) / 10} kg of drink on the floor.`]]; },
       count: s => outB(s).length },
+    // (Part 6e) the table: the next machine stops for 80 s; the table takes what the machine before still makes, READY goes
+    // off once (or a few times) when it is full, nothing falls over, and it gives every bottle back, in order
+    accum: { seconds: 130, script: start.concat([{ t: 10, prop: { dsHold: true } }, { t: 90, prop: { dsHold: false } }]), unit: 'bottles', holds: [[10, 92]],
+      checks: s => { const o = outB(s), ord = o.every((x, i) => !i || x.id > o[i - 1].id), C = BT().DEFS.accum.cap(s);
+        return [[s.tookHeld >= Math.min(15, C / 2), `The table took ${s.tookHeld} bottles while the next machine was stopped`, s.tookHeld ? `The table took only ${s.tookHeld} bottles while the next machine was stopped for 80 s.` : 'The table took no bottles while the next machine was stopped.'],
+          [s.tipped === 0, 'No bottle fell over', `${s.tipped} bottles fell over: the table was full and READY stayed on, so the machine before kept pushing.`],
+          [s.rdyN <= 6, `READY changed ${s.rdyN} times`, `READY switched ${s.rdyN} times as the bottles flickered under PE_FULL.`],
+          [o.length >= 30 && ord, `${o.length} bottles came out, in order`, o.length < 30 ? `Only ${o.length} bottles came out.` : 'The bottles came out in the wrong order.'],
+          [s.tq.length <= 8, `The table emptied to ${s.tq.length} bottles once the next machine ran again`, `${s.tq.length} bottles are still on the table 40 s after the next machine started again.`]]; },
+      count: s => outB(s).length },
     palletizer: { seconds: 100, script: start, unit: 'bottles',
       checks: s => { const st = s.line.stats; return [[st.pallets >= 1, `${st.pallets} full pallet${st.pallets === 1 ? '' : 's'} sent out`, 'No full pallet was sent out in 100 s.'], [st.dropped === 0, 'No cases on the floor', `${st.dropped} cases ended up on the floor.`]]; },
       count: s => s.line.stats.onPallet * 6, outs: s => s.line.stats.onPallet, per: 6 }
   };
 
+  // (Part 6e) the table's full mark: an eye over the table at x sees the crowd reach it at this many bottles of C
+  function fullAt(b, x, size) {
+    const TB = BT().TBL, H = headOf(b), C = TB.CAP[H.id === 'large' ? 'large' : 'small'][size === 500 ? 500 : 1000];
+    if (x < TB.IN || x > TB.OUT) return { ok: false, n: null, C, text: `it is at ${fmtM(x)}, off the table (the table runs from ${fmtM(TB.IN)} to ${fmtM(TB.OUT)}): it sees the bottles going past one at a time, not the table filling up.` };
+    const n = Math.round(C * (TB.OUT - x) / (TB.OUT - TB.IN));
+    if (n >= C - 1) return { ok: null, n, C, text: `READY goes off at about ${n} of ${C} bottles (${SZ[size]}), with the table already full: the bottles still on the infeed belt have nowhere to go.` };
+    if (n < C / 4) return { ok: false, n, C, text: `READY goes off at about ${n} of ${C} bottles (${SZ[size]}): the machine before stops when the table has hardly started to fill, so it buffers almost nothing.` };
+    return { ok: true, n, C, sz: size, text: `READY goes off at about ${n} of ${C} bottles (${SZ[size]}).` };
+  }
   // One bench run: the PLC scans every 10 ms like on the line. A monitor watches each sensor (how often it switched, how
   // many products went past it) and the head (where the bottle was when the valve or chuck opened) for the explanations.
   function benchRun(b, size, opts) {
@@ -531,7 +569,8 @@
       }
       for (const it of s.line.items) {
         const was = mon.last.get(it.id), lx = it.x - s.x0;
-        if (was !== undefined && it.state === 'belt') for (const d of sens) if (was < d.x && lx >= d.x) mon.passed[d.id] = (mon.passed[d.id] || 0) + 1;
+        // (an eye over the accumulation table sees the crowd, not bottles going past: it is not counted)
+        if (was !== undefined && it.state === 'belt') for (const d of sens) if (was < d.x && lx >= d.x && !(T === 'accum' && d.x >= BT().TBL.IN && d.x <= BT().TBL.OUT)) mon.passed[d.id] = (mon.passed[d.id] || 0) + 1;
         mon.last.set(it.id, lx);
       }
       // the head: where was the bottle when the valve or chuck came on? (the monoblock: its valve, and its chuck on Pt02)
@@ -571,7 +610,7 @@
     }
     let o = 0; for (let k = 0; k < 16; k++) if (plc.O[k]) o |= 1 << k;
     let d = 0; s.build.dev.forEach((x, k) => { if (s.build.state(s, x)) d |= 1 << k; });
-    return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0 };
+    return { t: Math.round(s.line.t * 100) / 100, it, o, d, p: Math.round((s.pusher || 0) * 100) / 100, r: Math.round((s.robot || 0) * 100) / 100, hp: s.hopper, pal: s.pallet ? s.pallet.cases : 0, tq: s.tq ? s.tq.length : 0 };
   }
   // Why it failed, in plain words: missing jobs, sensors that never saw the product or switched twice per product,
   // and what the head and the devices' positions did
@@ -617,6 +656,7 @@
         else if (k < 0 && z.x < q[5]) add('ZONE_FULL is behind the 6th bottle of the queue: six bottles never reach it, so the robot is never called.'); }
     }
     if (T === 'palletizer') { const d = b.dev.find(x => x.job === 'PE_PICK'); if (d && d.x > 4.88) add('PE_PICK is past where the cases stop at the end of the belt (4.90 m): it never sees one.'); }
+    if (T === 'accum') { const d = b.dev.find(x => x.job === 'PE_FULL'); if (d) { const r = fullAt(b, d.x, size); if (r.text && r.ok === false) add('PE_FULL: ' + r.text); } }
     // what the machine itself reported
     const ev = []; for (const m of s.events || []) { const t = typeof m === 'string' ? m : m && m.text; if (t && !ev.includes(t)) ev.push(t); }
     ev.slice(0, 2).forEach(t => add('The machine: ' + t));
@@ -669,7 +709,7 @@
     return m;
   }
 
-  const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, H0, X0, X1, HMIN, HMAX, SZ,
+  const MK = { SHAPE, CASE_H, PITCH, DEVS, SENSORS, FRAME, HEADS, JOBS, MAKER, TYPES, fullAt, H0, X0, X1, HMIN, HMAX, SZ,
     MODELS, IP, PIN, modelOf, headOf, jobsOf, inlineJobs, inlineMaker, valveAt, pinAt, inlineNote,
     startBuild, makerBuild, normBuild, keyOf, runtime, seesItem, verdict, sizesOf, stopAt, queue, measure, rejectBit, vendorProgram, ioFor,
     price, money, cm, fmtM, bench, benchRun, TESTS, commission, draft, setDraft, testOf, saveTest, install, uninstall, installed, normSave, apply, stepOf };

@@ -24,7 +24,7 @@
   const PASS = 0.85;              // OEE: "world class" for discrete manufacturing
   const QA = { lo: 2.0, hi: 6.0 }; // the drink at the filler, degrees C (the same band as UCP-1's TIC-101, Part 5b)
   const shiftS = () => (FAC() ? FAC().SHIFT_S : 900);
-  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'bottle labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper' };
+  const NAME = { unscrambler: 'unscrambler', rinser: 'rinser', filler: 'filler', capper: 'capper', blabeler: 'bottle labeler', casepacker: 'case packer', palletizer: 'palletizer', fillcap: 'filler-capper', accum: 'accumulation table' };
   // (Part 6d) the key machine is the one that fills: the filler, or the filler-capper monoblock
   const isKey = m => m.st === 'filler' || m.st === 'fillcap';
   const keyName = kt => (kt === 'fillcap' ? 'filler-capper' : 'filler');

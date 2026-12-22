@@ -28,7 +28,7 @@
     if (!f) { if (P.factoryUI) P.factoryUI.open('job'); g.toast('First pick what your factory makes, on the job board.'); return; }
     const L0 = f.plan || f.layout || null, n = F.catalog(f, L0).length;
     if (!n) { g.toast('The planner has no machines for this product yet.'); return; }
-    L = F.normLayout(L0, n) || F.emptyLayout(n, L0 && L0.mono);
+    L = F.normLayout(L0, n) || F.emptyLayout(n, L0);
     sel = -1; drag = null; peek = false; armed = {};
     if (document.pointerLockElement) document.exitPointerLock();
     if (g.clearKeys) g.clearKeys();
@@ -140,8 +140,15 @@
       `<button class="chip${!!L.mono === !!k ? ' on' : ''}" data-mono="${k}" aria-pressed="${!!L.mono === !!k}"><b>${b}</b><small>${sm}</small></button>`).join('')}</div>
       <p class="help">${L.mono ? `A monoblock fills and caps on one frame and one belt: one machine less to place, wire, network and program, and no conveyor between filling and capping. One valve and one chuck share the belt, so every stop stops both: it makes about ${T[1]} a shift on 500 mL and ${T[0]} on 1 L.`
         : 'A filler and a capper, each on its own frame, with a conveyor between them as a buffer. Both can get faster heads in the machine builder. Or fill and cap on one monoblock: one machine less.'}</p>`;
+    // (Part 6e) a machine between two of the line's machines: the accumulation table, after the machine you pick
+    const BT = P.BOTTLE, base = F.typesOf(Object.assign({}, L, { extra: null })), x = F.extraOf(L) || {};
+    const afters = BT && BT.AFTER ? BT.AFTER.accum.filter(t => base.includes(t)) : [];
+    const extra = afters.length ? `<h3>Between machines</h3><label class="fp-extra">Accumulation table <select id="fp-accum"><option value="">None</option>${afters.map(t =>
+      `<option value="${t}"${x.accum === t ? ' selected' : ''}>After the ${esc(short({ name: BT.NAMES[t] }).toLowerCase())}</option>`).join('')}</select></label>
+      <p class="help">${x.accum ? `The table takes bottles while the ${esc(short({ name: BT.NAMES[base[base.indexOf(x.accum) + 1]] }).toLowerCase())} is stopped, so the machines before it keep running, and gives them back once it runs again. Its program must tell the ${esc(short({ name: BT.NAMES[x.accum] }).toLowerCase())} to stop only once the table is full.`
+        : 'An accumulation table keeps the machines before it running while the one after it is stopped for a short while. Put it in front of the machine that stops most: on most lines that is the labeler.'}</p>` : '';
     return `${sel >= 0 && L.m[sel] ? selHTML(sel) : `<p class="help">${v.placed ? 'Tap a machine to pick it: drag it on the plan (or use the arrows), turn it round, or take it off the floor.' : 'Tap a machine in the list to put it on the floor, then drag it where you want it. Or start from a suggested layout and change it.'}</p>${v.placed ? '' : '<button class="fp-start" data-start="1">Start from a suggested layout</button>'}`}
-      ${mono}<h3>Your line, in order</h3><ol class="fp-list">${items}</ol>
+      ${mono}${extra}<h3>Your line, in order</h3><ol class="fp-list">${items}</ol>
       <h3>Checks</h3><ul class="fp-checks">${checks}</ul>
       <h3>Notes</h3><ul class="fp-notes">${v.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
       <div class="fp-acts"><button id="fp-suggest">${armed.suggest ? 'Tap again: this replaces your plan' : 'Start from a suggested layout'}</button>
@@ -175,7 +182,7 @@
   const ov = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
   // where a machine goes when you put it on the floor: after the one before it (3 m on, or turned round in the next row)
   function spotFor(i) {
-    const S = F.suggest(job(), L.mono).m[i], prev = i > 0 ? L.m[i - 1] : null, c = [];
+    const S = F.suggest(job(), L).m[i], prev = i > 0 ? L.m[i - 1] : null, c = [];
     const free = q => { const z = F.zoneW(q); return z[0] >= B.x0 && z[1] <= B.x1 && z[2] >= B.z0 && z[3] <= B.z1 && L.m.every((o, j) => !o || j === i || !ov(F.zoneW(o), z)); };
     if (prev) { const [ox, oz] = F.outfeed(prev); c.push({ x: ox + 3 * prev.dir, z: oz, dir: prev.dir }); for (const dz of [7, -7, 6, -6]) c.push({ x: ox, z: oz + dz, dir: -prev.dir }); }
     if (S) c.push(Object.assign({}, S));
@@ -241,15 +248,23 @@
     s.querySelectorAll('[data-route]').forEach(b => b.onclick = () => { const j = +b.dataset.route, k = v.links[j]; if (!k) return; L.r[j] = (k.pick + 1) % k.of; save(); update(); });
     const on = (id, fn) => { const b = s.querySelector('#' + id); if (b) b.onclick = fn; };
     on('fp-turn', turn); on('fp-del', remove);
-    s.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { L = F.suggest(job(), L.mono); sel = -1; save(); update(); });
-    on('fp-suggest', () => { if (L.m.some(Boolean) && !armed.suggest) return arm('suggest'); armed.suggest = false; L = F.suggest(job(), L.mono); sel = -1; save(); update(); });
-    on('fp-clear', () => { if (!armed.clear) return arm('clear'); armed.clear = false; L = F.emptyLayout(v.n, L.mono); sel = -1; save(); update(); });
+    s.querySelectorAll('[data-start]').forEach(b => b.onclick = () => { L = F.suggest(job(), L); sel = -1; save(); update(); });
+    on('fp-suggest', () => { if (L.m.some(Boolean) && !armed.suggest) return arm('suggest'); armed.suggest = false; L = F.suggest(job(), L); sel = -1; save(); update(); });
+    on('fp-clear', () => { if (!armed.clear) return arm('clear'); armed.clear = false; L = F.emptyLayout(v.n, L); sel = -1; save(); update(); });
     // (Part 6d) the monoblock on or off: it takes the filler's spot; off, the capper needs placing again
     s.querySelectorAll('[data-mono]').forEach(b => b.onclick = () => {
       const on = b.dataset.mono === '1'; if (!!L.mono === on) return;
       L = F.setMono(L, on); sel = -1; save(); update();
       G().toast(on ? 'The filler-capper monoblock takes the filler\'s spot, and the capper is off your line. Build it to put it in the hall.' : 'Fill and cap on two machines: place the capper (it is in the list, not on the floor yet).', 'ok');
     });
+    // (Part 6e) the accumulation table in or out: in, it waits to be placed; out, the machines either side are joined again
+    const ac = s.querySelector('#fp-accum');
+    if (ac) ac.onchange = () => {
+      const t = ac.value || null, was = (F.extraOf(L) || {}).accum || null; if (t === was) return;
+      L = F.setExtra(L, 'accum', t); sel = -1; save(); update();
+      const nm = k => P.BOTTLE.NAMES[k].replace(/^Bottle /, '').toLowerCase();
+      G().toast(t ? `The accumulation table goes after the ${nm(t)}: place it (it is in the list, not on the floor yet), then build it in the machine builder.` : 'No accumulation table: the conveyor runs straight from one machine to the next again.', 'ok');
+    };
   }
   // Keys while the plan is open: arrows move the picked machine 1 m, R turns it, Delete takes it off, Escape closes
   function key(e) {

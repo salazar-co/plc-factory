@@ -33,7 +33,7 @@ module.exports = function netChecks(P, check) {
 
   // ---------- The catalog ----------
   const cat = [];
-  if (N.SW_IDS.join() !== 'none,us5,us8,us16,bms10' || N.SW_IDS.map(k => N.SWITCHES[k].ports).join() !== '0,5,8,16,10' || !N.SWITCHES.bms10.managed || N.SWITCHES.us8.managed) cat.push('switches ' + N.SW_IDS.join());
+  if (N.SW_IDS.join() !== 'none,us5,us8,us16,bms10,bms20' || N.SW_IDS.map(k => N.SWITCHES[k].ports).join() !== '0,5,8,16,10,18' || !N.SWITCHES.bms10.managed || N.SWITCHES.us8.managed) cat.push('switches ' + N.SW_IDS.join());
   if (N.KINDS.VB1.shipped !== '000' || N.KINDS.RIO1.shipped !== '999' || !/1732E-IB16M12DR/.test(N.KINDS.RIO1.model)) cat.push('VB1 / RIO1 as shipped');
   if (Object.keys(N.HOWS.VFD).join() !== 'param,bootp' || Object.keys(N.HOWS.VB1).join() !== 'sw,dhcp,dhcpOff' || Object.keys(N.HOWS.hmi).join() !== 'static,dhcp') cat.push('how each gets its address');
   const v1 = N.vbPoints(1), v4 = N.vbPoints(4);

@@ -60,6 +60,7 @@
     feed(dt) {
       const f = this.opts.feed; if (!f) return;
       const s0 = this.stations[0]; if (!s0.v) return;
+      if (f.ready && !s0.readyOut) return; // (step 6 Part 6e) a feed that stands for the machine before: it stops while READY is off
       f.acc = (f.acc || 0) + s0.v * dt;
       const clear = !this.items.some(b => b.state === 'belt' && b.x - b.L / 2 < s0.x0 + K.L + 0.05);
       if (f.acc >= f.gap && clear && (f.count === undefined || (f.fed || 0) < f.count)) { f.acc = 0; f.fed = (f.fed || 0) + 1; const pr = f.item ? f.item(f.fed) : {}; this.newItem(s0.x0 + (pr.L || K.L) / 2, pr); }
@@ -404,7 +405,7 @@
     return class Bench {
       constructor() {
         const first = type === 'erector' || (DEFS[type] && DEFS[type].first);
-        const line = new Line([type], Object.assign({ feed: first ? null : { gap: opts.gap || 1.3, count: opts.count, item: FEED_ITEM[type] } }, opts.line || {}));
+        const line = new Line([type], Object.assign({ feed: first ? null : { gap: opts.gap || 1.3, count: opts.count, item: FEED_ITEM[type], ready: !!opts.ready } }, opts.line || {}));
         const s = line.stations[0];
         s.dsHold = false; s.bench = line;
         if (opts.temp) s.temp = opts.temp;

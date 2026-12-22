@@ -98,6 +98,10 @@
     M1: { tag: 'M1', kw: 0.25, hp: '1/3', fla: 0.8, flc: 0.8, rpm: 1725, sf: 1.15, start: 0.3, run: 0.75, conv: true, k: 'K1', ol: 'OL1', out: 'O:0/0' },
     M2: { tag: 'M2', kw: 0.55, hp: '3/4', fla: 1.5, flc: 1.6, rpm: 1140, sf: 1.0, start: 0.4, run: 0.75, conv: true, k: 'K2', ol: 'OL2', out: 'O:0/2' }
   };
+  // (step 6 Part 6e) the accumulation table's M2 is its table drive, a 1/2 hp gearmotor on O:0/1 (NEC 430.250: 1.1 A at 460 V)
+  const TABLE_M2 = { tag: 'M2', kw: 0.37, hp: '1/2', fla: 1.0, flc: 1.1, rpm: 1725, sf: 1.15, start: 0.3, run: 0.7, conv: true, k: 'K2', ol: 'OL2', out: 'O:0/1' };
+  const motorDef = (type, ld) => (type === 'accum' && ld === 'M2' ? TABLE_M2 : LINE[ld]);
+  const loadsOf = type => (type === 'palletizer' || type === 'accum' ? ['M1', 'M2'] : ['M1']);
   // Which way each motor turns with its leads in order: the motor maker's and the utility's business, not yours. Fixed
   // per motor (the same in every game), so the bump is the only way to know.
   function senseOf(id) { let h = 7; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return (h >> 4) & 1 ? -1 : 1; }
@@ -120,8 +124,8 @@
     v.cat.forEach((c, i) => {
       const q = f.layout.m[i]; if (!q) return;
       const [x, z] = F.toW(q, 4.35, 1.5), uid = 'mach:' + c.type;
-      const ms = (c.type === 'palletizer' ? ['M1', 'M2'] : ['M1']).map(t => Object.assign({}, LINE[t], { id: c.type + ':' + t, user: uid, mtype: c.type,
-        what: t === 'M2' ? 'Pallet conveyor' : c.name + ' conveyor', where: c.name, label: c.name + ' ' + t, sense: senseOf(c.type + ':' + t), coil: 'dc24' }));
+      const ms = loadsOf(c.type).map(t => Object.assign({}, motorDef(c.type, t), { id: c.type + ':' + t, user: uid, mtype: c.type,
+        what: t === 'M2' ? (c.type === 'accum' ? 'Table drive' : 'Pallet conveyor') : c.name + ' conveyor', where: c.name, label: c.name + ' ' + t, sense: senseOf(c.type + ':' + t), coil: 'dc24' }));
       motors.push(...ms);
       users.push({ id: uid, kind: 'mach', name: c.name + ' panel', short: c.name, x, z, len: lenTo(x, z), motors: ms.map(m => m.id), t1: T1_A, sccrFixed: 65 });
     });
@@ -594,7 +598,7 @@
   }
 
   const PWR = { VLL, VLN, ISC_MSB, LRA, PEAK, STALL, NEC, PROT, PROT_IDS, FUSE_SIZES, MCB_SIZES, MPCB, KS, COILS, OLS, OL_PRICE, VFDS, VFD_IDS, START_SRC, SPEED_REF, PARAMS, EN_ACT, netRun, netNotes,
-    LEADS, BRK, AWG, AWG_IDS, SPACES, LINE, egcOf, brkPrice, necRow, senseOf, ctxOf, motorOf, userOf, normSys, keyOf, empty, protMax, olMax, olRange, vfdOf, vfdDefault, devA,
+    LEADS, BRK, AWG, AWG_IDS, SPACES, LINE, TABLE_M2, motorDef, loadsOf, egcOf, brkPrice, necRow, senseOf, ctxOf, motorOf, userOf, normSys, keyOf, empty, protMax, olMax, olRange, vfdOf, vfdDefault, devA,
     sizeBranch, feederNeeds, suggest, makers, vdrop, iscAt, branchCheck, checks, bump, tripTime, runMotor, commission, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, row, feedersOf, attach, liveLoad, money, fA, odd };
   P.PWR = PWR;
