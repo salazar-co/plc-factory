@@ -124,9 +124,10 @@
     if (id === 'hmi') s += `<label class="nw-row">Shortcut to the controller ${ipIn('h:to', d.to, lin ? X.a1 || '' : X.a2 || '', 'HMI shortcut')}</label>`;
     else {
       s += `<label class="nw-row">I/O tree address ${ipIn(pre + ':tree', d.tree, '', id + ' I/O tree address')}</label>`;
-      if (k !== 'VFD') s += `<label class="nw-chk"><input type="checkbox" data-mf="${esc(id)}"${d.mf ? ' checked' : ''}> Major fault on controller if connection fails while in Run mode</label>`;
+      if (k !== 'VFD') s += `<label class="nw-chk"><input type="checkbox" data-mf="${esc(id)}"${d.mf ? ' checked' : ''}> Major fault on controller if connection fails while in Run mode</label>`
+        + `<p class="mb-small">${d.mf ? 'Checked: a lost connection faults the whole controller, and someone clears it at the key switch.' : 'Unchecked: the controller runs on without it, so only a program that reads it with a GSV stops the machine (Your own program, in its terminal).'}</p>`;
       if (k === 'VB1') s += `<p class="mb-small">If its connection is lost, VB1's outputs go to their communication fault state:</p>${chips('fs', [['clear', 'CLEAR: valves off'], ['hold', 'HOLD: as they were']], d.fs || 'clear')}`;
-      if (k === 'VFD') s += '<p class="mb-small">Status only for now: the drive still starts on terminal 02 from the starter wiring. Running it over the network is Part 5.</p>';
+      if (k === 'VFD') s += '<p class="mb-small">Status only for now: the drive still starts on terminal 02 from the starter wiring. Starting it and setting its speed over the network comes in Part 5d.</p>';
     }
     return s + '</div>';
   }

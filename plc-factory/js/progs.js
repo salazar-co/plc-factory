@@ -11,6 +11,11 @@
  * A program that passes is the machine's own program: save.factory.progs[type] = { prog, key, at }, key = the build's
  * key. factory.js machines() calls PROGS.apply: while the build is the one it was tested on, the machine's known-good
  * program (m.good) is yours, so a shift and the line's acceptance run (Part 6) use it.
+ * (Part 5c) With your network in service, the filler's valves are on VB1 and the palletizer's eyes on RIO1: run 1 also
+ * pulls that module's cable with the machine running. Your program reads the connection with a GSV (Module, FaultCode)
+ * and has to stop the machine with the red light, and wait for START once the module is back. The key of a program in
+ * service includes those modules, so a program tested without them goes out of service when your network goes in.
+ * UCP-1's own program (UTIL) is kept here too: save.factory.progs.utilities, its key UCP-1's plan key.
  */
 (function (root) {
   'use strict';
@@ -28,9 +33,23 @@
   // Outputs that a stopped machine may leave on: the amber and red lights, and the pins and gates that hold bottles
   const MAY_STAY = ['LT_AMBER', 'LT_RED', 'GATE', 'IN_GATE', 'OUT_GATE'];
 
+  // ---------- (Part 5c) The modules on your network that a machine's points are on ----------
+  // While your network is in service: VB1 (the filler's valves) and RIO1 (the palletizer's eyes), with what VB1 does with
+  // its outputs on a lost connection (CLEAR or HOLD). [{ id, pts: [{ a, tag, k }], fs }]
+  function netOf(f, type) {
+    const N = P.NET, live = N && f && f.net && N.inService(f); if (!live) return [];
+    const cm = N.machOf(live.ctx, type), x = live.sys.m && live.sys.m[type]; if (!cm || !x || !x.dev) return [];
+    const out = [];
+    if (cm.vb && x.dev.VB1) out.push({ id: 'VB1', pts: cm.vb, fs: x.dev.VB1.fs === 'hold' ? 'hold' : 'clear' });
+    if (cm.rio && x.dev.RIO1) out.push({ id: 'RIO1', pts: cm.rio });
+    return out;
+  }
+  const MOD_WHAT = { VB1: 'the valve bank with its fill valves', RIO1: 'the ArmorBlock with its eyes and the jam switch' };
+  const NET_T = () => (P.NET ? { out: P.NET.TIMEOUT, retry: P.NET.RETRY } : { out: 0.1, retry: 3 });
+
   // ---------- Run 1: start, stop and the safety circuit ----------
   // The script (buttons by key, props on the bench station) and the checks: at t, each [address, ON?, what is wrong]
-  function basics(io, type) {
+  function basics(io, type, mods) {
     const A = tag => addrOf(io, tag), conv = A('CONV'), ready = A('READY'), green = A('LT_GREEN'), red = A('LT_RED');
     const ds = A('DS_READY'), jam = A('JAM_OK'), next = NEXT[type] || 'next machine';
     const procs = Object.keys(io).filter(a => /^O:0\/\d+$/.test(a) && a !== conv && a !== ready && a !== green && !MAY_STAY.includes(io[a].tag)).sort((a, b) => pt(a) - pt(b));
@@ -61,15 +80,46 @@
     at(t + 0.5, 'The safety circuit opens: everything off, red light', stopped('With the safety circuit open (SAFETY_OK off: an E-stop)', 'Put SAFETY_OK in the seal-in, so RUN drops the moment it opens.').concat([[red, true, 'The red light should be ON while the safety circuit is open (SAFETY_OK off).']]));
     at(t + 2.5, 'The safety circuit closes: still stopped until START', [[conv, false, 'The safety circuit closed again and the machine started on its own. Put SAFETY_OK in the seal-in, so the machine needs a fresh START after an E-stop.'], [red, false, 'The red light should go off once the safety circuit is closed again.']]);
     press(t + 3.5, 0); at(t + 4.5, 'START after the safety circuit', running('After START'));
-    return { script: S.sort((a, b) => a.t - b.t), checks: C, seconds: Math.round((t + 5) * 10) / 10 };
+    t += 5;
+    // (Part 5c) each network module's cable comes out with the machine running, and goes back 1.5 s later
+    const nm = NAME[type] || 'machine', NT = NET_T();
+    for (const x of mods || []) {
+      const id = x.id, gsv = `Read ${id}'s connection with a GSV (Module ${id} FaultCode into a DINT: 0 while it runs) and break the seal-in while it is not 0.`;
+      S.push({ t, net: { cut: id } }, { t: t + 1.5, net: { plug: id } });
+      at(t + 0.6, `${id}'s cable comes out: the ${nm} stops, red light`, [[conv, false, `${id} (${MOD_WHAT[id] || 'a module'}) is not talking: its connection timed out (16#0203), so the ${nm} has to stop: the belt (CONV) should be off. ${gsv}`],
+        [ready, false, `READY to the machine before should be OFF while ${id} is lost: your belt is stopped.`], [green, false, `The green light should be off while ${id} is lost: the ${nm} is not running.`],
+        [red, true, `The red light should be ON while ${id} is lost: it tells the operator why the ${nm} stopped. Put the lost connection on the red light too.`]]
+        .concat(procs.map(a => [a, false, `With ${id} lost the ${nm} is stopped, so ${io[a].tag} should be off.`])));
+      const back = t + 1.5 + NT.retry + 0.6;
+      at(back, `${id} is connected again: still stopped until START`, [[conv, false, `${id} came back (Running again) and the ${nm} started on its own. Losing ${id} must drop RUN (in the seal-in), so it waits for a fresh START.`],
+        [red, false, `${id} is connected again: the red light should be off now.`]]);
+      press(back + 0.4, 0); at(back + 1.4, `START after ${id} came back`, running('After START'));
+      t = back + 2;
+    }
+    return { script: S.sort((a, b) => a.t - b.t), checks: C, seconds: Math.round(t * 10) / 10 };
   }
   const NAME1 = 'Start, stop and the safety circuit';
   // "The safety circuit opens" -> "the safety circuit opens"; "START again" and tag names stay as they are
-  const low = t => { const w = t.split(/[\s:(]/)[0]; return w.length > 1 && w === w.toUpperCase() ? t : t[0].toLowerCase() + t.slice(1); };
+  const low = t => { const w = t.split(/[\s:('’]/)[0]; return w.length > 1 && w === w.toUpperCase() ? t : t[0].toLowerCase() + t.slice(1); };
   // One run of the basics on the bench (no product), through your panel's wiring when opts.panel is given
   function basicsRun(prog, b, size, opts) {
-    const M = MK(), io = M.ioFor(b), st = basics(io, b.type), s = M.bench(b, size), plc = new P.PLC(), PN = P.PANEL;
+    const mods = (opts && opts.net) || [];
+    const M = MK(), io = M.ioFor(b), st = basics(io, b.type, mods), s = M.bench(b, size), plc = new P.PLC(), PN = P.PANEL;
     s.noFeed = true;
+    // (Part 5c) the bench's network: each module's connection clock, as on the line (100 ms to time out, about 3 s to
+    // connect again once the cable is back). Not set to fault the controller here: your program has to stop the machine.
+    const NT = NET_T(), conn = {};
+    for (const x of mods) conn[x.id] = { x, cut: false, st: 'run', down: 0, t: 0, code: null, held: null, frozen: null };
+    plc.modules = id => { const c = conn[id]; if (!c) return null; return c.st === 'run' ? { entry: 0x4000, code: 0 } : c.st === 'wait' ? { entry: 0x3000, code: c.code || 0 } : { entry: 0x1000, code: c.code || 0x0203 }; };
+    const clock = dt => { for (const id in conn) { const c = conn[id]; c.t += dt;
+      if (c.cut) { c.down += dt; if (c.st !== 'lost' && c.down >= NT.out) { c.st = 'lost'; c.t = 0; c.code = 0x0203; } else if (c.st === 'lost' && c.code === 0x0203 && c.t >= 1) c.code = 0x0204; }
+      else { c.down = 0; if (c.st === 'lost') { c.st = 'wait'; c.t = 0; } else if (c.st === 'wait' && c.t >= NT.retry) { c.st = 'run'; c.t = 0; c.code = null; } } } };
+    const netIn = raw => { let r = raw; for (const id in conn) { const c = conn[id]; if (id !== 'RIO1') continue;
+      if (c.st === 'run' && !c.cut) { c.frozen = c.x.pts.map(p => raw[p.k]); continue; } if (!c.frozen) c.frozen = c.x.pts.map(p => raw[p.k]);
+      r = r.slice(); c.x.pts.forEach((p, i) => { r[p.k] = c.frozen[i]; }); } return r; };
+    const netOut = O => { let o = O; for (const id in conn) { const c = conn[id]; if (id !== 'VB1') continue;
+      if (c.st === 'run') { c.held = c.x.pts.map(p => !!O[p.k]); continue; }
+      o = o.slice(); c.x.pts.forEach((p, i) => { o[p.k] = c.x.fs === 'hold' && c.held ? c.held[i] : false; }); } return o; };
     const pm = opts && opts.panel && PN ? PN.benchMachine(b, opts.panel) : null;
     plc.load(prog);
     const rec = opts && opts.trace && TR() ? TR().recorder(plc, { name: NAME1, seconds: st.seconds, key: LX().keyOf(s) }) : null;
@@ -78,13 +128,15 @@
     const n = Math.round(st.seconds * 100);
     for (let i = 0; i < n && !fail; i++) {
       const t = i / 100;
-      while (si < st.script.length && st.script[si].t <= t + 1e-9) { const x = st.script[si++]; if (x.set) for (const k in x.set) s[keys[k]] = x.set[k]; if (x.prop) Object.assign(s, x.prop); }
-      const raw = P.sfPad(s.inputs(), s), ma = LX().ai(s);
+      while (si < st.script.length && st.script[si].t <= t + 1e-9) { const x = st.script[si++]; if (x.set) for (const k in x.set) s[keys[k]] = x.set[k]; if (x.prop) Object.assign(s, x.prop);
+        if (x.net) { const c = conn[x.net.cut || x.net.plug]; if (c) c.cut = !!x.net.cut; } }
+      clock(0.01);
+      const raw = netIn(P.sfPad(s.inputs(), s)), ma = LX().ai(s);
       plc.setInputs(pm ? PN.inputs(pm, raw, 0.01) : raw); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
       if (rec) rec.before(plc);
       plc.scan(10);
       if (rec) rec.after(plc);
-      const out = pm ? PN.outputs(pm, plc.O, 0.01) : plc.O;
+      const out = netOut(pm ? PN.outputs(pm, plc.O, 0.01) : plc.O);
       s.applyOutputs(out); s.setAO(plc.AO); s.step(0.01);
       while (ci < st.checks.length && st.checks[ci].t <= t + 1e-9) {
         const ck = st.checks[ci++], bad = ck.want.find(([a, on]) => !!plc.O[pt(a)] !== on);
@@ -93,7 +145,7 @@
         if (fail) break;
       }
     }
-    const lines = fail ? [fail] : [{ pass: true, text: `${NAME1}: START, ${io && addrOf(io, 'DS_READY') ? 'the handshake, ' : addrOf(io, 'JAM_OK') ? 'a jam, ' : ''}STOP and an E-stop all behave` }];
+    const lines = fail ? [fail] : [{ pass: true, text: `${NAME1}: START, ${io && addrOf(io, 'DS_READY') ? 'the handshake, ' : addrOf(io, 'JAM_OK') ? 'a jam, ' : ''}STOP${mods.length ? ', an E-stop and ' + list(mods.map(x => x.id + '\'s cable pulled')) : ' and an E-stop'} all behave` }];
     const run = { name: NAME1, pass: !fail, lines };
     if (rec) run.trace = rec.end(-1, '');
     return run;
@@ -109,7 +161,7 @@
     if (!prog || !prog.rungs || !prog.rungs.length) { lines.push({ pass: false, text: 'The program is empty: write the rungs first (or Add starter rungs for the basics).' }); return done(false); }
     const o = { panel: opts && opts.panel, trace: !!T };
     const sizes = b.type === 'palletizer' ? M.sizesOf(f).slice(0, 1) : M.sizesOf(f);
-    const r1 = basicsRun(prog, b, sizes[0], o);
+    const r1 = basicsRun(prog, b, sizes[0], Object.assign({ net: opts && opts.net !== undefined ? opts.net : netOf(f, b.type) }, o));
     lines.push(...r1.lines); if (T && r1.trace) T.runs.push(r1.trace);
     if (!r1.pass) return done(false);
     for (const sz of sizes) {
@@ -139,9 +191,36 @@
   }
   // The starter rungs in front of what is already there (rungs that drive the same outputs are left out of the new ones)
   function withStarter(prog, m) {
-    const have = (prog && prog.rungs) || [], st = starterRungs(m).rungs;
+    const have = (prog && prog.rungs) || [], st = (m && m.kind === 'utility' && P.UTIL ? P.UTIL.starterRungs(m.util) : starterRungs(m)).rungs; // (5c) UCP-1: its scaling
     const outs = new Set(have.map(r => r.out && r.out.op + ':' + r.out.addr));
     return { version: 1, rungs: st.filter(r => !outs.has(r.out.op + ':' + r.out.addr)).concat(clone(have)) };
+  }
+
+  // ---------- (Part 5c) A program that watches its network modules ----------
+  // GSV Module <id> FaultCode into a DINT every scan, NET_OK while every one of them is 0, NET_OK in the seal-in and a
+  // lost module on the red light. Used for the answer: the maker's program never watched them (4e).
+  function netAware(prog, io, mods) {
+    const p = clone(prog), A = tag => addrOf(io, tag); if (!mods || !mods.length) return p;
+    const run = A('RUN') || 'B3:0/0', sf = A('SAFETY_OK'), jam = A('JAM_OK'), red = A('LT_RED');
+    p.tags = Object.assign({}, p.tags || {});
+    const used = P.usedIds ? P.usedIds(p) : new Set(), free = (pre, n) => { for (let i = 0; i < n; i++) { const id = pre + i; if (!used.has(id) && !p.tags[id] && !(io && io[id])) { used.add(id); return id; } } return null; };
+    const words = mods.map(x => { const w = free('N7:', 8); p.tags[w] = { tag: x.id + '_FAULT', desc: `${x.id}'s connection: GSV Module ${x.id} FaultCode (0 while it runs, 16#0203 when it timed out)` }; return w; });
+    const ok = free('B3:0/', 16); p.tags[ok] = { tag: 'NET_OK', desc: 'Every module on the machine network is talking (their FaultCodes are 0)' };
+    const row = a => { const r = new Array(P.COLS).fill(null); a.forEach((x, i) => r[i] = x); return r; };
+    const rung = (comment, rows, out, links) => { const r = { comment, rows: rows.map(row), links: [], out }; P.normalizeRung(r); (links || []).forEach(([k, b]) => { r.links[k][b] = true; }); return r; };
+    const add = mods.map((x, i) => rung(`${x.id}'s connection: FaultCode is 0 while it runs`, [[]], { op: 'GSV', cls: 'Module', inst: x.id, attr: 'FaultCode', addr: words[i], pre: 0 }));
+    add.push(rung(`NET_OK: ${list(mods.map(x => x.id))} talking`, [words.map(w => ({ op: 'EQU', addr: w, k: 0 }))], { op: 'OTE', addr: ok, pre: 0 }));
+    // after the scaling rungs, before the seal-in
+    const at = Math.max(0, p.rungs.findIndex(r => !(r.out && r.out.op === 'CPT')));
+    p.rungs.splice(at, 0, ...add);
+    const seal = p.rungs.find(r => r.out && r.out.op === 'OTE' && r.out.addr === run);
+    if (seal) { const k = seal.rows[0].findIndex(c => !c); if (k >= 0) seal.rows[0][k] = { op: 'XIC', addr: ok }; }
+    const ri = p.rungs.findIndex(r => r.out && r.out.op === 'OTE' && r.out.addr === red);
+    if (ri >= 0) {
+      const br = [sf, jam].filter(Boolean).map(a => [{ op: 'XIO', addr: a }]).concat([[{ op: 'XIO', addr: ok }]]);
+      p.rungs[ri] = rung(`Red: ${jam ? 'jammed, ' : ''}safety circuit open or ${list(mods.map(x => x.id))} lost`, br, { op: 'OTE', addr: red, pre: 0 }, br.slice(1).map((_, k) => [[k, 0], [k, 1]]).flat());
+    }
+    return p;
   }
 
   // ---------- The work order ----------
@@ -181,32 +260,45 @@
       `All ${n} done: release them (a RELEASE bit drops OUT_GATE, the exit pin) and reset the in-count; count them out on PE_OUT (CTU C5:1, preset ${n}); all out: pin up again, unlatch the done bits, RES C5:1.`];
   }
   function ownWO(m, f) {
-    const M = MK(), b = m.build, t = m.st, J = JOB[t], H = M.headOf(b), nm = NAME[t];
+    const M = MK(), b = m.build, t = m.st, J = JOB[t], H = M.headOf(b), nm = NAME[t], mods = netOf(f, t), ids = mods.map(x => x.id);
     const tags = Object.keys(m.io).filter(a => /^(I:0|O:0|I:1)/.test(a)).map(a => m.io[a].tag);
     let hints = J.hints.map(h => h.replace(/\{rb\}/g, String(t === 'blabeler' ? M.rejectBit(b) : '')));
     if (H.inline) hints = inlineHints(b, H.n, t === 'filler' ? 'fill each valve to its weight (FILLn while its FULLn is off)' : 'cap each bottle (CHUCKn until its TORQUE_OKn, or 2 s)');
     const sizes = M.sizesOf(f).map(s => M.SZ[s]);
     return {
       id: woId(t), num: woNum(t), from: 'Commissioning', title: 'Your own program', own: true,
-      brief: `The ${nm} came with its maker's program. Write your own, from a blank project: the ${nm} ${H.inline ? inlineJob(t, H.n) : J.job}. The I/O and data tab has the tags of what you built (${list(tags)}). The commissioning test runs your program on the bench: first the basics every machine needs (start, stop, the handshake with the ${NEXT[t] || 'machine before'} and the safety circuit), then the same job test the maker's program passed when you installed the ${nm}${sizes.length > 1 ? `, for ${list(sizes)}` : ''}. Once it passes it is the ${nm}'s own program: a shift and the line's acceptance run use it.`,
+      brief: `The ${nm} came with its maker's program. Write your own, from a blank project: the ${nm} ${H.inline ? inlineJob(t, H.n) : J.job}.${mods.length ? ` Your network has ${list(ids.map(id => id + (id === 'VB1' ? ', the valve bank,' : ', the ArmorBlock,')))} in its I/O tree: the test pulls ${ids.length > 1 ? 'their cables' : 'its cable'} with it running.` : ''} The I/O and data tab has the tags of what you built (${list(tags)}). The commissioning test runs your program on the bench: first the basics every machine needs (start, stop, the handshake with the ${NEXT[t] || 'machine before'} and the safety circuit), then the same job test the maker's program passed when you installed the ${nm}${sizes.length > 1 ? `, for ${list(sizes)}` : ''}. Once it passes it is the ${nm}'s own program: a shift and the line's acceptance run use it.`,
       req: [t === 'palletizer' ? 'START runs it, STOP stops it, and a jam (JAM_OK off) stops it until START' : `START runs it, STOP stops it, and the belt waits while the ${NEXT[t]} is not ready (DS_READY off)`,
         'The safety circuit open (SAFETY_OK off): everything off and the red light; closed again, it stays stopped until START',
-        (addrOf(m.io, 'READY') ? 'READY to the machine before follows your belt, and ' : '') + 'the green light is on while it runs', J.req + (H.inline ? ` (your ${H.n}-${t === 'filler' ? 'valve' : 'chuck'} head)` : '')],
+        (addrOf(m.io, 'READY') ? 'READY to the machine before follows your belt, and ' : '') + 'the green light is on while it runs']
+        .concat(mods.length ? [`${list(ids)}'s cable pulled with the ${nm} running: it stops with the red light, and once ${ids.length > 1 ? 'they are' : 'it is'} back it waits for START`] : [])
+        .concat([J.req + (H.inline ? ` (your ${H.n}-${t === 'filler' ? 'valve' : 'chuck'} head)` : '')]),
       learn: ['Every machine program starts with the same basics: a seal-in (START, STOP and SAFETY_OK, held in by RUN), the belt, the handshakes with the machines either side, and the stack light. "Add starter rungs" writes those for you.',
         'SAFETY_OK in the seal-in matters: the safety relay cuts the outputs on an E-stop, but RUN would still be on and the machine would start again the moment the E-stop is reset. A machine that starts on its own is how people get hurt.',
-        'DS_READY is the next machine saying it can take product. Stopping your belt while it is off is not a fault and needs no START: the line just waits.'],
-      hints, answer: clone(m.good), starter: null,
+        'DS_READY is the next machine saying it can take product. Stopping your belt while it is off is not a fault and needs no START: the line just waits.']
+        .concat(mods.length ? [`${list(ids.map(id => id + (id === 'VB1' ? ' (the fill valves)' : ' (the pallet station\'s eyes and the jam switch)')))} ${ids.length > 1 ? 'are' : 'is'} on your network, not on the local cards. When a connection drops, the controller stops hearing from the module: ${ids.includes('VB1') ? 'VB1 shuts or holds its valves on its own (CLEAR or HOLD) and the belt would run on, filling nothing' : ''}${ids.length > 1 ? '; ' : ''}${ids.includes('RIO1') ? 'RIO1\'s inputs freeze at their last values, so a jam or a missing pallet goes unseen' : ''}. Unless the module is set to major fault the controller, only your program can stop the machine.`,
+          'GSV (Get System Value) reads what the controller knows about a module: class Module, the module\'s name, and FaultCode (0 while its connection runs, 16#0203 once it timed out) or EntryStatus (16#4000 Running). Rockwell says test FaultCode for not 0, or EntryStatus for Running, never EntryStatus for Faulted: the module leaves Faulted each time it tries again.'] : []),
+      hints: mods.length ? hints.concat([`${list(ids)}: a rung with GSV Module ${ids[0]} FaultCode into a DINT (a new DINT tag, like ${ids[0]}_FAULT), no conditions, so it reads every scan. Then EQU ${ids[0]}_FAULT 0 in the seal-in, and XIO of it on a branch of the red light.`]) : hints,
+      answer: mods.length ? netAware(m.good, m.io, mods) : clone(m.good), starter: null,
       test: { kind: 'own' }
     };
   }
 
   // ---------- In service ----------
   const keyOf = b => MK().keyOf(b);
+  const UT = 'utilities';
+  // The key a program is tested on: the build, and (Part 5c) the network modules its points are on; UCP-1's: its plan
+  function progKey(f, type) {
+    if (type === UT) { const U = P.UTIL, pl = U && f && U.plan(f); return pl ? 'ucp|' + pl.key : null; }
+    const b = f && f.installed && f.installed[type]; if (!b) return null;
+    const mods = netOf(f, type);
+    return keyOf(b) + (mods.length ? '|net:' + mods.map(x => x.id).join(',') : '');
+  }
   function entry(f, type) { return f && f.progs && f.progs[type] || null; }
-  function inService(f, type) { const p = entry(f, type), b = f && f.installed && f.installed[type]; return !!(p && p.prog && b && p.key === keyOf(b)); }
+  function inService(f, type) { const p = entry(f, type); return !!(p && p.prog && p.key && p.key === progKey(f, type)); }
   function install(f, type, prog) {
-    const b = f && f.installed && f.installed[type]; if (!b) return false;
-    f.progs = f.progs || {}; f.progs[type] = { prog: clone(prog), key: keyOf(b), at: Date.now() };
+    const k = progKey(f, type); if (!k) return false;
+    f.progs = f.progs || {}; f.progs[type] = { prog: clone(prog), key: k, at: Date.now() };
     if (f.progsOld) { delete f.progsOld[type]; if (!Object.keys(f.progsOld).length) delete f.progsOld; }
     return true;
   }
@@ -219,10 +311,15 @@
   }
   // At boot: a program tested on a build that has changed since (rebuilt, or the stand-in is back) goes out of service.
   // It is kept in f.progsOld[type], so its terminal can load it again to fix it for the new build.
+  // out.why[t]: 'net' when only what is on your network changed (the build is the same), 'plan' for UCP-1, else 'build'
   function prune(f) {
-    const out = [];
+    const out = []; out.why = {};
     if (!f || !f.progs) return out;
-    for (const t of Object.keys(f.progs)) if (!inService(f, t)) { (f.progsOld = f.progsOld || {})[t] = { prog: f.progs[t].prog, at: f.progs[t].at }; delete f.progs[t]; out.push(t); }
+    for (const t of Object.keys(f.progs)) if (!inService(f, t)) {
+      const k = progKey(f, t), was = String(f.progs[t].key || '');
+      out.why[t] = t === UT ? 'plan' : k && k.split('|net:')[0] === was.split('|net:')[0] ? 'net' : 'build';
+      (f.progsOld = f.progsOld || {})[t] = { prog: f.progs[t].prog, at: f.progs[t].at }; delete f.progs[t]; out.push(t);
+    }
     if (!Object.keys(f.progs).length) delete f.progs;
     return out;
   }
@@ -240,10 +337,10 @@
     if (!out) return;
     if (!out.progs || typeof out.progs !== 'object') out.progs = {};
     const p = {};
-    for (const t of ORDER) { const e = out.progs[t]; if (e && e.prog && Array.isArray(e.prog.rungs) && typeof e.key === 'string') p[t] = { prog: e.prog, key: e.key, at: +e.at || 0 }; }
+    for (const t of ORDER.concat([UT])) { const e = out.progs[t]; if (e && e.prog && Array.isArray(e.prog.rungs) && typeof e.key === 'string') p[t] = { prog: e.prog, key: e.key, at: +e.at || 0 }; }
     if (Object.keys(p).length) out.progs = p; else delete out.progs;
     const o = {};
-    for (const t of ORDER) { const e = out.progsOld && out.progsOld[t]; if (e && e.prog && Array.isArray(e.prog.rungs)) o[t] = { prog: e.prog, at: +e.at || 0 }; }
+    for (const t of ORDER.concat([UT])) { const e = out.progsOld && out.progsOld[t]; if (e && e.prog && Array.isArray(e.prog.rungs)) o[t] = { prog: e.prog, at: +e.at || 0 }; }
     if (Object.keys(o).length) out.progsOld = o; else delete out.progsOld;
   }
   function row(f) {
@@ -252,7 +349,8 @@
     return ['Programs', k ? `Yours on ${k} of the ${inst.length} machine${inst.length > 1 ? 's' : ''} you built` : 'The makers\' programs (write your own: "Your own program" in each machine\'s terminal)'];
   }
 
-  const PROGS = { ORDER, NAME, woId, woNum, basics, basicsRun, commission, starterRungs, withStarter, ownWO, inService, install, uninstall, prune, oldProg, apply, normSave, row };
+  const PROGS = { ORDER, NAME, woId, woNum, basics, basicsRun, commission, starterRungs, withStarter, ownWO, inService, install, uninstall, prune, oldProg, apply, normSave, row,
+    netOf, netAware, progKey };
   if (root.PLCF) root.PLCF.PROGS = PROGS;
   if (typeof module !== 'undefined' && module.exports) module.exports = { PROGS };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -39,6 +39,15 @@
   if (FAC && save.factory) { save.factory = FAC.norm(save.factory); if (!save.factory) delete save.factory; }
   // Part 5a: your own programs tested on a build that has changed since go out of service (kept to load again)
   const progsOut = FAC && save.factory && P.PROGS ? P.PROGS.prune(save.factory) : [];
+  // (Part 5c) why: 'build' (the machine changed), 'net' (your network moved its points), 'plan' (UCP-1's I/O list)
+  const outBy = why => progsOut.filter(t => ((progsOut.why && progsOut.why[t]) || 'build') === why);
+  function progsOutText() {
+    const nm = t => (t === 'utilities' ? 'UCP-1' : 'the ' + P.PROGS.NAME[t]), A = outBy('build'), B = outBy('net'), C = outBy('plan'), out = [];
+    if (A.length) out.push(`Your own program for ${A.map(nm).join(' and ')} was tested on a machine that has changed since, so ${A.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
+    if (B.length) out.push(`Your own program for ${B.map(nm).join(' and ')} was tested before your network changed what is on ${B.length > 1 ? 'them' : 'it'}, so ${B.length > 1 ? 'they run their makers\'' : 'it runs its maker\'s'} program again.`);
+    if (C.length) out.push('Your own program for UCP-1 was tested on another I/O list (what you piped changed), so UCP-1 runs the integrator\'s program again.');
+    return out.join(' ') + ' The terminal loads yours again (Your own program) to fix it and test it again.';
+  }
   // Part 5b: UCP-1's I/O list got TV-1xx's positioner on a new OF4, so a UCP-1 panel you wired before is out of service
   const ofNew = !!(FAC && save.factory && P.UTIL && P.UTIL.ofNew && !save.of5b && P.UTIL.ofNew(save.factory));
   if (ofNew) save.of5b = 1;
@@ -68,6 +77,8 @@
     // Shift: every cell runs its known-good program. Your Free play programs are not touched.
     if (SHIFT) { const good = m.good ? P.clone(m.good) : P.faults.goodProgram(m.id, P); m.save = { draft: P.clone(good), plcProg: P.clone(good), done: {}, wo: m.wos[0].id, hints: {} }; }
     m.plc = new P.PLC(); m.plc.load(m.save.plcProg);
+    // (step 6 Part 5c) a GSV in the program reads this machine's modules: their connections on your network
+    m.plc.modules = id => (P.NET && P.NET.modStatus ? P.NET.modStatus(m, id) : null);
     m.loto = { power: true, lock: false, dumped: false, tried: false, who: '' };
   }
   // Was this program the machine's known-good program before SAFETY_OK (I:0/15) went into the seal-in? Or an old oven
@@ -439,7 +450,16 @@
 
   // ---------- Work orders ----------
   let lastResult = null;
+  // (Part 5c) an answer with tags of its own (VB1_FAULT, NET_OK) is described with them, then the editor's tags come back
+  function withTags(m, prog, fn) {
+    if (!prog || !prog.tags) return fn();
+    P.configure(m.io, prog.tags);
+    try { return fn(); } finally { P.configure(m.io, m.save.draft.tags); }
+  }
   const OWN_NAME = m => (P.PROGS && P.PROGS.NAME[m.st]) || m.short || m.name;
+  // (Part 5c) UCP-1 is a panel, not a machine: "UCP-1", and the integrator's program rather than a maker's
+  const OWN_THE = m => (m.kind === 'utility' ? m.short : 'the ' + OWN_NAME(m)), MAKER = m => (m.kind === 'utility' ? 'the integrator\'s' : 'its maker\'s');
+  const UP = t => t[0].toUpperCase() + t.slice(1);
   function renderWO() {
     if (SHIFT) { $('#wo-list').innerHTML = ''; $('#wo-body').innerHTML = '<h2>On shift</h2><p class="brief">Work orders are in Free play. On a shift, every cell already runs a working program. Your job is to keep them running: answer the breakdown calls at the top of the screen.</p><p class="note">You can still go online, watch the ladder, force I/O and fix the program if someone broke it. Changes here do not touch your Free play programs.</p>'; return; }
     const m = active, s = m.save, W = m.wos;
@@ -454,9 +474,9 @@
       <h2>${esc(X(w.title))}</h2>
       <p class="brief">${esc(X(w.brief))}</p>
       <h3>Done when</h3><ul class="req">${w.req.map(r => `<li>${esc(X(r))}</li>`).join('')}</ul>
-      ${w.own ? `<p class="note own-st">${m.ownProg ? `In service: the ${esc(OWN_NAME(m))} runs your program as its own. Change it and test it again here: a program that passes takes its place.` : `The ${esc(OWN_NAME(m))} runs its maker's program until yours passes this test.`}</p>` : ''}
+      ${w.own ? `<p class="note own-st">${m.ownProg ? `In service: ${esc(OWN_THE(m))} runs your program as its own. Change it and test it again here: a program that passes takes its place.` : `${esc(UP(OWN_THE(m)))} runs ${MAKER(m)} program until yours passes this test.`}</p>` : ''}
       <div class="woacts"><button class="primary" id="wo-test">Download and test</button>
-        ${w.own ? `<button id="wo-blank">Start a blank project</button><button id="wo-basics">Add starter rungs</button>${P.PROGS.oldProg(save.factory, m.st) ? '<button id="wo-old">Load your last program</button>' : ''}${m.ownProg ? '<button id="wo-maker" class="ghost">Back to the maker\'s program</button>' : ''}` : ''}
+        ${w.own ? `<button id="wo-blank">Start a blank project</button><button id="wo-basics">Add starter rungs</button>${P.PROGS.oldProg(save.factory, m.st) ? '<button id="wo-old">Load your last program</button>' : ''}${m.ownProg ? `<button id="wo-maker" class="ghost">Back to ${m.kind === 'utility' ? 'the integrator' : 'the maker'}'s program</button>` : ''}` : ''}
         ${w.starter && m.kind !== 'custom' ? '<button id="wo-starter">Load starting program</button>' : ''}${m.kind === 'custom' ? '<button id="wo-planner">Open the build planner</button>' : ''}</div>
       <div id="wo-result">${lastResult && lastResult.id === w.id ? resultHTML(lastResult.r) : ''}</div>
       <h3>Tech notes</h3>${w.learn.map(l => `<p class="note">${esc(X(l))}</p>`).join('')}
@@ -464,20 +484,22 @@
       ${w.hints.slice(0, shown).map((h, i) => `<p class="hint"><b>${i + 1}.</b> ${esc(X(h))}</p>`).join('')}
       <div class="woacts">${shown < w.hints.length ? `<button id="wo-hint">Show hint ${shown + 1} of ${w.hints.length}</button>` : ''}
         <button id="wo-ans" class="ghost">${s.hints[w.id + ':ans'] ? 'Load answer into editor' : 'Show answer'}</button></div>
-      ${s.hints[w.id + ':ans'] ? (ansWhy ? `<p class="note">${esc(X(ansWhy))}</p>` : `<div class="answer">${ans.rungs.map((r, i) => `<p><b>Rung ${i}:</b> ${esc(describe(r))}</p>`).join('')}</div>`) : ''}`;
+      ${s.hints[w.id + ':ans'] ? (ansWhy ? `<p class="note">${esc(X(ansWhy))}</p>` : `<div class="answer">${withTags(m, ans, () => ans.rungs.map((r, i) => `<p><b>Rung ${i}:</b> ${esc(describe(r))}</p>`).join(''))}</div>`) : ''}`;
     document.querySelectorAll('[data-wo]').forEach(b => b.onclick = () => { if (m.kind === 'custom') { bayJob(m, b.dataset.wo); return; } s.wo = b.dataset.wo; lastResult = null; persist(); renderWO(); });
     $('#wo-test').onclick = () => {
       download(m, s.draft);
       const TO = { trace: !!P.trace };
       const own = w.own && P.PROGS && FAC && save.factory;
-      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO) : own ? P.PROGS.commission(s.draft, m.build, save.factory, { panel: m.panel || null, trace: TO.trace })
+      const r = m.kind === 'custom' ? BC.runJob(s.draft, w, m.layout, TO)
+        : own && m.kind === 'utility' ? P.UTIL.ownCommission(s.draft, save.factory, { panel: m.panel || null, trace: TO.trace }) // Part 5c: UCP-1's own program
+        : own ? P.PROGS.commission(s.draft, m.build, save.factory, { panel: m.panel || null, trace: TO.trace })
         : w.test.kind === 'loop' ? loopTest(m, s, TO) // Part 5b: UCP-1's TIC on your real piping
         : w.test.kind === 'run' ? P.runSimTest(s.draft, w.test, m.Sim, TO) : P.runTest(s.draft, w.test, m.init, TO);
       lastResult = { id: w.id, r };
       if (P.trendUI) P.trendUI.setTest(r.trace, { num: w.num, title: X(w.title), pass: r.pass });
       // Part 5a: your program that passed is the machine's own program from now on (a shift and the acceptance run use it)
       if (r.pass && own && P.PROGS.install(save.factory, m.st, s.draft)) { m.good = P.clone(s.draft); m.ownProg = true; }
-      if (r.pass) { s.done[w.id] = true; persist(); toast(own ? `${w.num} closed: your program is the ${OWN_NAME(m)}'s own program now. A shift and the line's acceptance run use it.` : w.num + ' closed. Nice work.', 'ok'); if (scene && scene.cheer) scene.cheer(); }
+      if (r.pass) { s.done[w.id] = true; persist(); toast(own ? `${w.num} closed: your program is ${m.kind === 'utility' ? 'UCP-1' : 'the ' + OWN_NAME(m)}'s own program now. A shift and the line's acceptance run use it.` : w.num + ' closed. Nice work.', 'ok'); if (scene && scene.cheer) scene.cheer(); }
       renderWO();
     };
     document.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { showTab('ladder'); editor.flash(+b.dataset.goto); });
@@ -486,12 +508,15 @@
     const st = $('#wo-starter'); if (st) st.onclick = () => { editor.setProgram(w.starter); toast('Starting program loaded in the editor. Download it to run it.'); };
     // Part 5a: your own program: a blank project, the starter rungs, and back to the maker's program
     const bl = $('#wo-blank'); if (bl) bl.onclick = () => { editor.setProgram({ version: 1, rungs: [] }); showTab('ladder'); toast('A blank project: no rungs yet. The PLC keeps running what is on it until you download. Your tags are in the I/O and data tab.'); };
-    const bs = $('#wo-basics'); if (bs) bs.onclick = () => { editor.setProgram(P.PROGS.withStarter(s.draft, m)); showTab('ladder'); toast('Starter rungs added at the top: the seal-in, the belt, READY and the lights' + (Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : '') + '. The machine\'s own job is yours to write.'); };
+    const bs = $('#wo-basics'); if (bs) bs.onclick = () => { editor.setProgram(P.PROGS.withStarter(s.draft, m)); showTab('ladder'); toast(m.kind === 'utility' ? 'Starter rungs added at the top: a CPT for each transmitter, its raw milliamps scaled into its tag. The valves, the pumps and the trips are yours to write.' : 'Starter rungs added at the top: the seal-in, the belt, READY and the lights' + (Object.keys(m.io).some(a => /^I:1\./.test(a)) ? ', and the analog scaling' : '') + '. The machine\'s own job is yours to write.'); };
     const ol = $('#wo-old'); if (ol) ol.onclick = () => { editor.setProgram(P.PROGS.oldProg(save.factory, m.st)); showTab('ladder'); toast('Your last program is in the editor: the one that was in service before. Fix what changed and test it again.'); };
     const mk = $('#wo-maker'); if (mk) mk.onclick = () => {
       P.PROGS.uninstall(save.factory, m.st); m.good = P.clone(m.maker); m.ownProg = false; s.done[w.id] = false;
       editor.setProgram(m.maker); download(m, m.maker); persist(); lastResult = null; renderWO();
-      toast(`The ${OWN_NAME(m)} runs its maker's program again, and it is in the editor. Yours is out of service: test it again to put it back.`, 'warn');
+      // (Part 5c) a module you set not to fault the controller, now with a program that doesn't read it
+      const loose = m.net && m.net.dev ? Object.keys(m.net.dev).filter(id => (id === 'VB1' || id === 'RIO1') && !m.net.dev[id].mf) : [];
+      toast(`${UP(OWN_THE(m))} runs ${MAKER(m)} program again, and it is in the editor. Yours is out of service: test it again to put it back.`
+        + (loose.length ? ` Careful: ${loose.join(' and ')} is not set to fault the controller, and the maker's program doesn't read it: with its cable out the ${OWN_NAME(m)} runs on. Check "Major fault on controller" in Network it, or put yours back.` : ''), 'warn');
     };
     const h = $('#wo-hint'); if (h) h.onclick = () => { s.hints[w.id] = shown + 1; persist(); renderWO(); };
     $('#wo-ans').onclick = () => {
@@ -578,7 +603,7 @@
     const o = r.out, d = P.OUT_OPS[o.op] || {};
     const out = d.math ? `${o.op} ${V(o.src)} ${d.math} ${V(o.srcB)} → ${T(o.addr)}` : o.op === 'CPT' ? `CPT ${T(o.addr)} = ${P.exprText(o.expr)}`
       : o.op === 'MOV' ? `MOV ${o.src !== undefined && o.src !== '' ? V(o.src) : o.pre} → ${T(o.addr)}` : o.op === 'PID' ? `PID ${T(o.addr)}, PV ${T(o.src)}, SP ${o.pre}, Kp ${o.kp || 0}, Ki ${o.ki || 0}, E = ${o.ca ? 'PV − SP' : 'SP − PV'}`
-        : o.op === 'BSL' ? `BSL ${T(o.addr)}, source ${T(o.src)}, length ${o.pre}` : `${o.op} ${T(o.addr)}${o.pre && d.unit ? ' preset ' + o.pre + (d.unit === 'ms' ? ' ms' : '') : ''}`;
+        : o.op === 'BSL' ? `BSL ${T(o.addr)}, source ${T(o.src)}, length ${o.pre}` : o.op === 'GSV' ? `GSV Module ${o.inst || '?'} ${o.attr || '?'} → ${T(o.addr)}` : `${o.op} ${T(o.addr)}${o.pre && d.unit ? ' preset ' + o.pre + (d.unit === 'ms' ? ' ms' : '') : ''}`;
     return `${main || 'always'}${br.length ? '; branch with ' + br.join('; ') : ''} → ${out}`;
   }
 
@@ -840,15 +865,15 @@
       else if (sumped) setTimeout(() => toast('Your sump is saved, but it no longer fits the line as it stands, so a contractor\'s pump keeps the pit down. Open Pipe it, then Sump, to fix it.', 'warn'), 700);
       else if (powered && P.PWR && P.PWR.inService(save.factory)) setTimeout(() => toast(`Your 480 V side is in service: ${P.PWR.feedersOf(save.factory).filter(Boolean).length} feeders from MSB-1, and every motor on your branch circuits. MSB-1's power meter shows what the factory draws.`, 'ok'), 700);
       else if (powered) setTimeout(() => toast('Your 480 V side is saved, but what it feeds has changed, so the temporary feeds stay. Open Power it to test it again.', 'warn'), 700);
-      else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.', 'ok'), 700);
-      else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.', 'warn'), 700);
+      else if (netted && P.NET && P.NET.inService(save.factory)) setTimeout(() => toast('Your network is in service: the filler\'s valves are on VB1 and the palletizer\'s eyes on RIO1. Each panel\'s Network tab shows the I/O tree and lets you pull a cable. NC-1 by the control desk has the line switch.' + (outBy('net').length ? ' ' + progsOutText() : ''), outBy('net').length ? 'warn' : 'ok'), 700);
+      else if (netted) setTimeout(() => toast('Your network is saved, but what is on it has changed, so the machine makers\' networks stay. Open Network it to test it again.' + (outBy('net').length ? ' ' + progsOutText() : ''), 'warn'), 700);
       else if (sm && sm.sfMine && P.safety) setTimeout(() => toast(`${sm.short} runs on your safety circuit now: ${P.safety.layout(sm).short} with ES1${sm.sfGuard ? ' and the guard switch GS1' : ''}. Try it: press its E-stop${sm.sfGuard ? ' or open its guard door' : ''}, then RESET and START.`, 'ok'), 700);
       else if (pm && pm.kind === 'utility' && P.UTIL) setTimeout(() => toast(utilToast(pm), 'ok'), 700);
       else if (paneled === 'utilities') setTimeout(() => toast('UCP-1 is wired and tested, but it can only go in service with your product piping in service. Open Pipe it to fix the piping.', 'warn'), 700);
       else if (ofNew) setTimeout(() => toast('UCP-1 has a new card: TV-101\'s positioner goes on a 5069-OF4 analog output in slot 4, so UCP-1 holds the drink at 4 °C by itself (TIC-101). Your UCP-1 panel is out of service until you wire the positioner and test it again: Wire the machines, then UCP-1.', 'warn'), 700);
-      else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list. Wire the machines shows what moved.', 'warn'), 700);
+      else if (utilNew && um) setTimeout(() => toast('What you piped changed, so UCP-1\'s I/O list did too: it runs the integrator\'s program for the new list' + (outBy('plan').length ? ', and your own program for it is out of service (its terminal loads it again: Your own program)' : '') + '. Wire the machines shows what moved.', 'warn'), 700);
       else if (pm && pm.panel) setTimeout(() => toast(`${pm.short} runs on your control panel now: PS1 ${P.PANEL.fmtA(P.PANEL.PSU[pm.panel.psu].A)}, F2 ${P.PANEL.fmtA(pm.panel.f2)}, F3 ${P.PANEL.fmtA(pm.panel.f3)} and every field wire where you landed it. Its meter and prints follow your wiring.`, 'ok'), 700);
-      else if (progsOut.length) setTimeout(() => toast(`Your own program for the ${progsOut.map(t => P.PROGS.NAME[t]).join(' and ')} was tested on a machine that has changed since, so it runs its maker's program again. Its terminal can load yours (Your own program) to fix it and test it again.`, 'warn'), 700);
+      else if (progsOut.length) setTimeout(() => toast(progsOutText(), 'warn'), 700);
       else if (!save.facSeen) { save.facSeen = true; persist(); if (P.factoryUI && !save.factory) setTimeout(() => { if (!P.menuOpen) P.factoryUI.open('job'); }, 600); }
       else if (!save.factory) setTimeout(() => toast('Walk to the job board by the door and ' + (coarse ? 'tap Use' : 'press E') + ' to pick what this factory makes.'), 800);
       else if (!MACHINES.length) setTimeout(() => toast('Next, lay out your line: tap Plan the line, or use the job board by the door.'), 800);

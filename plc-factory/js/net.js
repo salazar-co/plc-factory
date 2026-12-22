@@ -402,14 +402,20 @@
   }
   // The maker's program on a bench with a cable pulled while it runs: VB1's valves go to CLEAR or HOLD, or RIO1's eyes
   // freeze; with the major fault set the controller stops at the timeout. What happened after the pull.
+  // (Part 5c) with your own program in service on the machine, the bench runs yours: a program that reads the module with
+  // a GSV gets 16#4000 / 0 until the connection times out, then 16#1000 / 16#0203
   function pullBench(f, t, d) {
     const M = MK(); if (!M || !M.benchRun) return null;
     const b = (f.installed && f.installed[t]) || M.makerBuild(t); if (!b) return null;
-    const vb = t === 'filler' ? vbPoints(fillerN(f)) : null, size = f.size === '500' ? 500 : 1000;
-    const tap = { t0: null, lost: false, held: null, frozen: null, base: null, pk: false,
+    const vb = t === 'filler' ? vbPoints(fillerN(f)) : null, size = f.size === '500' ? 500 : 1000, mid = vb ? 'VB1' : 'RIO1';
+    const PR = P.PROGS, prog = PR && PR.inService && PR.inService(f, t) ? f.progs[t].prog : null;
+    const io = M.ioFor(b), redK = Object.keys(io).filter(a => io[a].tag === 'LT_RED').map(a => +a.split('/')[1])[0];
+    const tap = { t0: null, lost: false, held: null, frozen: null, base: null, pk: false, prog: !!prog,
+      net(plc) { if (!plc.modules) plc.modules = id => (id !== mid ? null : tap.lost ? { entry: 0x1000, code: 0x0203 } : { entry: 0x4000, code: 0 }); },
       mark(s, tt) { this.t0 = tt; this.base = { out: s.outItems.filter(x => x.kind === 'bottle').length, spilled: s.spilled || 0, dropped: s.line.stats.dropped || 0, placed: s.line.stats.onPallet || 0, pallets: s.line.stats.pallets || 0, picks: 0 }; },
       // the palletizer: RIO1's cable comes out while a case waits at the pick point; its eyes freeze as they were
       inputs(raw, tt, plc, s) {
+        this.net(plc);
         if (vb) return raw;
         if (this.t0 === null) { if (!(tt >= 40 && raw[2])) return raw; this.mark(s, tt); this.frozen = RIO_POINTS.map(p => raw[p.k]); }
         if (!this.lost && tt >= this.t0 + TIMEOUT) { this.lost = true; if (d.mf) plc.mode = 'FAULT'; }
@@ -437,9 +443,10 @@
         return { faulted: plc.mode === 'FAULT', conv: plc.mode === 'RUN' && !!plc.O[0], out: bt.length, bad: bt.filter(x => !BTm.fillOK(x)).length, short: bt.filter(x => x.size && x.fill < x.size * 0.97).length,
           overfilled: bt.filter(x => x.size && x.fill > x.size * 1.03).length, empty: !!B.empty,
           spilled: (s.spilled || 0) - B.spilled, over, dropped: (s.line.stats.dropped || 0) - B.dropped, placed: (s.line.stats.onPallet || 0) - B.placed, pallets: (s.line.stats.pallets || 0) - B.pallets, picks: B.picks, events: (s.events || []).slice(0, 6),
-          fill: vb ? vb.some(p => /^FILL/.test(p.tag) && plc.O[p.k]) : false, after: s.line.t - this.t0 };
+          fill: vb ? vb.some(p => /^FILL/.test(p.tag) && plc.O[p.k]) : false, after: s.line.t - this.t0,
+          red: plc.mode === 'RUN' && redK !== undefined && !!plc.O[redK], prog: this.prog };
       } };
-    const run = M.benchRun(b, size, { tap });
+    const run = M.benchRun(b, size, prog ? { tap, program: prog } : { tap });
     return run && run.tap ? run.tap : null;
   }
   // What the filler or palletizer did after the pull, in words, from a bench run
@@ -459,6 +466,15 @@
     }
     return list(out);
   }
+  // (Part 5c) did the program stop the machine itself, safely, with the red light (no controller fault)?
+  function stoppedSafe(t, r) {
+    if (!r || r.none || r.faulted || r.conv || !r.red) return false;
+    // the palletizer: a pick already under way in the 100 ms before the connection timed out may finish (its eyes were
+    // still right then); nothing after that, and nothing on the floor
+    return t === 'filler' ? !r.fill && r.over <= 50 && r.spilled <= 50 && !r.overfilled && !r.short : r.placed <= 1 && r.picks <= 1 && !r.dropped;
+  }
+  const NO_GSV = (r, id) => (r && r.prog ? `. Your own program doesn't stop it either: read ${id} with a GSV in it (its work order, Your own program), or check "Major fault on controller if the connection fails"`
+    : '. With the maker\'s program as it is, only "Major fault on controller if the connection fails" stops it');
   // Pull each cable, one at a time, with the line running: what each machine does
   function pulls(f, G, A, base, cache) {
     const rows = [];
@@ -480,12 +496,22 @@
         if (io.includes('VB1')) {
           const d = x.dev.VB1, k = t + ':VB1:' + d.mf + ':' + d.fs;
           if (d.mf && d.fs === 'clear') tx += ', and VB1 closed every valve';
-          else { if (!(k in cache)) cache[k] = benchWords(t, pullBench(f, t, d)); wrong = cache[k] + (d.mf ? '. CLEAR shuts every valve when the connection is lost' : '. With the maker\'s program as it is, only "Major fault on controller if the connection fails" stops it'); }
+          else {
+            if (!(k in cache)) cache[k] = pullBench(f, t, d);
+            const r = cache[k];
+            if (!d.mf && stoppedSafe(t, r)) tx += `, VB1 closed every valve and your program stopped the ${mn} with the red light (it reads VB1 with a GSV)`;
+            else wrong = benchWords(t, r) + (d.mf ? '. CLEAR shuts every valve when the connection is lost' : NO_GSV(r, 'VB1'));
+          }
         }
         if (io.includes('RIO1')) {
           const d = x.dev.RIO1, k = t + ':RIO1:' + d.mf;
           if (d.mf) tx += ' before it acted on frozen eyes';
-          else { if (!(k in cache)) cache[k] = benchWords(t, pullBench(f, t, d)); wrong = 'its eyes froze as they were and ' + cache[k] + '. With the maker\'s program as it is, only "Major fault on controller if the connection fails" stops it'; }
+          else {
+            if (!(k in cache)) cache[k] = pullBench(f, t, d);
+            const r = cache[k];
+            if (stoppedSafe(t, r)) tx += `, and your program stopped the ${mn} with the red light before it acted on frozen eyes (it reads RIO1 with a GSV)`;
+            else wrong = 'its eyes froze as they were and ' + benchWords(t, r) + NO_GSV(r, 'RIO1');
+          }
         }
         if (wrong) bad.push(tx + ': ' + wrong); else say.push(tx);
       }
@@ -727,6 +753,13 @@
     d.pts.forEach((p, i) => { o[p.k] = run ? n.held[i] : d.fs === 'hold' && n.held ? n.held[i] : false; });
     return o;
   }
+  // (Part 5c) GSV Module in a program: the module object's EntryStatus and FaultCode, or null when this controller's I/O
+  // tree has no such module. Running: 16#4000 and 0; lost: 16#1000 (Faulted) and 16#0203, 16#0204 a second later;
+  // plugged back and connecting again: 16#3000 and the last code, until it runs.
+  function modStatus(m, id) {
+    const n = m && m.net, c = n && n.dev[id] && n.conn[id]; if (!c) return null;
+    return c.st === 'run' ? { entry: 0x4000, code: 0 } : c.st === 'wait' ? { entry: 0x3000, code: c.code || 0 } : { entry: 0x1000, code: c.code || 0x0203 };
+  }
   // A drive's status as the HMI shows it (stale once its connection is lost)
   function driveInfo(m, id) {
     const n = m && m.net, d = n && n.dev[id]; if (!d || !d.drive) return null;
@@ -764,7 +797,7 @@
     normIp, ipWhy, ipOk, net24, sameNet, normSw, swOk, swIp, plannedIp, ctxOf, machOf, devsOf, label, normSys, normMach, normDev, keyOf, empty, full,
     makerMach, makers, suggest, graph, domains, powerUp, connect, checks, commission, pullBench, benchWords, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, sameAsDraft, row, attach,
-    cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, driveInfo, status, nsLed, readout, money, hex };
+    cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, modStatus, driveInfo, status, nsLed, readout, money, hex };
   P.NET = NET;
   if (typeof module !== 'undefined' && module.exports) module.exports = { NET };
 })(typeof window !== 'undefined' ? window : globalThis);

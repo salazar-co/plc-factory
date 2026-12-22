@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -52,6 +52,19 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
   const profile = async () => { if (await p.$('[data-go=new]')) { await p.click('[data-go=new]'); await p.fill('#m-name', 'Tester'); await p.click('#m-create'); await p.waitForTimeout(1500); } };
   const goPlant = async plant => { await p.evaluate(pl => PLCF.plant.set(pl), plant); await p.reload(); await p.waitForTimeout(1500); await profile(); };
   const step = async (label, fn) => { try { await fn(); } catch (e) { errs.push(label + ': ' + e.message); } };
+  // The central HMI's Start line presses each machine's START in turn on timers (hmi.js lineCmd), and the page runs timers
+  // between frames. Headless, a frame takes about 0.4 s, so the presses come late, and a part that then runs the machines
+  // by hand holds the page: a press still waiting comes after it. So click Start line and wait for every machine's press.
+  const lineStart = async () => {
+    await p.evaluate(() => {
+      const g = PLCF.game, op = g.press; window.__lsN = 0; window.__lsOp = op;
+      g.press = function (id, a, down) { if (a === 'start' && down) window.__lsN++; return op.apply(this, arguments); };
+      document.querySelector('#hm-lstart').click();
+    });
+    for (let k = 0; k < 40; k++) { await p.waitForTimeout(150); if (await p.evaluate(() => window.__lsN >= PLCF.game.MACHINES.filter(m => m.kind !== 'utility').length)) break; }
+    await p.evaluate(() => { PLCF.game.press = window.__lsOp; });
+    await p.waitForTimeout(300);
+  };
 
   await p.goto('http://app.local/'); await p.evaluate(() => localStorage.clear()); await p.reload(); await p.waitForTimeout(1200);
   await profile();
@@ -65,7 +78,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     if (plant !== 'training') {
       await step('central HMI', async () => {
         await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
-        await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+        await lineStart();
         await p.evaluate(() => PLCF.hmi.close());
       });
       // run the line for 2 game minutes (the page runs too slowly headless to wait for it in real time)
@@ -319,7 +332,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.screenshot({ path: path.join(OUT, 'plan-desk.png') });
       await p.evaluate(() => PLCF.game.scene.setThird(true));
       await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
-      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await lineStart();
       await p.screenshot({ path: path.join(OUT, 'plan-hmi.png') });
       await p.evaluate(() => PLCF.hmi.close());
       made = await p.evaluate(() => {
@@ -1640,7 +1653,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       // the line from the central HMI (UCP-1 is not one of its tiles); the pump runs on UCP-1
       await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
       live.tiles = await p.evaluate(() => document.querySelectorAll('#hmi .hm-tile').length);
-      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(1000);
+      await lineStart();
       await p.evaluate(() => PLCF.hmi.close());
       live.run = await p.evaluate(() => {
         const g = PLCF.game, u = g.MACHINES.find(m => m.kind === 'utility'), F = PLCF.faults, M = g.MACHINES;
@@ -1769,7 +1782,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     let warm = null;
     await step('tic: the start-up engineer\'s loop', async () => {
       await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400);
-      await p.evaluate(() => document.querySelector('#hm-lstart').click()); await p.waitForTimeout(800);
+      await lineStart();
       await p.evaluate(() => PLCF.hmi.close());
       await runFor(60);
       await p.evaluate(() => PLCF.hmi.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(900);
@@ -1950,6 +1963,135 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  own        your own program on a capper you built: WO-9141 first, a blank project fails as empty, the starter rungs pass the basics (timeline ${runs} runs), the answer goes in service and stays over a reload, back to the maker's${ok ? '' : '\n      ' + notes.join('\n      ')}`);
+  }
+  // Part 5c: lost connections in your programs (GSV) and UCP-1's own program. The filler, the palletizer, your network and
+  // UCP-1 in service the way the Node checks put them in; the filler's "Your own program" names VB1, the maker's program
+  // fails at the pulled cable (the timeline marks it), the answer's GSV in the editor (the Module status piece only on a
+  // machine with network modules), the answer passes; Network it with "Major fault" unchecked passes on your program;
+  // UCP-1's WO-9101 first, the starter CPTs pass the loop check but not the bench
+  if (part('net5c')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen() && !PLCF.game.save.factory) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    if (!(await p.evaluate(() => !!(PLCF.game.save.factory && PLCF.game.save.factory.layout)))) {
+      await p.click('#plan-line'); await p.waitForTimeout(400);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    }
+    await step('net5c: your machines, network and UCP-1 in service', async () => {
+      await p.evaluate(() => {
+        const f = PLCF.game.save.factory, MK = PLCF.MK, N = PLCF.NET, PN = PLCF.PANEL;
+        f.installed = f.installed || {}; for (const t of PLCF.PROGS.ORDER) f.installed[t] = MK.makerBuild(t);
+        for (const M of [PLCF.PIPE, PLCF.AIR, PLCF.SUMP]) { const c = M.ctxOf(f), s = M.suggest(c); M.setDraft(f, s); M.saveTest(f, M.commission(s, c)); M.install(f, c); }
+        const ps = PN.suggest(f, 'utilities'), pr = PN.commission(f, 'utilities', ps); PN.setDraft(f, 'utilities', ps); PN.saveTest(f, 'utilities', pr); PN.install(f, 'utilities');
+        const ns = N.suggest(f); N.setDraft(f, ns); N.saveTest(f, N.commission(f, N.draft(f))); N.install(f);
+        PLCF.game.persist(); sessionStorage.setItem('plcfactory.boot', 'play'); location.reload();
+      }).catch(() => { /* the page reloads */ });
+      await waitLine();
+    });
+    const W = () => p.evaluate(() => { const q = sel => document.querySelector(sel), tx = sel => ((q(sel) || {}).textContent || '').replace(/\s+/g, ' ').trim();
+      return { body: tx('#wo-body'), res: tx('#wo-result'), pass: !!q('#wo-result .result.pass'), fail: !!q('#wo-result .result.fail'), tl: !!q('#wo-timeline'), note: tx('.own-st'),
+        btns: [...document.querySelectorAll('.woacts button')].map(b => b.id).join(' '), first: (q('[data-wo]') || { dataset: {} }).dataset.wo, rungs: PLCF.game.editor.prog.rungs.length }; });
+    const testIt = async () => {
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(200);
+      await p.evaluate(() => document.querySelector('#wo-test').click());
+      for (let k = 0; k < 160; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !!document.querySelector('#wo-result .result'))) break; }
+      await p.waitForTimeout(300);
+      return W();
+    };
+    let f0 = null, f1 = null, f2 = null, f3 = null, cap = null;
+    await step('net5c: the filler\'s own program and VB1', async () => {
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'filler'))); await p.waitForTimeout(800);
+      await p.click('.tab[data-tab=wo]'); await p.click('[data-wo="own-filler"]'); await p.waitForTimeout(300);
+      f0 = await W();
+      // the maker's program, as the PLC has it: it runs on when VB1's cable comes out
+      f1 = await testIt();
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'net5c-maker.png') });
+      if (f1.tl) {
+        await p.click('#wo-timeline'); await p.waitForTimeout(900);
+        f1.tlText = await p.evaluate(() => [...document.querySelectorAll('#term .tr-title, #term .tr-fail')].map(e => e.textContent).join(' ').replace(/\s+/g, ' '));
+        await p.screenshot({ path: path.join(OUT, 'net5c-timeline.png') });
+      }
+      // the answer, and its GSV in the editor
+      await p.evaluate(() => document.querySelector('[data-tab="wo"]').click()); await p.waitForTimeout(300);
+      await p.click('#wo-ans'); await p.waitForTimeout(200); await p.click('#wo-ans'); await p.waitForTimeout(300);
+      f2 = await p.evaluate(() => {
+        const e = PLCF.game.editor, i = e.prog.rungs.findIndex(r => r.out && r.out.op === 'GSV');
+        document.querySelector('[data-tab="ladder"]').click(); e.sel = { r: i, coil: true }; e.render();
+        return { i, pieces: [...document.querySelectorAll('[data-piece]')].map(b => b.dataset.piece).join(' ') };
+      });
+      await p.waitForTimeout(500);
+      f2.form = await p.evaluate(() => [...document.querySelectorAll('button[data-ginst], button[data-gattr]')].map(b => b.textContent.replace(/\s+/g, ' ').trim() + (b.classList.contains('on') ? '*' : '')).join(' | '));
+      f2.desc = await p.evaluate(() => (document.querySelector('#wo-body .answer') || { textContent: '' }).textContent.replace(/\s+/g, ' '));
+      await p.screenshot({ path: path.join(OUT, 'net5c-gsv.png') });
+      f2.box = await p.evaluate(i => { const r = document.querySelectorAll('.rung')[i]; if (!r) return ''; r.scrollIntoView({ block: 'center' }); return r.textContent.replace(/\s+/g, ' '); }, f2.i);
+      await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'net5c-gsv-rung.png') });
+      f3 = await testIt();
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'net5c-pass.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+      // the capper has no network modules: no Module status piece
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.st === 'capper'))); await p.waitForTimeout(800);
+      cap = await p.evaluate(() => { document.querySelector('[data-tab="ladder"]').click(); return [...document.querySelectorAll('[data-piece]')].map(b => b.dataset.piece).join(' '); });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!f0 || f0.first !== 'own-filler' || !/Your network has VB1, the valve bank, in its I\/O tree: the test pulls its cable with it running\./.test(f0.body) || !/VB1's cable pulled with the filler running: it stops with the red light/.test(f0.body)) notes.push('the filler\'s work order: ' + JSON.stringify(f0 && f0.body.slice(0, 400)));
+    if (!f1 || !f1.fail || !/VB1's cable comes out: the filler stops, red light\): VB1 \(the valve bank with its fill valves\) is not talking: its connection timed out \(16#0203\)/.test(f1.res) || !/Read VB1's connection with a GSV/.test(f1.res)
+      || !/Failed at 1\d\.\d+ s/.test(f1.tlText || '')) notes.push('the maker\'s program: ' + JSON.stringify(f1 && { res: f1.res.slice(0, 400), tl: f1.tlText }));
+    if (!f2 || !(f2.i >= 0) || !/\bGSV\b/.test(f2.pieces) || !/VB1[^|]*\*/.test(f2.form || '') || !/FaultCode[^|]*\*/.test(f2.form || '') || !/GSV Module VB1 FaultCode → VB1_FAULT/.test(f2.desc || '') || !/Class Name ?Module ?Instance Name ?VB1 ?Attribute Name ?FaultCode ?Dest ?VB1_FAULT/.test(f2.box || '')) notes.push('the GSV in the editor: ' + JSON.stringify(f2));
+    if (!f3 || !f3.pass || !/an E-stop and VB1's cable pulled all behave/.test(f3.res) || !/^In service: the filler runs your program/.test(f3.note)) notes.push('the answer: ' + JSON.stringify(f3 && { res: f3.res.slice(0, 300), note: f3.note }));
+    if (cap === null || /\bGSV\b/.test(cap)) notes.push('the capper\'s palette: ' + cap);
+    // Network it: "Major fault on controller" unchecked on VB1; the cable pulls pass on your program
+    let n1 = null;
+    await step('net5c: Network it with the major fault unchecked', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.click('#fc-net'); await p.waitForTimeout(500);
+      await p.click('#nw-map [data-mach="filler"]'); await p.waitForTimeout(300);
+      n1 = { on: await p.evaluate(() => document.querySelector('#nw-side').textContent.replace(/\s+/g, ' ')) };
+      await p.click('#nw-side [data-mf="VB1"]'); await p.waitForTimeout(300);
+      n1.off = await p.evaluate(() => document.querySelector('#nw-side').textContent.replace(/\s+/g, ' '));
+      await p.click('#nw-test');
+      for (let k = 0; k < 160; k++) { await p.waitForTimeout(250); if (await p.evaluate(() => !PLCF.netPlan.state().testing)) break; }
+      await p.waitForTimeout(400);
+      n1.last = await p.evaluate(() => { const s = PLCF.netPlan.state().last; return s ? { pass: s.pass, text: JSON.stringify(s).match(/VB1 to its switch[^"]*/g) } : null; });
+      await p.screenshot({ path: path.join(OUT, 'net5c-network.png') });
+      await p.evaluate(() => PLCF.netPlan.close()); await p.waitForTimeout(300);
+    });
+    if (!n1 || !/Checked: a lost connection faults the whole controller/.test(n1.on) || !/Unchecked: the controller runs on without it, so only a program that reads it with a GSV stops the machine/.test(n1.off)
+      || !n1.last || !n1.last.pass || !/your program stopped the filler with the red light \(it reads VB1 with a GSV\)/.test((n1.last.text || []).join(' '))) notes.push('Network it: ' + JSON.stringify(n1).slice(0, 600));
+    // UCP-1's own program
+    let u = null;
+    await step('net5c: UCP-1\'s own program', async () => {
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(800);
+      await p.click('.tab[data-tab=wo]'); await p.waitForTimeout(200);
+      const first = await p.evaluate(() => [...document.querySelectorAll('[data-wo]')].map(b => b.dataset.wo).join(' '));
+      await p.click('[data-wo="own-utilities"]'); await p.waitForTimeout(300);
+      u = Object.assign(await W(), { list: first });
+      await p.click('#wo-blank'); await p.waitForTimeout(200); await p.click('.tab[data-tab=wo]'); await p.waitForTimeout(200);
+      const t0 = await p.evaluate(() => document.querySelectorAll('#toasts .toast').length);
+      await p.click('#wo-basics'); await p.waitForTimeout(300);
+      u.toast = await p.evaluate(n => [...document.querySelectorAll('#toasts .toast')].slice(n).map(t => t.textContent).join(' | '), t0);
+      u.after = await testIt();
+      await p.evaluate(() => document.querySelector('#wo-result').scrollIntoView()); await p.waitForTimeout(200);
+      await p.screenshot({ path: path.join(OUT, 'net5c-ucp1.png') });
+      await p.evaluate(() => PLCF.game.closeTerm());
+    });
+    if (!u || !/^own-utilities WO-U1 WO-U2$/.test(u.list) || !/WO-9101/.test(u.body) || !/UCP-1 came with the integrator's program\. Write your own/.test(u.body) || !/UCP-1 runs the integrator's program until yours passes this test/.test(u.note)
+      || !/Starter rungs added at the top: a CPT for each transmitter/.test(u.toast || '') || !u.after || u.after.rungs !== 4 || !u.after.fail || !/Loop check: all 4 transmitters read right at 4, 12 and 20 mA/.test(u.after.res) || !/The filler started, but P-101 didn't run/.test(u.after.res)) notes.push('UCP-1: ' + JSON.stringify(u && { list: u.list, note: u.note, toast: u.toast, res: u.after && u.after.res.slice(0, 300), rungs: u.after && u.after.rungs }));
+    await step('net5c: clear the job', async () => {
+      await p.evaluate(() => PLCF.factoryUI.open('job')); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory && !PLCF.game.MACHINES.length))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  net5c      lost connections: the filler's own program names VB1, the maker's fails at the pulled cable (timeline ${f1 && f1.tlText ? (f1.tlText.match(/Failed at [\d.]+ s/) || [''])[0] : '?'}), the answer's GSV in the editor and it passes; Network it passes with Major fault unchecked on your program; UCP-1's WO-9101 first, the starter CPTs pass the loop check  ${notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

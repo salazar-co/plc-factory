@@ -103,7 +103,8 @@ module.exports = function loopChecks(P, check) {
     else {
       M = F.machines(fu); u = M.find(m => m.id === U.ID);
       const w = u && u.wos.find(x => x.id === U.TIC_WO);
-      if (!u || u.wos.map(x => x.num).join() !== 'WO-7801,WO-7811' || !w || w.test.kind !== 'loop') bad.push('work orders ' + (u ? u.wos.map(x => x.num).join() : 'no UCP-1'));
+      // (Part 5c) "Your own program" (WO-9101) comes first
+      if (!u || u.wos.map(x => x.num).join() !== 'WO-9101,WO-7801,WO-7811' || !w || w.test.kind !== 'loop') bad.push('work orders ' + (u ? u.wos.map(x => x.num).join() : 'no UCP-1'));
       else {
         const o = pidOf(w.starter);
         if (!o || o.ca || o.kp !== 40 || o.ki !== 0 || JSON.stringify(w.answer) !== JSON.stringify(good)) bad.push('starter ' + JSON.stringify(o));

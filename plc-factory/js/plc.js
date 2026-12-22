@@ -27,7 +27,14 @@
   const TAGS = {};
   const NAMES = {}; // upper-case tag name -> internal id
   const CONTACT_ADDRS = [], BIT_OUT_ADDRS = [], TIMER_ADDRS = [], COUNTER_ADDRS = [], WORD_ADDRS = [], SHIFT_ADDRS = [], AO_ADDRS = [],
-    DEST_ADDRS = [], ONS_ADDRS = [];
+    DEST_ADDRS = [], ONS_ADDRS = [], GSV_ADDRS = [];
+  // (step 6 Part 5c) the modules in this controller's I/O tree that a GSV can read: the network modules its points are
+  // on (VB1, RIO1), from the I/O map's net field
+  const MODULES = [];
+  // GSV Module: what a module object answers. EntryStatus: only bits 12-15 count (16#4000 Running, 16#1000 Faulted,
+  // 16#3000 Connecting); FaultCode: 0 while the connection runs, else the code (16#0203 Connection timed out ...)
+  const GSV_ATTRS = { EntryStatus: 'the connection\'s state: 16#4000 Running, 16#1000 Faulted, 16#3000 Connecting', FaultCode: 'the connection\'s fault: 0 while it runs, 16#0203 when it timed out' };
+  const MOD_OK = { entry: 0x4000, code: 0 };
   const CMP_OPS = { GRT: '>', LES: '<', GEQ: '≥', LEQ: '≤', EQU: '=', NEQ: '≠' };
 
   // ---------- Logix addresses and data types ----------
@@ -133,7 +140,8 @@
     for (const k in NAMES) delete NAMES[k];
     Object.assign(NAMES, namesOf(TAGS));
     const keys = Object.keys(io || {});
-    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS].forEach(a => a.length = 0);
+    [CONTACT_ADDRS, BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, WORD_ADDRS, SHIFT_ADDRS, AO_ADDRS, DEST_ADDRS, ONS_ADDRS, GSV_ADDRS, MODULES].forEach(a => a.length = 0);
+    [...new Set(keys.map(k => io[k] && io[k].net).filter(Boolean))].sort().forEach(x => MODULES.push(x));
     const ins = keys.filter(k => /^I:0\//.test(k)), outs = keys.filter(k => /^O:0\//.test(k));
     const ai = keys.filter(k => /^I:1\./.test(k)), ao = keys.filter(k => /^O:1\./.test(k));
     ai.forEach(a => { WORD_ADDRS.push(a); DEST_ADDRS.push(a); });
@@ -144,7 +152,7 @@
     for (let i = 0; i < NUM_B; i++) { const a = 'B3:0/' + i; CONTACT_ADDRS.push(a); BIT_OUT_ADDRS.push(a); ONS_ADDRS.push(a); }
     for (let i = 0; i < NUM_T; i++) { TIMER_ADDRS.push('T4:' + i); ['DN', 'TT', 'EN'].forEach(b => CONTACT_ADDRS.push('T4:' + i + '/' + b)); WORD_ADDRS.push('T4:' + i + '.ACC'); }
     for (let i = 0; i < NUM_C; i++) { COUNTER_ADDRS.push('C5:' + i); ['DN', 'CU', 'CD'].forEach(b => CONTACT_ADDRS.push('C5:' + i + '/' + b)); WORD_ADDRS.push('C5:' + i + '.ACC'); }
-    for (let i = 0; i < NUM_N; i++) { WORD_ADDRS.push('N7:' + i); DEST_ADDRS.push('N7:' + i); }
+    for (let i = 0; i < NUM_N; i++) { WORD_ADDRS.push('N7:' + i); DEST_ADDRS.push('N7:' + i); GSV_ADDRS.push('N7:' + i); }
     for (let i = 0; i < NUM_F; i++) { WORD_ADDRS.push('F8:' + i); DEST_ADDRS.push('F8:' + i); }
     // Machines that track product have a shift register, the DINT TRACK (bits TRACK.0 to TRACK.15)
     if (TAGS['B3:1']) {
@@ -186,7 +194,9 @@
     MUL: { name: 'Multiply', addrs: DEST_ADDRS, math: '×' },
     DIV: { name: 'Divide', addrs: DEST_ADDRS, math: '÷' },
     CPT: { name: 'Compute', addrs: DEST_ADDRS, expr: true },
-    PID: { name: 'PID control loop', addrs: AO_ADDRS, pre: 50, unit: 'setpoint', pid: true }
+    PID: { name: 'PID control loop', addrs: AO_ADDRS, pre: 50, unit: 'setpoint', pid: true },
+    // (step 6 Part 5c) GSV Module <inst> <attr> <dest>: a module's connection, into a DINT
+    GSV: { name: 'Get System Value', addrs: GSV_ADDRS, gsv: true }
   };
   // RES clears a timer or a counter; configure() rebuilds both lists, so RES reads them live
   Object.defineProperty(OUT_OPS.RES, 'addrs', { get: () => TIMER_ADDRS.concat(COUNTER_ADDRS), enumerable: true });
@@ -541,6 +551,16 @@
           this.pidI[o.addr] = I; this.AO[+mm[1]] = Math.round(Math.max(0, Math.min(100, kp * e + I)) * 10) / 10;
           break;
         }
+        case 'GSV': {
+          // Get System Value, class Module: the module object of a module in the I/O tree (inst) answers its EntryStatus
+          // or its FaultCode. The machine (or a test bench) gives the PLC modules(name): its connection, or null when
+          // there is no such module. A PLC with none (a bench with no network) finds every module running.
+          if (!on || !o.inst) break;
+          const st = this.modules ? this.modules(o.inst) : MOD_OK;
+          if (!st) { this.fault(`GSV: there is no module ${o.inst} in this controller's I/O tree. ${tagOf(o.addr) || o.addr} keeps its value.`); break; }
+          this.setWord(o.addr, o.attr === 'EntryStatus' ? st.entry : (st.code || 0));
+          break;
+        }
         case 'MOV': {
           // Source: a tag (src) or the number typed in the instruction (pre). Copies every scan the rung is true.
           if (!on) break;
@@ -599,6 +619,10 @@
       if (o.op === 'PID' && !o.src) warn.push(`Rung ${i}: PID needs a process value (PV), an analog input.`);
       if (o.op === 'PID' && !(+o.kp > 0) && !(+o.ki > 0)) warn.push(`Rung ${i}: PID has no gain (Kp and Ki are 0), so it does nothing.`);
       if (o.op === 'PID') rd(o.src, i);
+      if (o.op === 'GSV' && !o.inst) warn.push(`Rung ${i}: GSV needs the module to read (Instance Name).`);
+      else if (o.op === 'GSV' && MODULES.length && !MODULES.includes(o.inst)) warn.push(`Rung ${i}: GSV reads ${o.inst}, but this controller's I/O tree has no module ${o.inst} (it has ${MODULES.join(', ')}).`);
+      else if (o.op === 'GSV' && !MODULES.length) warn.push(`Rung ${i}: GSV reads ${o.inst}, but this controller has no network modules in its I/O tree.`);
+      if (o.op === 'GSV' && !GSV_ATTRS[o.attr]) warn.push(`Rung ${i}: GSV needs the attribute to read: EntryStatus or FaultCode.`);
       if (o.op === 'BSL' && !o.src) warn.push(`Rung ${i}: BSL needs a source bit (the bit that goes into bit 0).`);
       if (['TON', 'TOF', 'RTO', 'CTU', 'BSL'].includes(o.op) && !(o.pre > 0)) warn.push(`Rung ${i}: ${o.op} ${nm(o.addr)} has no preset.`);
       if (d.math) {
@@ -634,7 +658,7 @@
 
   const api = { PLC, COLS, MAX_ROWS, NUM_T, NUM_C, NUM_B, NUM_N, NUM_F, TAGS, NAMES, configure, buildTags, CELL1_IO, CMP_OPS, WORD_ADDRS, CONTACT_ADDRS, SHIFT_ADDRS, AO_ADDRS,
     BIT_OUT_ADDRS, TIMER_ADDRS, COUNTER_ADDRS, DEST_ADDRS, ONS_ADDRS, OUT_OPS, newRung, newRow, normalizeRung, clone, tagOf, idOf, typeOf, logixAddr, fromLogix,
-    nameProblem, freeId, usedIds, compileExpr, exprFromText, exprText, isLit, toDint, verify };
+    nameProblem, freeId, usedIds, compileExpr, exprFromText, exprText, isLit, toDint, verify, GSV_ADDRS, MODULES, GSV_ATTRS, MOD_OK };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -24,6 +24,7 @@
     CTD: `<rect x="3" y="5" width="18" height="14" rx="2" ${S}/><path d="M7 15V9M11 15V9M14 10l2.5 4 2.5-4" ${S}/>`,
     PID: `<path d="M3 18c4 0 4-12 9-12s5 8 9 8" ${S}/><path d="M3 12h18" stroke-dasharray="2 2" ${S}/>`,
     MOV: `<rect x="2" y="6" width="20" height="12" rx="2" ${S}/><path d="M6 12h10M13 9l3 3-3 3" ${S}/>`,
+    GSV: `<rect x="3" y="5" width="18" height="14" rx="2" ${S}/><path d="M6 12h3l2-4 2 8 2-4h3" ${S}/>`,
     MATH: `<rect x="2" y="4" width="20" height="16" rx="2" ${S}/><path d="M6 8h4M8 6v4M14 8h4M6 13l3 3M9 13l-3 3M14 14.5h4" ${S}/>`,
     CPT: `<rect x="2" y="4" width="20" height="16" rx="2" ${S}/><path d="M9 7q-2 0-2 3v6q0 2-2 2M5 11h4M12 10l5 6M17 10l-5 6" ${S}/>`,
     BSL: `<rect x="2" y="8" width="20" height="8" rx="1" ${S}/><path d="M7 8v8M12 8v8M17 8v8M4 5h14l-2-2M18 5l-2 2" ${S}/>`,
@@ -55,6 +56,7 @@
     { id: 'MATH', name: 'Math', mn: 'ADD SUB MUL DIV', kind: 'out', g: 'MATH' },
     { id: 'CPT', name: 'Formula', mn: 'CPT', kind: 'out', g: 'CPT' },
     { id: 'PID', name: 'Control loop', mn: 'PID', kind: 'out', g: 'PID', needs: 'pid' },
+    { id: 'GSV', name: 'Module status', mn: 'GSV', kind: 'out', g: 'GSV', needs: 'mods' },
     { grp: 'Wiring' },
     { id: 'BRANCH', name: 'Branch (OR path)', mn: 'BST / BND', kind: 'branch', g: 'BRANCH' },
     { id: 'WIRE', name: 'Plain wire', mn: 'wire', kind: 'wire', g: 'BRANCH' },
@@ -84,7 +86,8 @@
     MOV: OUT_HELP + ' Then type the source (a number or a tag) and pick the destination tag. It copies every scan while the rung is true.',
     MATH: OUT_HELP + ' Then pick ADD, SUB, MUL or DIV, type Source A and Source B (numbers or tags) and pick the tag the answer goes in.',
     CPT: OUT_HELP + ' Then type a formula with tags, numbers, + - * / and ( ), and pick the tag the answer goes in.',
-    BSL: OUT_HELP + ' Then pick the bit that goes in, and how many bits long the register is.'
+    BSL: OUT_HELP + ' Then pick the bit that goes in, and how many bits long the register is.',
+    GSV: OUT_HELP + ' Then pick the module in the I/O tree (VB1, RIO1), what to read (FaultCode is 0 while its connection runs) and the DINT it goes in. Another rung compares it: NEQ VB1_FAULT 0 means VB1 is not talking.'
   };
   const GLOSSARY = [
     ['Tag', 'Studio 5000 works with named tags, not memory addresses. Every tag has a name and a data type: BOOL (on or off), DINT (whole number), REAL (decimal number), TIMER or COUNTER.', 'START_PB, RUN, TMR0, TEMP.'],
@@ -109,6 +112,7 @@
     ['CPT', '“Formula” (Compute). Works out an expression with tags, numbers, + - * / and brackets, and puts the answer in the destination tag.', '(TEMP_RAW - 4.0) * (150.0 - 0.0) / (20.0 - 4.0) + 0.0 → TEMP'],
     ['Scaling', 'An analog input card (5069-IF8) reads a transmitter as a current from 4.0 to 20.0 mA. The program scales it into real units with a CPT: Scaled = (Raw - 4.0) × (High - Low) / (20.0 - 4.0) + Low. Low and High are the transmitter range from the drawings.', 'A 0 to 150 °C transmitter at 12.0 mA: (12.0 - 4.0) × 150.0 / 16.0 = 75.0 °C.'],
     ['PID', '“Control loop” (PID). Every scan it compares the measurement (process value, PV) with the setpoint (SP) and sets an analog output from 0 to 100 %. Kp (proportional gain) reacts to how far off it is now. Ki (integral gain, per second) keeps pushing while there is any error left, until the error is zero. Too much Kp or Ki makes the loop overshoot and swing. The action picks which way it works: E = SP − PV gives more output when the PV is under the setpoint (a heater, a dosing pump); E = PV − SP gives more output when the PV is over it (a cooling valve). In Studio 5000 that is the PID\'s .CA bit. When the rung is false the loop is off and the output is 0.'],
+    ['GSV', '“Module status” (Get System Value). Reads something the controller keeps about itself or one of its modules into a tag. Class Module, Instance VB1 (a module in the I/O tree): FaultCode is 0 while the connection runs and 16#0203 (515) once it timed out; EntryStatus is 16#4000 (16384) Running, 16#1000 Faulted, 16#3000 Connecting (only bits 12 to 15 count). Rockwell says to test FaultCode for not 0 (or EntryStatus for Running), not EntryStatus for Faulted: the module leaves Faulted while it tries again.', 'GSV Module VB1 FaultCode VB1_FAULT, then NEQ VB1_FAULT 0: VB1 is lost, stop the filler.'],
     ['BSL', '“Shift the bits” (Bit Shift Left). A shift register is a row of bits, one per product position. Each time its rung goes from false to true, every bit moves up one place and the source bit goes into bit 0. Clock it once per product step, and a bit follows its product down the line.', 'Clock BSL TRACK with the timing screw pulse, source BAD: TRACK.4 is the bottle four pockets later, at the reject pusher.'],
     ['BRANCH', 'A branch is a second path around a piece. Power gets through if either path is true. That is an OR.', 'START OR MOTOR is the seal-in that keeps a motor running.'],
     ['Seal-in', 'A branch around START with the output’s own contact. Once on, the output holds itself on until something in series (like STOP) breaks the rung.', 'START (or MOTOR) and STOP → MOTOR.'],
@@ -258,7 +262,7 @@
 
     renderPalette() {
       this.palEl.innerHTML = `<button class="piece sel-tool" data-piece="SELECT">${ic(ICONS.SELECT)}<span><b>Point and change</b><small>select</small></span></button>` +
-        PIECES.filter(p => !p.needs || (p.needs === 'pid' ? P.AO_ADDRS.length : P.SHIFT_ADDRS.length)).map(p => p.grp ? `<div class="pg">${p.grp}</div>` :
+        PIECES.filter(p => !p.needs || (p.needs === 'pid' ? P.AO_ADDRS.length : p.needs === 'mods' ? P.MODULES.length : P.SHIFT_ADDRS.length)).map(p => p.grp ? `<div class="pg">${p.grp}</div>` :
           `<button class="piece" data-piece="${p.id}" title="${esc(p.name)} (${esc(p.mn)})">${ic(ICONS[p.id])}<span><b>${esc(p.name)}</b><small>${esc(p.mn)}</small><i>${esc(p.mn)}</i></span></button>`).join('');
       this.palEl.querySelectorAll('[data-piece]').forEach(b => b.classList.toggle('on', b.dataset.piece === this.tool));
     }
@@ -399,7 +403,9 @@
         const numeric = d.math || d.mov || d.expr;
         this.push();
         o.op = tool;
-        if (!d.addrs.includes(o.addr)) o.addr = d.addrs.includes(this.addr) ? this.addr : d.mov && P.AO_ADDRS.length ? P.AO_ADDRS[0] : numeric ? this.freeDest() : d.addrs[0];
+        if (!d.addrs.includes(o.addr)) o.addr = d.addrs.includes(this.addr) ? this.addr : d.mov && P.AO_ADDRS.length ? P.AO_ADDRS[0] : numeric ? this.freeDest() : d.gsv ? (P.freeId('DINT', this.prog) || d.addrs[0]) : d.addrs[0];
+        if (d.gsv) { o.cls = 'Module'; if (!o.inst || (P.MODULES.length && !P.MODULES.includes(o.inst))) o.inst = P.MODULES[0] || ''; if (!P.GSV_ATTRS[o.attr]) o.attr = 'FaultCode'; }
+        else { delete o.cls; delete o.inst; delete o.attr; }
         if (d.unit !== was.unit || !o.pre) o.pre = d.pre || 0;
         if (d.pid && !/^I:1/.test(o.src || '')) { o.src = P.WORD_ADDRS.find(x => /^I:1/.test(x)) || ''; o.kp = o.kp || 2; o.ki = o.ki || 1; }
         if (d.src && !P.CONTACT_ADDRS.includes(o.src)) o.src = P.CONTACT_ADDRS.includes('I:0/3') ? 'I:0/3' : P.CONTACT_ADDRS[0];
@@ -535,13 +541,13 @@
       if (s && s.coil && this.prog.rungs[s.r]) {
         const o = this.prog.rungs[s.r].out, def = P.OUT_OPS[o.op] || {};
         const numeric = def.math || def.mov || def.expr;
-        const show = k => (k !== 'BSL' || P.SHIFT_ADDRS.length) && (k !== 'PID' || P.AO_ADDRS.length) && !['SUB', 'MUL', 'DIV'].includes(k);
+        const show = k => (k !== 'BSL' || P.SHIFT_ADDRS.length) && (k !== 'PID' || P.AO_ADDRS.length) && (k !== 'GSV' || P.MODULES.length || o.op === 'GSV') && !['SUB', 'MUL', 'DIV'].includes(k);
         const outs = Object.keys(P.OUT_OPS).filter(show).map(k => {
           const kk = k === 'ADD' ? 'MATH' : k, on = kk === 'MATH' ? MATH_OPS.includes(o.op) : k === o.op, pc = PIECE[kk];
           return `<button class="chip op${on ? ' on' : ''}" data-oop="${kk}">${ic(ICONS[kk])}<b>${esc(this.plcNames ? pc.mn : pc.name)}</b><small>${esc(this.plcNames ? pc.name : pc.mn)}</small></button>`;
         }).join('');
-        const newTypes = ['OTE', 'OTL', 'OTU'].includes(o.op) ? 'BOOL' : ['TON', 'TOF', 'RTO'].includes(o.op) ? 'TIMER' : ['CTU', 'CTD'].includes(o.op) ? 'COUNTER' : numeric ? ['REAL', 'DINT'] : '';
-        const label = ['TON', 'TOF', 'RTO'].includes(o.op) ? 'Timer' : ['CTU', 'CTD'].includes(o.op) ? 'Counter' : o.op === 'RES' ? 'Clears' : o.op === 'BSL' ? 'Array' : numeric ? 'Dest' : o.op === 'PID' ? 'Output' : 'Tag';
+        const newTypes = ['OTE', 'OTL', 'OTU'].includes(o.op) ? 'BOOL' : ['TON', 'TOF', 'RTO'].includes(o.op) ? 'TIMER' : ['CTU', 'CTD'].includes(o.op) ? 'COUNTER' : numeric ? ['REAL', 'DINT'] : def.gsv ? 'DINT' : '';
+        const label = ['TON', 'TOF', 'RTO'].includes(o.op) ? 'Timer' : ['CTU', 'CTD'].includes(o.op) ? 'Counter' : o.op === 'RES' ? 'Clears' : o.op === 'BSL' ? 'Array' : numeric || def.gsv ? 'Dest' : o.op === 'PID' ? 'Output' : 'Tag';
         let extra = '';
         if (def.math) extra = `<div class="ir"><span class="il">Math</span><div class="chips">${MATH_OPS.map(k => `<button class="chip${k === o.op ? ' on' : ''}" data-mop="${k}"><b>${k}</b><small>${MATH_WORDS[k]}</small></button>`).join('')}</div></div>
           <div class="ir"><span class="il">Source A</span><label><input id="in-sa" value="${esc(opText(o.src))}" placeholder="number or tag" spellcheck="false" autocomplete="off"></label><span class="il">Source B</span><label><input id="in-sb" value="${esc(opText(o.srcB))}" placeholder="number or tag" spellcheck="false" autocomplete="off"></label></div>`;
@@ -554,13 +560,18 @@
         const pidRows = def.pid ? `<div class="ir"><span class="il">PV</span>${chips(P.WORD_ADDRS.filter(a => /^I:1/.test(a)), o.src, 'data-osrc')}</div>
             <div class="ir"><span class="il">Loop</span><label>SP <input id="in-sp" type="number" step="0.1" value="${o.pre}"></label> <label>Kp <input id="in-kp" type="number" step="0.5" min="0" value="${o.kp || 0}"></label> <label>Ki <input id="in-ki" type="number" step="0.5" min="0" value="${o.ki || 0}"></label></div>
             <div class="ir"><span class="il">Action</span><div class="chips"><button data-ca="0" class="chip${o.ca ? '' : ' on'}" title="More output when the PV is under the setpoint: a heater, a dosing pump"><b>E = SP − PV</b><small>.CA 0: a heater</small></button><button data-ca="1" class="chip${o.ca ? ' on' : ''}" title="More output when the PV is over the setpoint: a cooling valve"><b>E = PV − SP</b><small>.CA 1: a cooling valve</small></button></div></div>` : '';
+        // (step 6 Part 5c) GSV: class Module, the module (instance) and what to read (attribute)
+        const mods = P.MODULES.length ? P.MODULES : (o.inst ? [o.inst] : []);
+        const gsvRows = def.gsv ? `<div class="ir"><span class="il">Class</span><span class="il-v"><b>Module</b> <small class="help">a module in this controller's I/O tree</small></span></div>
+            <div class="ir"><span class="il">Instance</span><div class="chips">${mods.length ? mods.map(x => `<button class="chip${x === o.inst ? ' on' : ''}" data-ginst="${esc(x)}"><b>${esc(x)}</b><small>${esc(x === 'VB1' ? 'valve bank' : x === 'RIO1' ? 'ArmorBlock' : 'module')}</small></button>`).join('') : '<small class="help">No network modules in this controller\'s I/O tree.</small>'}</div></div>
+            <div class="ir"><span class="il">Attribute</span><div class="chips">${Object.keys(P.GSV_ATTRS).map(k => `<button class="chip${k === o.attr ? ' on' : ''}" data-gattr="${k}" title="${esc(P.GSV_ATTRS[k])}"><b>${k}</b><small>${k === 'FaultCode' ? '0 while it runs' : '16#4000 Running'}</small></button>`).join('')}</div></div>` : '';
         const preRow = def.pre && !def.pid && !def.mov ? `<div class="ir"><span class="il">${def.unit === 'bits' ? 'Length' : 'Preset'}</span><label><input id="in-pre" type="number" min="1" step="${def.unit === 'ms' ? 100 : 1}" value="${o.pre}"> ${def.unit === 'ms' ? `ms <small>(${(o.pre / 1000).toFixed(1)} s)</small>` : esc(def.unit || '')}</label></div>` : '';
         el.innerHTML = `<div class="ih"><b>Rung ${s.r} output:</b> ${this.pieceName(o.op)} <small>${esc(def.name || '')}</small> ${what(pieceOf(o.op).g)}</div>
           <div class="ir"><span class="il">Does</span><div class="chips">${outs}</div></div>
           ${extra}
           <div class="ir"><span class="il">${label}</span>${chips(numeric ? P.DEST_ADDRS : def.addrs, o.addr, 'data-oaddr', used, newTypes)}</div>
           ${def.src ? `<div class="ir"><span class="il">Bit in</span>${chips(P.CONTACT_ADDRS, o.src, 'data-osrc', used)}</div>` : ''}
-          ${pidRows}${preRow}${this.newTagRow()}`;
+          ${pidRows}${gsvRows}${preRow}${this.newTagRow()}`;
         el.querySelectorAll('[data-oop]').forEach(b => b.onclick = () => this.place(b.dataset.oop, { dataset: { k: 'coil', r: s.r } }));
         el.querySelectorAll('[data-mop]').forEach(b => b.onclick = () => { this.push(); o.op = b.dataset.mop; this.changed(); });
         const setA = a => { if (!a) return; this.push(); o.addr = a; this.changed(); };
@@ -571,6 +582,8 @@
         const num = (id, f) => { const n = el.querySelector(id); if (n) n.onchange = e => { this.push(); f(+e.target.value || 0); this.changed(); }; };
         num('#in-sp', v => o.pre = v); num('#in-kp', v => o.kp = Math.max(0, v)); num('#in-ki', v => o.ki = Math.max(0, v));
         el.querySelectorAll('button[data-ca]').forEach(b => b.onclick = () => { this.push(); if (b.dataset.ca === '1') o.ca = 1; else delete o.ca; this.changed(); });
+        el.querySelectorAll('button[data-ginst]').forEach(b => b.onclick = () => { this.push(); o.inst = b.dataset.ginst; this.changed(); });
+        el.querySelectorAll('button[data-gattr]').forEach(b => b.onclick = () => { this.push(); o.attr = b.dataset.gattr; this.changed(); });
         const pre = el.querySelector('#in-pre');
         if (pre) pre.onchange = e => { this.push(); o.pre = Math.max(1, +e.target.value | 0); this.changed(); };
         const opIn = (id, f, back) => { const n = el.querySelector(id); if (n) n.onchange = e => { const r = this.operand(e.target.value); if (r.err) { this.opts.toast(r.err, 'warn'); e.target.value = back(); return; } this.push(); f(r.v); this.changed(); }; };
@@ -793,15 +806,17 @@
         else if (o.op === 'BSL') { L('Array', tag); L('Source', P.tagOf(o.src) || '?'); L('Length', o.pre); L('Bits', '-', `${acc} data-len="${o.pre}"`); }
         else if (o.op === 'PID') { L('PV', P.tagOf(o.src) || '?'); L('SP', `${o.pre}   Kp ${o.kp || 0}  Ki ${o.ki || 0}`); L('E', o.ca ? 'PV − SP' : 'SP − PV'); L('CV', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (o.op === 'MOV') { L('Source', o.src !== undefined && o.src !== '' ? opText(o.src) : o.pre); L('Dest', tag, `${acc} data-name="${esc(tag)}"`); }
+        else if (o.op === 'GSV') { L('Class Name', 'Module'); L('Instance Name', o.inst || '?'); L('Attribute Name', o.attr || '?'); L('Dest', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (def.math) { L('Source A', opText(o.src)); L('Source B', opText(o.srcB)); L('Dest', tag, `${acc} data-name="${esc(tag)}"`); }
         else if (o.op === 'CPT') { L('Dest', tag, `${acc} data-name="${esc(tag)}"`); const w = wrap(P.exprText(o.expr), 24); if (w.length > 3) { w.length = 3; w[2] += ' …'; } w.forEach(x => L('', x, '', true)); }
-        const n = lines.length, bh = Math.max(56, 24 + n * 17), top = y0 - bh / 2;
+        // the value column: after the operand names (GSV's Class Name / Instance Name / Attribute Name are long)
+        const n = lines.length, bh = Math.max(56, 24 + n * 17), top = y0 - bh / 2, kx = o.op === 'GSV' ? 100 : 70;
         coil = `<line class="w" data-l="${ri},0,0,O" x1="${XC}" y1="${y0}" x2="${bx}" y2="${y0}"/>
           <g class="ct coil box" data-l="${ri},0,0,O"><rect x="${bx}" y="${top}" width="${bw}" height="${bh}" rx="4"/></g>
           <text class="bt" x="${bx + 8}" y="${top + 17}">${esc(o.op)}</text><text class="bn" x="${bx + 50}" y="${top + 16}"${fit(def.name || '', bw - 56, 6.4)}>${esc(def.name || '')}</text>
           ${lines.map((l, i) => { const y = top + 35 + i * 17;
             return l.full ? `<text class="bv ex" x="${bx + 8}" y="${y}"${fit(l.v, bw - 16, 7.6)}>${esc(l.v)}</text>`
-              : `<text class="bl" x="${bx + 8}" y="${y}">${esc(l.k)}</text><text class="bv" x="${bx + 70}" y="${y}" ${l.attrs}${fit(l.v, bw - 76, 7.2)}>${esc(l.v)}</text>`; }).join('')}
+              : `<text class="bl" x="${bx + 8}" y="${y}">${esc(l.k)}</text><text class="bv" x="${bx + kx}" y="${y}" ${l.attrs}${fit(l.v, bw - kx - 6, 7.2)}>${esc(l.v)}</text>`; }).join('')}
           <line class="w" data-l="${ri},0,0,O" x1="${bx + bw}" y1="${y0}" x2="${XR}" y2="${y0}"/>`;
       }
       const cok = PIECE[this.tool] && PIECE[this.tool].kind === 'out';

@@ -392,7 +392,7 @@
       out.push([s8 && !s8.out.some(Boolean) && motors.every(p => !s8.run[p.id]), `The filler stopped: ${motors.length ? names(motors) + ' stopped' + (valves.length ? ' and ' : '') : ''}${valves.length ? names(valves) + ' shut' : ''}${!motors.length && !valves.length ? 'nothing to stop' : ''}`,
         'The filler stopped, but ' + (s8 ? list(pl.outs.filter(x => s8.out[pt(x.addr)]).map(x => x.tag)) || 'a pump' : 'something') + ' stayed on']);
       if (P1) {
-        const k = pt(P1.start), on = firstOn(log, k, tA, tA + sk + 1), off = on && ((log.tr[k] || []).find(([x, v]) => !v && x > on[0]));
+        const k = pt(P1.start), on = firstOn(log, k, tA, tA + sk + 1), off = on && ((log.tr[k] || []).find(([x, v]) => !v && x > on[0] && x < tA + 7));
         const dt = on && off ? off[0] - on[0] : null, sA = S(log, tA + 6.5);
         out.push([dt !== null && dt >= 2.8 && dt <= 3.4 && sA && !sA.out[k], `${P1.id}'s ${P1.vfd ? 'drive' : 'starter'} didn't answer: ${P1.tag}_START dropped ${dt !== null ? dt.toFixed(1) : '3'} s later (failed to start) and stayed off`,
           !on ? `${P1.tag}_START never came on with the filler running` : dt === null ? `${P1.id}'s ${P1.vfd ? 'drive' : 'starter'} didn't answer, and ${P1.tag}_START stayed on: nothing trips a pump that doesn't start` : `${P1.tag}_START dropped ${dt.toFixed(1)} s after it came on, not 3 s`]);
@@ -407,7 +407,7 @@
         out.push([sR && motors.every(p => sR.run[p.id]) && valves.every(v => sR.pos[v.id] >= 0.98), 'After RESET on the HMI the valves opened and the pumps started again', 'After the valve was freed and RESET pressed, the line didn\'t start again']);
       }
       if (D1) {
-        const k = pt(D1.start), sD = S(log, tC + 6.5), off = ((log.tr && log.tr[k]) || []).find(([x, v]) => !v && x > tC);
+        const k = pt(D1.start), sD = S(log, tC + 6.5), off = ((log.tr && log.tr[k]) || []).find(([x, v]) => !v && x > tC && x < tC + 7);
         const dt = off ? off[0] - tC : null;
         const w = dryWord(D1.dry);
         out.push([dt !== null && dt >= 4.9 && dt <= 5.6 && sD && !sD.out[k], `${D1.id} ran dry, ${w} at ${D1.dry.by}: UCP-1 tripped it ${dt !== null ? dt.toFixed(1) : '5'} s later`,
@@ -422,16 +422,21 @@
       }
       return out;
     };
-    return { kind: 'run', runs: [{ name: 'The integrator\'s bench run', seconds, script, watch, checks }] };
+    // (Part 5c) the moment each check looks at, in the same order, for the test timeline's marker
+    const at = [1].concat(valves.length ? [5] : [], motors.length ? [5] : [], [8], P1 ? [tA + 6.5, tA + 10] : [], V1 ? [tB + 7.5, tB + 7.5, tB + 12] : [],
+      D1 ? [tC + 6.5, tC + 10] : [], L1 ? [tD + 1.5, tD + 5] : []);
+    return { kind: 'run', runs: [{ name: 'The integrator\'s bench run', seconds, script, watch, checks, at }] };
   }
 
   // The panel test's bench run: the integrator's program through your wiring (panel.js commission)
+  // opts: { tap, program (Part 5c: yours instead of the integrator's), name, trace (record it for the test timeline) }
   function benchRun(f, sys, opts) {
     const PN = P.PANEL, pl = plan(f); if (!pl) return { name: 'The integrator\'s bench run', pass: false, lines: [{ pass: false, text: 'Your product piping is not in service: there is nothing for UCP-1 to run.' }], why: [] };
     useRanges(pl);
     const T = test(pl).runs[0], sim = new Bench(pl), plc = new P.PLC(), log = {}, keys = { 10: 'resetHeld' };
-    const pm = sys && PN ? benchMachine(pl, sys) : null, tap = opts && opts.tap;
-    plc.load(program(pl));
+    const pm = sys && PN ? benchMachine(pl, sys) : null, tap = opts && opts.tap, name = (opts && opts.name) || T.name;
+    plc.load((opts && opts.program) || program(pl));
+    const rec = opts && opts.trace && P.trace ? P.trace.recorder(plc, { name, seconds: T.seconds, key: TYPE }) : null;
     const script = T.script.slice().sort((a, b) => a.t - b.t); let si = 0;
     const n = Math.round(T.seconds * 100);
     for (let i = 0; i < n; i++) {
@@ -440,14 +445,22 @@
       const raw = sim.inputs(), ma = LX().ai(sim);
       const rin = pm ? PN.inputs(pm, raw, 0.01) : raw;
       plc.setInputs(tap && tap.inputs ? tap.inputs(rin, t, plc, sim) : rin); plc.setAnalog(pm ? PN.ai(pm, ma) : ma);
+      if (rec) rec.before(plc);
       plc.scan(10);
+      if (rec) rec.after(plc);
       const out = pm ? PN.outputs(pm, plc.O, 0.01) : plc.O;
       sim.applyOutputs(out); sim.step(0.01);
       T.watch(sim, Math.round(t * 100) / 100, out, log);
+      if (rec) rec.check(() => T.checks(sim, log));
     }
     const res = T.checks(sim, log), lines = res.map(([ok, yes, no]) => ({ pass: !!ok, text: ok ? yes : no }));
     const pass = lines.every(l => l.pass);
-    const run = { name: T.name, pass, lines, why: [], note: '', seconds: T.seconds };
+    const run = { name, pass, lines, why: [], note: '', seconds: T.seconds };
+    if (rec) {
+      const k = lines.findIndex(l => !l.pass); run.trace = rec.end(k, k >= 0 ? lines[k].text : '');
+      // a check on a snapshot fails where it looked: the timeline's marker goes there
+      if (k >= 0 && T.at && T.at[k] !== undefined) run.trace.fail = { i: Math.min(run.trace.n - 1, Math.round(T.at[k] * 100)), text: lines[k].text, how: 'step' };
+    }
     if (pm) { run.panel = PN.benchNotes(pm); if (!pass) run.why = run.panel.slice(); }
     return run;
   }
@@ -533,6 +546,91 @@
     if (rec) { const k = lines.findIndex(l => !l.pass); run.trace = { runs: [rec.end(k, k >= 0 ? lines[k].text : '')] }; }
     return run;
   }
+  // ---------- (Part 5c) Your own program for UCP-1 ----------
+  // The starter rungs: each transmitter's raw 4-20 mA scaled into its tag, as the integrator's program does
+  function starterRungs(pl) {
+    const L = LX(); if (!pl || !L) return { version: 1, rungs: [] };
+    return { version: 1, rungs: pl.ai.map(x => ({ comment: `Scale ${x.tag}_RAW (4-20 mA) into ${x.tag}, ${x.range[0]}-${x.range[1]} ${x.range[2]}`, rows: [new Array(P.COLS).fill(null)], links: [],
+      out: { op: 'CPT', addr: x.addr, expr: L.scaleExpr(pt(x.addr), x.range[0], x.range[1]) } })) };
+  }
+  // The loop check: a loop calibrator on each transmitter's channel at 4, 12 and 20 mA (half a second each), and what its
+  // scaled tag reads: within 0.5 % of its span of the drawing's range. The HMI's readings and alarms all read these tags.
+  const LCHK = { ma: [4, 12, 20], hold: 0.5, tol: 0.005 };
+  function loopCheck(pl, prog, opts) {
+    const L = LX(), plc = new P.PLC(), name = 'Loop check: each transmitter at 4, 12 and 20 mA';
+    plc.load(prog);
+    const rec = opts && opts.trace && P.trace ? P.trace.recorder(plc, { name, seconds: LCHK.ma.length * LCHK.hold, key: TYPE }) : null;
+    const ins = new Array(16).fill(false), got = pl.ai.map(() => []), per = Math.round(LCHK.hold * 100);
+    const want = (x, ma) => L.fromMA(ma, x.range[0], x.range[1]), tol = x => Math.abs(x.range[1] - x.range[0]) * LCHK.tol;
+    const okNow = (x, ma) => Math.abs((+plc.AI[pt(x.addr)] || 0) - want(x, ma)) <= tol(x);
+    for (const ma of LCHK.ma) {
+      const raw = new Array(N_AI).fill(0); for (const x of pl.ai) raw[pt(x.addr)] = ma;
+      for (let i = 0; i < per; i++) {
+        plc.setInputs(ins); plc.setAnalog(raw);
+        if (rec) rec.before(plc);
+        plc.scan(10);
+        if (rec) { rec.after(plc); rec.check(() => pl.ai.map(x => [okNow(x, ma)])); }
+      }
+      pl.ai.forEach((x, k) => got[k].push(+plc.AI[pt(x.addr)] || 0));
+    }
+    const fx = v => (+v || 0).toFixed(2), f1 = v => (Number.isInteger(+v) ? (+v).toFixed(1) : String(+v)), lines = [];
+    pl.ai.forEach((x, k) => {
+      const g = got[k], u = x.range[2], bad = LCHK.ma.findIndex((ma, i) => Math.abs(g[i] - want(x, ma)) > tol(x));
+      if (bad < 0) { lines.push({ pass: true, text: `${x.dev}: ${x.tag} reads ${LCHK.ma.map((ma, i) => fx(g[i])).join(', ')} ${u} at 4, 12 and 20 mA (${x.range[0]}-${x.range[1]} ${u})` }); return; }
+      const ma = LCHK.ma[bad], w = want(x, ma), raw = x.tag + '_RAW';
+      const why = g.every(v => v === 0) ? `Nothing writes ${x.tag}: scale ${raw} into it with a CPT, ${x.range[0]}-${x.range[1]} ${u} over 4-20 mA (Add starter rungs writes these).`
+        : g.every((v, i) => Math.abs(v - LCHK.ma[i]) < 0.01) ? `${x.tag} holds the raw milliamps: scale them, (${raw} - 4.0) * (${f1(x.range[1])} - ${f1(x.range[0])}) / 16.0 + ${f1(x.range[0])}.`
+          : `Its drawing says ${x.range[0]}-${x.range[1]} ${u} over 4-20 mA: check the numbers in the CPT that writes ${x.tag}.`;
+      lines.push({ pass: false, text: `${x.dev}: ${x.tag} read ${fx(g[bad])} ${u} at ${ma} mA, not ${fx(w)} ${u}. ${why}`, addr: x.addr });
+    });
+    const pass = lines.every(l => l.pass), run = { name, pass, lines };
+    if (rec) { const k = lines.findIndex(l => !l.pass); run.trace = rec.end(k, k >= 0 ? lines[k].text : ''); }
+    return run;
+  }
+  // The work order's test: the loop check, then the integrator's bench run (the filler, a pump that doesn't start, a
+  // valve stuck shut, a dry run, a low tank) and, with a TIC, the loop test (5b), all on your program. opts: { panel, trace }
+  function ownCommission(prog, f, opts) {
+    const pl = plan(f), T = opts && opts.trace && P.trace ? { runs: [] } : null, lines = [], runs = [];
+    const done = pass => { const r = { pass, lines, runs }; if (T) r.trace = T; return r; };
+    if (!pl) { lines.push({ pass: false, text: 'Your product piping is not in service: there is nothing for UCP-1 to run.' }); return done(false); }
+    if (!prog || !prog.rungs || !prog.rungs.length) { lines.push({ pass: false, text: 'The program is empty: write the rungs first (or Add starter rungs for the scaling).' }); return done(false); }
+    useRanges(pl);
+    const o = { panel: (opts && opts.panel) || null, trace: !!T };
+    const r0 = loopCheck(pl, prog, o); runs.push({ name: r0.name, pass: r0.pass }); if (T && r0.trace) T.runs.push(r0.trace);
+    lines.push(...(r0.pass ? [{ pass: true, text: `Loop check: ${pl.ai.length > 1 ? `all ${pl.ai.length} transmitters read` : 'the transmitter reads'} right at 4, 12 and 20 mA` }] : r0.lines.filter(l => !l.pass)));
+    if (!r0.pass) return done(false);
+    const r1 = benchRun(f, o.panel, { program: prog, trace: o.trace, name: 'UCP-1 on the bench' }); runs.push({ name: r1.name, pass: r1.pass }); if (T && r1.trace) T.runs.push(r1.trace);
+    lines.push(...r1.lines);
+    if (!r1.pass) { for (const w of (r1.why || []).slice(0, 2)) lines.push({ pass: false, text: w }); return done(false); }
+    if (pl.tic) {
+      const r2 = loopRun(f, prog, o); runs.push({ name: r2.name, pass: r2.pass }); if (T && r2.trace) T.runs.push(...r2.trace.runs);
+      lines.push(...r2.lines);
+      if (!r2.pass) return done(false);
+    }
+    return done(true);
+  }
+  const OWN_WO = 'own-utilities';
+  function ownWO(pl, good) {
+    const pumps = pl.pumps.map(p => p.id), xv = pl.xvs.map(v => v.id), sv = pl.svs.map(v => v.id), t = pl.tic;
+    return {
+      id: OWN_WO, num: 'WO-9101', from: 'Commissioning', title: 'Your own program', own: true,
+      brief: `UCP-1 came with the integrator's program. Write your own, from a blank project: ${list(pl.ai.map(x => x.dev))} scaled into ${pl.ai.length > 1 ? 'their tags' : 'its tag'}${xv.length + sv.length ? `, ${list(xv.concat(sv))} open with the filler` : ''}${pumps.length ? `, ${list(pumps)} in Auto once the way is open, with ${pl.pumps.some(p => p.fts) ? 'the failed-to-start and ' : ''}dry-run trips` : ''}${xv.length ? ', a valve fault' : ''}, RESET from the HMI${t ? `, and ${t.name} holding the drink at ${TIC.sp.toFixed(1)} °C` : ''}. Your tags are in the I/O and data tab, the integrator's names for the trips and timers too.`,
+      req: ['Each transmitter\'s tag reads right: a loop calibrator at 4, 12 and 20 mA on its channel',
+        'Every output off with the filler stopped; the valves open and the pumps start with the filler, and stop with it',
+        'A pump with no run signal trips in 3 s; running dry for 5 s trips it; a valve not where it was sent for 5 s is a valve fault', 'RESET on the HMI clears the trips']
+        .concat(t ? [`${t.name}: the drink at the filler inside ${TIC.lo}-${TIC.hi} °C, settled at ${TIC.sp.toFixed(1)} °C, ${t.tv} not hunting (WO-7811's test)`] : []),
+      learn: ['The utilities have no START button: the filler running is what asks for them (FILLER_RUN, from CR-F1 on the filler). Everything else is permissives and trips: a pump starts when the way is open and there is drink to pump, and a trip stops it until someone looks.',
+        'Scale every analog input once, at the top of the program, into a REAL tag in engineering units. Every rung, alarm and HMI screen then reads bar or °C, and a new transmitter range is one CPT to change.',
+        'A trip latches (OTL) and only a person clears it (RESET on the HMI, or the pump\'s switch out of Auto). A trip that clears by itself restarts a pump against whatever tripped it, again and again.',
+        'A loop check is how a new transmitter goes in service: a loop calibrator in place of the transmitter, 4, 12 and 20 mA, and the HMI should read the bottom, middle and top of the range.'],
+      hints: ['Start with Add starter rungs: the CPT for each transmitter.',
+        `Open the valves on FILLER_RUN${pl.bits.vflt ? ' with XIO VALVE_FLT in series' : ''}, then VALVES_OPEN when every switch top reports open${pl.xvs.length ? '' : ' (no air-operated valves here)'}.`,
+        `Each pump: FILLER_RUN, its Auto, ${pl.xvs.length ? 'VALVES_OPEN, ' : ''}the tank's low level switch and XIO of each of its trips in series. A trip: TON on start without run (3 s) or running dry (5 s), OTL on the done bit, OTU on RESET.`,
+        'Show answer has the integrator\'s program: compare it rung by rung with yours.'],
+      answer: good, starter: null, test: { kind: 'own' }
+    };
+  }
+
   function benchMachine(pl, sys) { const PN = P.PANEL; return { id: 'pb-' + TYPE, st: TYPE, kind: 'utility', pseudo: true, io: ioOf(pl), loads: [], panel: PN.normSys(sys, TYPE), loto: { power: true } }; }
 
   // ---------- In the hall: UCP-1 runs the real utilities ----------
@@ -660,7 +758,7 @@
     const pumps = pl.pumps.map(p => p.id), xv = pl.xvs.map(v => v.id);
     return {
       id: 'WO-U1', num: 'WO-7801', from: 'The utilities integrator', title: 'UCP-1: the integrator\'s utilities program',
-      brief: `UCP-1 came with the integrator's program for the utilities as they are piped: ${pumps.length ? list(pumps) + ' run' + (pumps.length > 1 ? '' : 's') + ' in Auto with the filler' : 'no pump to run'}${xv.length ? `, after ${list(xv)} report open` : ''}. Download and test runs it on the integrator's bench: the filler starts and stops, ${pl.pumps.some(p => p.fts) ? 'a starter that doesn\'t answer trips, ' : ''}${xv.length ? 'a valve that sticks is a valve fault, ' : ''}and RESET on the HMI clears the trips.${pl.tic ? ` ${pl.tic.name}, the drink temperature loop, is QA's job: WO-7811.` : ''} Writing UCP-1's whole program yourself comes in Part 5c.`,
+      brief: `UCP-1 came with the integrator's program for the utilities as they are piped: ${pumps.length ? list(pumps) + ' run' + (pumps.length > 1 ? '' : 's') + ' in Auto with the filler' : 'no pump to run'}${xv.length ? `, after ${list(xv)} report open` : ''}. Download and test runs it on the integrator's bench: the filler starts and stops, ${pl.pumps.some(p => p.fts) ? 'a starter that doesn\'t answer trips, ' : ''}${xv.length ? 'a valve that sticks is a valve fault, ' : ''}and RESET on the HMI clears the trips.${pl.tic ? ` ${pl.tic.name}, the drink temperature loop, is QA's job: WO-7811.` : ''} Writing UCP-1's whole program yourself is WO-9101.`,
       req: ['Every output off with the filler stopped', 'The valves open and the pumps start with the filler, and stop with it', 'A pump with no run signal trips in 3 s; running dry (no pressure or no flow) for 5 s trips it; a valve not where it was sent for 5 s is a valve fault', 'RESET on the HMI clears the trips'],
       learn: ['An interposing relay (CR-1xx) lets a 24 V DC PLC output switch a starter\'s 120 V AC Auto circuit: the PLC\'s output card never sees the starter\'s voltage.',
         'A switch top on an air-operated valve tells the PLC where the valve really is. Start a pump only once the valves on its way report open: a pump against a shut valve heats up, or, if it is a positive displacement pump, bursts something.',
@@ -715,11 +813,15 @@
     const pl = plan(f); if (!pl) return null;
     const host = M.find(m => m.sim && m.sim.line && m.sim.line.product); if (!host) return null;
     const m = machine(pl, host.sim.line); M.push(m);
+    // (Part 5c) your own program: its work order first; once it passed, UCP-1 runs it as its own
+    m.maker = clone(m.good);
+    m.wos = [ownWO(pl, m.good)].concat(m.wos);
+    const PR = P.PROGS; if (PR && PR.inService(f, TYPE)) { m.good = clone(f.progs[TYPE].prog); m.ownProg = true; }
     return m;
   }
   // (Part 5b) what UCP-1 runs when its I/O list is new: the integrator's program, with TIC-1xx as its start-up engineer
   // left it until you have fixed it once (WO-7811)
-  function startProg(m, s) { const w = m.util && m.util.tic && m.wos.find(x => x.id === TIC_WO); return w && !(s && s.done && s.done[TIC_WO]) ? w.starter : m.good; }
+  function startProg(m, s) { if (m.ownProg) return m.good; const w = m.util && m.util.tic && m.wos.find(x => x.id === TIC_WO); return w && !(s && s.done && s.done[TIC_WO]) ? w.starter : m.good; }
   // (Part 5b) main.js boot: a UCP-1 panel you wired before TV-1xx's positioner joined its I/O list (it is out of service)
   function ofNew(f) {
     const PN = P.PANEL, pu = f && f.panels && f.panels[TYPE]; if (!PN || !pu || !pu.installed || PN.inService(f, TYPE)) return false;
@@ -795,7 +897,7 @@
   function row(f) {
     const PN = P.PANEL; if (!PN || !f || !PIPE()) return null;
     const T = 'Utilities panel UCP-1', inst = PN.installed(f, TYPE), live = inst && PN.inService(f, TYPE), c = ctxOf(f);
-    if (live) return [T, 'In service: UCP-1 runs the pump and valves'];
+    if (live) return [T, 'In service: UCP-1 runs the pump and valves' + (P.PROGS && P.PROGS.inService(f, TYPE) ? ' on your own program' : '')];
     if (inst) return [T, 'Out of service: what is piped changed, so its I/O list did. Wire and test it again (the pump runs with the filler\'s green light)', 'warm'];
     if (!c) return [T, 'Comes once your product piping is in service', 'warm'];
     return [T, PN.hasDraft(f, TYPE) ? 'Planned, not in service yet' : 'Not wired yet: the pump runs with the filler\'s green light, the valves sit on their manual overrides', 'warm'];
@@ -809,7 +911,8 @@
   }
 
   const UTIL = { ID, TYPE, NAME, SHORT, SPOT, STROKE, AIR_OPEN, TMR, AL, RANGE, N_IN, RESET_PT, LP,
-    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO, ticStarter, ticWO, startProg, ofNew,
+    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO,
+    starterRungs, LCHK, loopCheck, ownCommission, OWN_WO, ownWO, ticStarter, ticWO, startProg, ofNew,
     wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines };
   if (root.PLCF) root.PLCF.UTIL = UTIL;
   if (typeof module !== 'undefined' && module.exports) module.exports = { UTIL };

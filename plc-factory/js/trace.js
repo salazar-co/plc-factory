@@ -8,6 +8,8 @@
  *  - when the test's checks went wrong: they are evaluated every 0.1 s while the test runs. A check that fails at the
  *    end is marked where it last turned from passing to failing, or at the end of the run if it never passed.
  *    Step tests (Cell 1) mark every expectation instead, at the scan where it was checked.
+ *  - (step 6 Part 5c) for a program with a GSV: what each module it reads told the controller before each scan (its
+ *    EntryStatus and FaultCode), so plcAt() gives the GSV the same answers on a replay.
  * workorders.js (runSimTest, runTest) and buildcore.js (runJob) use it when called with { trace: true }.
  */
 (function (root) {
@@ -86,6 +88,10 @@
       this.keys = [];             // PLC memory before scan 0, 100, 200...
       this.ck = [];               // [scan, [ok, ok, ...] or null] while the test runs
       this.marks = [];            // step tests: every expectation { i, pass, text, addr }
+      // (Part 5c) the modules the program's GSVs read: EntryStatus (-1: no such module) and FaultCode before each scan
+      const ids = [...new Set(((this.program && this.program.rungs) || []).map(r => r.out).filter(o => o && o.op === 'GSV' && o.inst).map(o => o.inst))];
+      this.mods = null;
+      if (ids.length) { this.mods = {}; for (const id of ids) this.mods[id] = { e: new Int32Array(this.cap), c: new Int32Array(this.cap) }; }
     }
     alloc(s, cap) {
       const B = s.kind === 'bool', old = s.v, oldD = s.d;
@@ -98,6 +104,7 @@
       for (const s of this.sigs) this.alloc(s, cap);
       const f = new Uint16Array(cap); f.set(this.field); this.field = f;
       for (const ch in this.ai) { const a = new Float64Array(cap); a.set(this.ai[ch]); this.ai[ch] = a; }
+      if (this.mods) for (const id in this.mods) { const m = this.mods[id], e = new Int32Array(cap), c = new Int32Array(cap); e.set(m.e); c.set(m.c); m.e = e; m.c = c; }
       this.cap = cap;
     }
     // Right before plc.scan(): what the field gives the PLC, and every 100 scans a copy of its memory
@@ -110,6 +117,10 @@
       for (let ch = 0; ch < plc.fieldAI.length; ch++) {
         const v = plc.fieldAI[ch];
         if (v || this.ai[ch]) { if (!this.ai[ch]) this.ai[ch] = new Float64Array(this.cap); this.ai[ch][n] = v; }
+      }
+      if (this.mods) for (const id in this.mods) {
+        const st = plc.modules ? plc.modules(id) : P.MOD_OK, m = this.mods[id];
+        m.e[n] = st ? st.entry : -1; m.c[n] = st ? (st.code || 0) : 0;
       }
     }
     // Right after plc.scan(): every signal's value
@@ -149,6 +160,7 @@
       });
       const ai = {}; for (const ch in this.ai) ai[ch] = cut(this.ai[ch]);
       const run = { name: this.name, n, dt: DT, program: this.program, sigs, field: cut(this.field), ai, keys: this.keys, marks: this.marks, fail: null };
+      if (this.mods) { run.mods = {}; for (const id in this.mods) run.mods[id] = { e: cut(this.mods[id].e), c: cut(this.mods[id].c) }; }
       const bad = this.marks.find(k => !k.pass);
       if (bad) run.fail = { i: bad.i, text: bad.text, how: 'step', addr: bad.addr };
       else if (failed >= 0) {
@@ -177,12 +189,16 @@
     if (!run.n) return null;
     i = Math.max(0, Math.min(run.n - 1, Math.round(i)));
     let c = CACHE && CACHE.get(run);
-    if (!c) { const plc = new P.PLC(); plc.load(run.program); c = { plc, at: -1 }; if (CACHE) CACHE.set(run, c); }
+    if (!c) {
+      const plc = new P.PLC(); plc.load(run.program); c = { plc, at: -1, s: 0 }; if (CACHE) CACHE.set(run, c);
+      // (Part 5c) a GSV gets what its module told the controller before that scan
+      if (run.mods) plc.modules = id => { const m = run.mods[id]; if (!m) return P.MOD_OK; const e = m.e[c.s]; return e < 0 ? null : { entry: e, code: m.c[c.s] }; };
+    }
     const k = Math.floor(i / KEY_EVERY) * KEY_EVERY;
     let from;
     if (c.at >= k && c.at <= i) from = c.at + 1;           // already in this second: keep scanning forward
     else { Object.assign(c.plc, deep(run.keys[k / KEY_EVERY])); from = k; }
-    for (let s = from; s <= i; s++) { feed(c.plc, run, s); c.plc.scan(DT); }
+    for (let s = from; s <= i; s++) { feed(c.plc, run, s); c.s = s; c.plc.scan(DT); }
     c.at = i;
     return c.plc;
   }

@@ -805,6 +805,84 @@ Tests: run-all group `loop5b` (`plc-factory-tests/loop-checks.js`, 5 checks, abo
 
 Not in 5b: UCP-1's own program (5c), cascade, feed-forward or derivative, manual mode on the faceplate, the ice-water plant.
 
+### Lost connections in your programs, and UCP-1's own program (Part 5c)
+
+**GSV in the engine** (`plc.js`): an output instruction `{ op: 'GSV', cls: 'Module', inst, attr, addr }`, *Get System
+Value*: the Module object of `inst` (a module in the controller's I/O tree), `attr` `'FaultCode'` or `'EntryStatus'`, into
+the DINT `addr` (N7:n, `GSV_ADDRS`). The PLC asks `plc.modules(inst)` for `{ entry, code }`; with no `modules` hook it gets
+`MOD_OK` (16#4000 Running, code 0), so every bench and line run without a network reads Running. `modules` returning null
+(no such module) faults the controller with a GSV message. `MODULES` (from `configure`) lists the modules the configured
+I/O is on (the unique `io[a].net`, sorted); `GSV_ATTRS` explains the two attributes. Verify warns on a GSV with no
+instance, an instance not in `MODULES`, a machine with no network modules, and an unknown attribute.
+
+The ladder editor's piece **Module status** (`GSV`, kind out) shows in the palette only while `MODULES` has a module. The
+inspector has Class (Module), Instance (a chip per module, `data-ginst`), Attribute (`data-gattr`) and Dest (a DINT;
+a new GSV gets a free one); the rung box draws Class Name, Instance Name, Attribute Name and Dest. HELP and the glossary
+explain FaultCode (0 running, 16#0203 = 515 connection timed out) and EntryStatus (16#4000 = 16384 Running, 16#1000
+Faulted, 16#3000 Connecting), and Rockwell's advice: test FaultCode for not 0, or EntryStatus for Running, never for
+Faulted (the module leaves Faulted each time it tries again). `describe()` writes `GSV Module VB1 FaultCode → VB1_FAULT`.
+
+**Where the answers come from**: `NET.modStatus(m, id)` (`net.js`) for a machine in the hall: null unless the module is in
+`m.net.dev` with a connection clock; running 16#4000 / 0; lost 16#1000 / 16#0203 (16#0204 a second later); plugged back and
+reconnecting 16#3000 / the last code until it runs (about 3 s). main.js sets `m.plc.modules` on every machine PLC. The
+test timeline (`trace.js`) records, for a program with a GSV, each module's EntryStatus and FaultCode before every scan
+(`run.mods[id] = { e, c }`, -1 = no such module), and `plcAt` gives the replayed GSV the same answers, so the ladder at a
+moment shows the seal-in broken while the cable was out.
+
+**Your machines on the network** (`progs.js`): `netOf(f, type)` gives, while your network is in service, the modules
+your machine's points are on: the filler's `{ id: 'VB1', pts, fs: 'clear'|'hold' }` and the palletizer's `{ id: 'RIO1',
+pts }` (PE_PICK, PAL_PRESENT, JAM_OK). The commissioning test's run 1 (`basics(io, type, mods)`, `basicsRun`) then pulls
+each module's cable after the E-stop step and START: the bench has the same connection clock (`NET.TIMEOUT` 100 ms,
+`NET.RETRY` 3 s), RIO1's inputs freeze at their last values, VB1 clears (or holds) its valves by itself. 0.6 s after the
+cut: the belt, READY, the green light and every process output off (in the program's outputs), the red light on; the
+cable goes back 1.5 s after the cut, and 0.6 s after the module runs again: still stopped (a fresh START is needed) and the
+red light off; then START runs it. The bench never sets the module to fault the controller: the program has to stop the
+machine. The maker's program fails it ("VB1 ... is not talking: its connection timed out (16#0203), so the filler has to
+stop: the belt (CONV) should be off", with the GSV tip); the work order's answer `netAware(prog, io, mods)` adds a GSV
+rung per module (FaultCode into a new DINT tag `<id>_FAULT`), `NET_OK` (EQU of each word with 0), XIC NET_OK in the
+seal-in and XIO NET_OK on a branch of the red light. The own work order's brief, Done when, tech notes and last hint say
+what the network modules do when their connection drops and how to read them with a GSV.
+
+**Major fault unchecked** (`net.js`): the network test's cable pulls (step 4, `pulls`) run the bench (`pullBench`) with
+the machine's own program when one is in service (`PROGS.inService`), and give a GSV on the module 16#4000 / 0 until the
+connection times out, then 16#1000 / 16#0203. With "Major fault on controller" unchecked on VB1 or RIO1, the pull passes
+when that program stopped the machine itself (`stoppedSafe`: no controller fault, the belt off, the red light on; the
+filler with FILL off and nothing spilled, over- or underfilled; the palletizer with at most the one pick that was under
+way in the 100 ms before the timeout, and nothing on the floor): "your program stopped the filler with the red light (it
+reads VB1 with a GSV)". Otherwise it fails as in 4e, saying whether the maker's program or your own one doesn't read it.
+The planner explains the checkbox under it; the terminal warns when you go back to the maker's program while a module of
+that machine is unchecked. In the hall, a module with the box unchecked leaves the controller running: the program's GSV
+reads `NET.modStatus`.
+
+`progKey(f, type)` is the build's key plus `|net:VB1` (or RIO1) while those points are on your network, so a program tested
+before your network went in (or after it came out) goes out of service at boot; `prune` says why in `out.why[type]`:
+`'build'`, `'net'` (the build is the same) or `'plan'` (UCP-1). main.js's boot toasts say which and why
+(`progsOutText`), the network's own toast included.
+
+**UCP-1's own program** (`util.js`): `UTIL.attach` keeps the integrator's program as `m.maker`, puts **"Your own program"**
+first (`ownWO`, `id 'own-utilities'`, WO-9101, from Commissioning, `own: true`, `answer` = the integrator's program, `test:
+{ kind: 'own' }`) and, while `PROGS.inService(f, 'utilities')` (key `'ucp|' + plan key`: what is piped and wired), sets
+`m.good` and `m.ownProg`. `startProg` gives your program while it is in service. Starter rungs (`starterRungs(pl)`, through
+`PROGS.withStarter`): a CPT for each transmitter. The test, `ownCommission(prog, f, { panel, trace })`:
+
+1. An empty program fails at once.
+2. **The loop check** (`loopCheck`, `LCHK = { ma: [4, 12, 20], hold: 0.5, tol: 0.005 }`): a loop calibrator on every
+   transmitter's channel at 4, 12 and 20 mA, half a second each; each scaled tag within 0.5 % of its span of the drawing's
+   value. A tag nothing writes, a tag holding the raw mA and wrong numbers in the CPT each get their own line.
+3. **UCP-1 on the bench**: `benchRun(f, panel, { program, trace, name })`, the integrator's bench run on your program
+   (the filler starts and stops, a starter that doesn't answer, a valve stuck shut, a dry run, a low tank). `test(pl)`
+   gives each check the moment it looks at (`at`), where the timeline marks a failure. A trip only counts while its fault
+   is still there (a pump stopped later by something else is "nothing tripped it").
+4. With a TIC, the loop test (5b, `loopRun`) on your program.
+
+The terminal says "UCP-1 runs the integrator's program until yours passes", "Back to the integrator's program", and the
+starter toast names the CPTs. The job HUD's UCP-1 row says "on your own program" while it is in service.
+
+Tests: run-all group `programs5c` (`plc-factory-tests/prog5c-checks.js`) and the browser part `net5c`.
+
+Not in 5c: the drives started and sped over EtherNet/IP (5d), UCP-1 on your network, a module set to fault the controller
+in your program's test, ConnectionFaulted and the other module-defined status tags.
+
 ## Game loop
 
 Each 10 ms tick, in this order:
