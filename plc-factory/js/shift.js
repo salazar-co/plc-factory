@@ -130,7 +130,8 @@
   });
 
   // ---------- Shift ----------
-  const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false, pool: FL.map(f => f.id) }; // pool: the hand-written breakdowns this plant can call
+  const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false, pool: FL.map(f => f.id), newSkills: [] };
+  SH.skills0 = P.SKILLS && G.save ? P.SKILLS.provenIds(G.save) : null; // (Part 7d) to tell what this shift proved first // pool: the hand-written breakdowns this plant can call
   P.shift = SH;
   const COUNTS = { 1: 2, 2: 3 + (Math.random() < 0.5 ? 1 : 0), 3: 5 };
   // What the line makes, for the operators' words ("cannot see the bottles")
@@ -180,18 +181,23 @@
   // Lockout check before hands go in. Returns false when the work is blocked.
   function work(m, pt) {
     const L = lotoOf(m, pt), air = !pt && hasAirLoto(m), safe = L.lock && (!air || L.dumped);
+    // (Part 7d) the open call on this machine remembers live work or a skipped try-out: then it doesn't prove lockout/tagout
+    const oc = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id);
     if (!safe) {
+      if (oc) oc.unsafe = true;
       const what = !L.lock ? (pt ? `Lock it out at the ${ptName(m, pt)} first` : 'Lock out the main disconnect first') : 'Dump the air first (air dump valve)';
       if (LEVEL === 1) { toast(`${what}. Hands go into a machine only when it is locked out: OFF, air dumped, your lock on, then try START.`, 'warn'); return false; }
       if (LEVEL === 2) { penalty(100, `${m.short}: you tried to work on a live machine. ${what}.`); return false; }
       penalty(300, `${m.short}: hands in a machine that was not locked out.`, true); return false;
     }
     if (!L.tried) {
+      if (oc) oc.noTry = true;
       if (LEVEL === 1) toast('Tip: after locking out, press START once to prove nothing moves (the try-out). Real techs never skip it.', 'warn');
       else if (LEVEL === 2) penalty(50, `${m.short}: you skipped the try-out.`);
       else penalty(150, `${m.short}: no try-out before starting work.`, true);
       L.tried = true; // only counted once per lockout
     }
+    if (oc) oc.locked = true;
     return true;
   }
   function wasted(m, what) {
@@ -256,6 +262,11 @@
     if (!call.wrong) pts += 100;
     if (call.hint) pts -= 50;
     SH.score += pts;
+    // (Part 7d) your skills: the breakdown's skill, and lockout/tagout when it was done locked out with a try-out
+    if (P.SKILLS && G.save) {
+      const nw = P.SKILLS.fixed(G.save, call.f, { where: m.short, what: XL(call.f.title, m), plant: G.PLANT, level: LEVEL, hint: !!call.hint, clean: !call.f.noLockout && call.locked && !call.unsafe && !call.noTry });
+      SH.newSkills.push(...nw); G.persist();
+    }
     toast(`Call ${call.n} closed: ${m.short} is running again. Downtime ${fmt(down)}. +${pts} points.`, 'ok');
     if (m.plc.hasForces()) {
       if (LEVEL === 2) penalty(50, `${m.short}: you left a force on when you closed the call. Clear forces before you hand a machine back.`);
@@ -344,7 +355,8 @@
     const save = G.save, car = save.career = save.career || { shifts: 0, good: 0, best: 0, total: 0 };
     car.shifts++; car.total += Math.max(0, SH.score); car.best = Math.max(car.best, SH.score); if (grade === 'A' || grade === 'B') car.good++;
     car.rank = RANKS.filter(([n]) => car.good >= n).pop()[1];
-    G.persist();
+    G.persist(); // (Part 7d) this also notes a good shift in your skills
+    const SKN = P.SKILLS ? [...new Set(SH.newSkills.concat(SH.skills0 ? P.SKILLS.provenIds(save).filter(id => !SH.skills0.includes(id)) : []))].map(id => P.SKILLS.byId(id).name) : [];
     P.paused = true;
     const box = document.createElement('div'); box.id = 'shiftend';
     box.innerHTML = `<div class="mbox"><h1 class="logo">Shift <span>over</span></h1>
@@ -356,6 +368,7 @@
       <tr><td>Score</td><td><b>${SH.score}</b></td></tr>
       <tr><td>Rank (${PR.DIFFS[DIFF].name})</td><td><b>${car.rank}</b>, ${car.good} good shift${car.good === 1 ? '' : 's'}</td></tr></table>
       ${SH.incidents.concat(SH.penalties).length ? `<h3>Notes from your supervisor</h3><ul>${SH.incidents.concat(SH.penalties).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p>Clean shift. No safety problems.</p>'}
+      ${SKN.length ? `<p class="skn">Skills proven for the first time on this shift: <b>${SKN.map(esc).join(', ')}</b>. See them under Your skills on the menu.</p>` : ''}
       ${missed.length ? `<p>Still broken when you left: ${missed.map(c => esc(G.byId(c.f.cell).short + ', ' + XL(c.f.title, G.byId(c.f.cell)).toLowerCase())).join('; ')}.</p>` : ''}
       <div class="mrow"><button class="primary big" id="se-again">Another shift</button><button class="big" id="se-menu">Main menu</button></div></div>`;
     document.body.appendChild(box);

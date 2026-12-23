@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), skills, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2992,7 +2992,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     let m0 = null, m1 = null, sh = null, probs = null;
     await step('shift7a: greyed out before production', async () => {
       await p.evaluate(() => { try { sessionStorage.setItem('plcfactory.boot', 'menu'); } catch (e) { /* ignore */ } location.reload(); }).catch(() => {});
-      await p.waitForTimeout(2500); m0 = await menuBtn();
+      for (let k = 0; k < 40 && !m0; k++) { await p.waitForTimeout(500); m0 = await menuBtn().catch(() => null); }
     });
     if (!m0 || !m0.dis || !/in production: pass its acceptance run/.test(m0.txt)) notes.push('before production: ' + JSON.stringify(m0));
     await step('shift7a: everything yours, in production', async () => {
@@ -3004,7 +3004,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
         return out.concat(PLCF.ACCEPT.blockers(f));
       }, fs.readFileSync(path.join(__dirname, 'yours.js'), 'utf8'));
       await p.evaluate(() => { try { sessionStorage.setItem('plcfactory.boot', 'menu'); } catch (e) { /* ignore */ } location.reload(); }).catch(() => {});
-      await p.waitForTimeout(3000); m1 = await menuBtn();
+      for (let k = 0; k < 40 && !m1; k++) { await p.waitForTimeout(500); m1 = await menuBtn().catch(() => null); }
     });
     if (!probs || probs.length) notes.push('install: ' + JSON.stringify(probs));
     if (!m1 || m1.dis || !/breakdown calls on the machines you built/.test(m1.txt)) notes.push('in production: ' + JSON.stringify(m1));
@@ -3133,6 +3133,28 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => PLCF.shiftUI.close());
       b8.after = await p.evaluate(() => JSON.stringify(PLCF.game.byId('f10').loto));
     });
+    // (Part 7d) the line started, the call closes: your skills note the handshake fix and a clean lockout
+    await step('shift7c: start the line, the call closes, your skills', async () => {
+      await p.evaluate(() => { PLCF.shift.calls.forEach(c => { if (c.n !== 10 && (c.state === 'injected' || c.state === 'open')) { try { c.f.repair(PLCF.game.byId(c.f.cell)); } catch (e) { /* ignore */ } c.state = 'closed'; } }); });
+      const go = async () => { await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(400); await lineStart(); await p.evaluate(() => PLCF.hmi.close && PLCF.hmi.close()); };
+      await go();
+      // headless Chrome draws the 3D factory at a few frames a second and the game clock moves at most 0.1 s a frame,
+      // so the line would take many minutes to make its two good cases here; the Node checks (sys7c) run that part.
+      // Here: START is pressed on the line, then it is given its two good cases, and the call has to close the way a shift
+      // closes it (machine back on and unlocked, two good cases since the repair, nothing bad).
+      await p.waitForTimeout(1000);
+      b8.started = await p.evaluate(() => ['f1', 'f10'].map(id => { const m = PLCF.game.byId(id); return id + ':' + (m && m.sim.running() ? 'running' : 'not yet'); }).join(' '));
+      await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 10), L = PLCF.game.byId('f10').sim.line.stats; if (c && c.base) L.good = Math.max(L.good, c.base.a + 2); });
+      const t0 = Date.now();
+      for (let k = 0; k < 120; k++) {
+        await p.waitForTimeout(250);
+        if (await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 10); return c && c.state === 'closed'; })) break;
+      }
+      b8.waited = Math.round((Date.now() - t0) / 1000);
+      b8.closed = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 10), s = PLCF.game.save.skills || {}, G = PLCF.game;
+        return { st: c && c.state, locked: !!(c && c.locked), unsafe: !!(c && c.unsafe), noTry: !!(c && c.noTry), fix: JSON.stringify(s.fix || {}), news: PLCF.shift.newSkills,
+          t: Math.round(PLCF.shift.t || 0), base: c && JSON.stringify(c.base), dbg: (() => { try { const m10 = G.byId('f10'), L = m10.sim.line.stats; return JSON.stringify({ good: L.good, bad: L.bad, dropped: L.dropped, jams: m10.sim.jams, calls: PLCF.shift.calls.filter(x => x.state !== 'planned').map(x => x.n + ':' + x.f.id + ':' + x.state).join(' '), m: G.MACHINES.filter(m => m.kind === 'station').map(m => `${m.id}:${m.plc && m.plc.mode}:${m.loto ? +m.loto.power + '' + +!!m.loto.lock + +!!m.loto.dumped : ''}:${m.sim && m.sim.running ? 'R' : '-'}`).join(' ') }); } catch (e) { return 'dbg ' + e.message; } })() }; });
+    });
     await step('shift7c: the capper\'s air leak, from its regulator in the air hall', async () => {
       b8.air = await p.evaluate(() => {
         const m = PLCF.game.byId('f4'), f = PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak'); f.inject(m);
@@ -3146,6 +3168,12 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => { PLCF.shiftUI.close(); const m = PLCF.game.byId('f4'); PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak').repair(m); });
     });
     if (b8.open !== 'open') n8.push('the call: ' + b8.open);
+    if (!b8.closed || b8.closed.st !== 'closed' || !b8.closed.locked || b8.closed.unsafe || b8.closed.noTry || !/"links":\{"n":1/.test(b8.closed.fix) || !/"loto":\{"n":\d/.test(b8.closed.fix) || !b8.closed.news.includes('loto')) n8.push('closed, your skills (' + b8.waited + ' s, line started ' + b8.started + '): ' + JSON.stringify(b8.closed));
+    await step('shift7c: end the shift, the report', async () => {
+      b8.report = await p.evaluate(() => { PLCF.shiftUI.endNow(); const e = document.querySelector('#shiftend .skn'); return e ? e.textContent.replace(/\s+/g, ' ') : null; });
+      await p.screenshot({ path: path.join(OUT, 'shift7d-report.png') });
+    });
+    if (!b8.report || !/Skills proven for the first time on this shift: .*Lockout\/tagout/.test(b8.report)) n8.push('the report: ' + b8.report);
     if (!b8.live || !b8.live.btns.some(b => /^look:hs:W-30\d=Look at: W-30\d, the handshake cable/.test(b)) || !/READY/.test(b8.live.title) || !/Its LED is (on|off)/.test(b8.live.look) || !/Across its contact/.test(b8.live.look) || b8.cabOpen) n8.push('from the cabinet: ' + JSON.stringify(b8.live) + ' cabinet open ' + b8.cabOpen);
     if (!b8.locked || !/black and pitted/.test(b8.locked.look)) n8.push('locked out: ' + JSON.stringify(b8.locked && b8.locked.look));
     if (!b8.rep || b8.rep.st !== 'repaired' || b8.rep.burnt.length) n8.push('after the fix: ' + JSON.stringify(b8.rep));
@@ -3175,6 +3203,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     });
     // the empty factory hall has room to walk about
     await goPlant('factory');
+    // the menu can come up late after a reload in a long run: wait for it, and load the plant once more if it doesn't
+    if (!(await p.waitForSelector('[data-act=free]', { timeout: 20000 }).catch(() => null))) { await profile(); await goPlant('factory'); await p.waitForSelector('[data-act=free]', { timeout: 20000 }).catch(() => null); }
     await p.click('[data-act=free]'); await p.waitForTimeout(1500);
     await p.evaluate(() => { if (PLCF.factoryUI.isOpen()) PLCF.factoryUI.close(); const S = PLCF.game.scene; PLCF.game.setMode('walk'); S.setThird(true); Object.assign(S.player, { x: 4, z: 18, yaw: 0, pitch: -0.12 }); });
     await p.evaluate(() => { PLCF.game.scene.keys.f = 1; }); await p.waitForTimeout(1200);
@@ -3229,6 +3259,45 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = calls > 0 && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  shift      ${calls} breakdown calls planned${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (step 6 Part 7d) your skills: the menu's screen, what it shows before and after a fix, and the pause menu's button
+  if (part('skills')) {
+    const e0 = errs.length, notes = [];
+    let h = null, s0 = null, s1 = null, pz = null;
+    await goPlant('packaging');
+    await step('skills: the main menu', async () => {
+      await p.evaluate(() => PLCF.menu.open('home')); await p.waitForTimeout(400);
+      h = await p.evaluate(() => { const b = document.querySelector('#menu [data-go=skills]'); return b ? b.textContent.replace(/\s+/g, ' ').trim() : null; });
+      await p.click('#menu [data-go=skills]').catch(() => {}); await p.waitForTimeout(400);
+      s0 = await p.evaluate(() => ({ rows: document.querySelectorAll('#menu .sk').length, yes: [...document.querySelectorAll('#menu .sk.yes')].map(e => e.dataset.skill), areas: [...document.querySelectorAll('#menu .mbox h3')].map(e => e.textContent).join('|'),
+        help: (document.querySelector('#menu .mbox .help') || {}).textContent || '', how: ((document.querySelector('#menu .sk[data-skill=loto] .sk-how') || {}).textContent || '') }));
+      await p.screenshot({ path: path.join(OUT, 'skills.png'), fullPage: true });
+    });
+    await step('skills: after a fix on a shift', async () => {
+      await p.evaluate(() => {
+        const S = PLCF.SKILLS, g = PLCF.game, f = PLCF.PACK.FAULTS.find(x => x.id === 'k4-pe');
+        S.fixed(g.save, f, { where: 'Sealer', what: f.title, plant: 'packaging', level: 2, hint: false, clean: true }); g.persist();
+      });
+      await p.click('#menu .mback').catch(() => {}); await p.waitForTimeout(300);
+      await p.click('#menu [data-go=skills]').catch(() => {}); await p.waitForTimeout(400);
+      s1 = await p.evaluate(() => ({ yes: [...document.querySelectorAll('#menu .sk.yes')].map(e => e.dataset.skill), sensors: ((document.querySelector('#menu .sk[data-skill=sensors]') || {}).textContent || '').replace(/\s+/g, ' '),
+        stored: JSON.stringify(JSON.parse(localStorage.getItem(PLCF.profiles.saveKey())).skills.fix) }));
+      await p.evaluate(() => PLCF.menu.close());
+    });
+    await step('skills: the pause menu', async () => {
+      await p.evaluate(() => PLCF.menu.pause()); await p.waitForTimeout(400);
+      pz = await p.evaluate(() => { const b = document.querySelector('#menu [data-go=skills]'); return b ? b.textContent.replace(/\s+/g, ' ').trim() : null; });
+      await p.click('#menu [data-go=skills]').catch(() => {}); await p.waitForTimeout(300);
+      pz = { btn: pz, back: await p.evaluate(() => (document.querySelector('#menu .mback') || {}).dataset ? document.querySelector('#menu .mback').dataset.go : null) };
+      await p.evaluate(() => PLCF.menu.close());
+    });
+    if (!h || !/Your skills ?\d+ of 16 proven/.test(h)) notes.push('home: ' + h);
+    if (!s0 || s0.rows !== 16 || s0.areas !== 'Safety|Electrical|Controls|Mechanical and process|The line' || !/of 16 proven/.test(s0.help) || (!s0.yes.includes('loto') && !/How to prove it/.test(s0.how))) notes.push('screen: ' + JSON.stringify(s0));
+    if (!s1 || !s1.yes.includes('sensors') || !s1.yes.includes('loto') || !/Fixed on a shift 1 breakdown\. Last: Sealer: dirty sealer infeed eye \(Technician level\)/.test(s1.sensors) || !/"sensors":\{"n":1/.test(s1.stored)) notes.push('after a fix: ' + JSON.stringify(s1));
+    if (!pz || !/Your skills/.test(pz.btn || '') || pz.back !== 'pause') notes.push('pause: ' + JSON.stringify(pz));
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  skills     your skills: 16 in 5 areas on the menu (${s0 ? s0.yes.length : '?'} proven), a fix on a shift proves sensors and lockout/tagout, saved; on the pause menu too${notes.length ? ': ' + notes.join(' | ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   await b.close();
   process.exit(fails ? 1 : 0);

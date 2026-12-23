@@ -16,6 +16,7 @@
     const h = Math.round(m / 60); if (h < 24) return h + ' h ago';
     return new Date(t).toLocaleDateString();
   };
+  const skillsLine = () => { try { const v = P.SKILLS.view(G.save || {}); return `${v.proven} of ${v.total} proven: tests passed and breakdowns fixed.`; } catch (e) { return 'What you have proven.'; } };
   const frame = (title, body, back) => `<div class="mbox">
       <div class="mtop">${back ? `<button class="mback" data-go="${back}" aria-label="Back">← Back</button>` : ''}<h1 class="logo">PLC <span>Factory</span></h1></div>
       ${title ? `<h2>${title}</h2>` : ''}${msg ? `<p class="mmsg">${esc(msg)}</p>` : ''}${body}</div>`;
@@ -49,8 +50,24 @@
           ${fac && prod ? `<button class="big" data-act="shift"><b>Start a shift</b><small>15 minutes running your own line: breakdown calls on the machines you built, against the downtime clock.</small></button>` : fac ? `<button class="big" data-act="shift" disabled><b>Start a shift</b><small>${built ? 'Shifts start once your line is in production: pass its acceptance run on the central HMI.' : 'Shifts start once your line runs. Your factory has no machines yet.'}</small></button>` : `<button class="big" data-act="shift"><b>Start a shift</b><small>15 minutes of breakdown calls against the downtime clock${pl && pl.id !== 'training' ? ', scored on the line\'s OEE too' : ''}. ${(() => { const c = (G.save && G.save.career) || null; return c ? 'Rank: ' + esc(c.rank) + ', best score ' + c.best + '.' : 'Your first shift.'; })()}</small></button>`}
           <button class="big" data-go="howto"><b>How to play</b><small>Controls for PC and phone, and the terminal.</small></button>
           <button class="big" data-go="settings"><b>Settings</b><small>Names, ladder view, difficulty, progress.</small></button>
+          ${P.SKILLS ? `<button class="big" data-go="skills"><b>Your skills</b><small>${skillsLine()}</small></button>` : ''}
         </div>
         <div class="mrow"><button data-act="switch">Switch player</button><button data-export="${p.id}">Export my save</button></div>`, null);
+    },
+    // (step 6 Part 7d) your skills: what you have proven, a test passed or a breakdown fixed on a shift
+    skills() {
+      const S = P.SKILLS, save = G.save || {};
+      S.scan(save);
+      const v = S.view(save), dt = t => (t ? new Date(t).toLocaleDateString() : '');
+      const row = k => `<div class="sk ${k.proven ? 'yes' : 'no'}" data-skill="${k.id}">
+          <div class="sk-h"><b>${esc(k.name)}</b><span class="sk-st">${k.proven ? '✓ Proven' : 'Not yet'}</span></div>
+          <p class="sk-w">${esc(k.what)}</p>
+          ${k.tests.length ? `<p class="sk-p"><span>Tests passed</span> ${k.tests.slice(0, 3).map(esc).join('; ')}${k.tests.length > 3 ? `; and ${k.tests.length - 3} more` : ''}.</p>` : ''}
+          ${k.fixes ? `<p class="sk-p"><span>Fixed on a shift</span> ${k.fixes} breakdown${k.fixes === 1 ? '' : 's'}. Last: ${esc(S.lastText(k.last))}, ${dt(k.last && k.last.at)}.</p>` : ''}
+          ${k.proven ? '' : `<p class="sk-how"><span>How to prove it</span> ${esc(k.how)}</p>`}</div>`;
+      return frame('Your skills', `<p class="help">Like the skills matrix a plant keeps for its maintenance techs. A skill is proven by a test you passed or a breakdown you fixed on a shift. <b>${v.proven} of ${v.total}</b> proven.</p>
+        <div class="skbar" role="img" aria-label="${v.proven} of ${v.total} skills proven"><i style="width:${Math.round(v.proven / v.total * 100)}%"></i></div>
+        ${v.areas.map(a => `<h3>${esc(a.name)}</h3><div class="sks">${a.skills.map(row).join('')}</div>`).join('')}`, paused ? 'pause' : 'home');
     },
     plants() {
       const cur = P.plant.current();
@@ -77,7 +94,9 @@
         <h3>Motors and the 480 V side</h3>
         <p>In the panel, tap <b>480 V power</b> to see the disconnect, the branch fuses, each contactor (K), its overload (OL) and the motor's terminal box. Put the meter on <b>V AC</b> and measure phase to phase (L1-L2, L2-L3, L3-L1) down a branch: all three pairs should read about 480 V, and where one pair drops, the open is just above. Put on arc-flash PPE before you measure anything live, and remember the top of DS1 stays live even with it off. With the power locked out, <b>Ω</b> checks fuses, contacts (push the contactor in by hand) and windings. <b>A clamp</b> reads the current in one wire: much more than the nameplate FLA means the motor is working too hard. A tripped overload needs its blue <b>R</b> button pressed once it has cooled, then START.</p>
         <h3>Safety circuits</h3>
-        <p>Every machine has a red <b>E-STOP</b> and a blue <b>RESET</b> on its pushbutton station. The E-stop opens a safety relay (SR1, a Guardmaster GSR) or, on the car parts line, a GuardLogix safety controller (GLX1). It drops the safety contactors KS1 and KS2, which cut the 480 V to the motors no matter what the PLC does. Guards and light curtains are wired into the same circuit. The PLC only reads <b>SAFETY_OK</b> (Local:1:I.Pt15.Data): it stops its sequence and waits. To restart: twist the E-stop out (or close the guard), press the blue <b>RESET</b> briefly at the machine, then <b>START</b>. A GuardLogix wants its E-stop tested (pressed and pulled out) after every power-up. An E-stop is not a lockout: lock out before you reach in. The panel's <b>Safety</b> tab and the prints' sheet 4 show the safety circuit with test points. The bakery oven's burner has a flame safeguard (FSG1): the PLC only calls for heat, and FSG1 runs the purge, the ignition and the flame proving itself. After a flame failure it locks out until you press RESET at the oven.</p></div>`, paused ? 'pause' : 'home');
+        <p>Every machine has a red <b>E-STOP</b> and a blue <b>RESET</b> on its pushbutton station. The E-stop opens a safety relay (SR1, a Guardmaster GSR) or, on the car parts line, a GuardLogix safety controller (GLX1). It drops the safety contactors KS1 and KS2, which cut the 480 V to the motors no matter what the PLC does. Guards and light curtains are wired into the same circuit. The PLC only reads <b>SAFETY_OK</b> (Local:1:I.Pt15.Data): it stops its sequence and waits. To restart: twist the E-stop out (or close the guard), press the blue <b>RESET</b> briefly at the machine, then <b>START</b>. A GuardLogix wants its E-stop tested (pressed and pulled out) after every power-up. An E-stop is not a lockout: lock out before you reach in. The panel's <b>Safety</b> tab and the prints' sheet 4 show the safety circuit with test points. The bakery oven's burner has a flame safeguard (FSG1): the PLC only calls for heat, and FSG1 runs the purge, the ignition and the flame proving itself. After a flame failure it locks out until you press RESET at the oven.</p>
+        <h3>Your skills</h3>
+        <p>Menu, then <b>Your skills</b>: a skills matrix like the one a plant keeps for its maintenance techs. A skill is proven by a test you passed (a work order, your factory's commissioning tests) or a breakdown you fixed on a shift. A repair done locked out, with the air dumped and a try-out, also proves lockout/tagout. Each skill you haven't proven says how to prove it.</p></div>`, paused ? 'pause' : 'home');
     },
     settings() {
       const SO = P.sound ? P.sound.settings() : null;
@@ -102,6 +121,7 @@
         <button class="primary big" data-act="resume"><b>Resume</b></button>
         <button class="big" data-go="howto"><b>How to play</b></button>
         <button class="big" data-go="settings"><b>Settings</b></button>
+        ${P.SKILLS ? `<button class="big" data-go="skills"><b>Your skills</b><small>${skillsLine()}</small></button>` : ''}
         ${P.shift && P.shift.active && !P.shift.over ? '<button class="big" data-act="endshift"><b>End shift now</b><small>Go straight to your shift report.</small></button>' : ''}
         <button class="big" data-act="quit"><b>${P.shift && P.shift.active ? 'Quit shift to menu' : 'Save and quit to menu'}</b><small>${P.shift && P.shift.active ? 'This shift will not count.' : 'Your progress is saved after every change.'}</small></button></div>`, null);
     },

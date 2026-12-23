@@ -277,6 +277,13 @@ body.menu #menu{display:flex}body.menu .hud,body.menu #term{display:none!importa
 .fbtn{display:inline-flex;align-items:center;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);cursor:pointer}
 .mbig{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mbig button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:12px 16px;min-height:76px}.mbig button b{font-size:18px}
 .mbig button:disabled{opacity:.5;cursor:default}
+/* (step 6 Part 7d) Your skills */
+.skbar{height:10px;border-radius:5px;background:#0d1216;border:1px solid var(--line);overflow:hidden;margin:4px 0 6px}.skbar i{display:block;height:100%;background:var(--g)}
+.sks{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sk{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--panel2)}.sk.yes{border-color:#2f6b45;background:#13261b}
+.sk-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.sk-h b{font-size:16px}.sk-st{font-size:13px;font-weight:700;color:var(--mute);white-space:nowrap}.sk.yes .sk-st{color:#7dffa8}
+.sk p{margin:6px 0 0;font-size:14px;line-height:1.35}.sk-w{color:var(--mute)}.sk-p span,.sk-how span{display:block;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--y)}
+.skn{background:#13261b;border-left:4px solid var(--g);padding:8px 12px;border-radius:6px}
+@media (max-width:640px){.sks{grid-template-columns:1fr}}
 button.big.primary small{color:#3d3000}
 .hello{font-size:17px;margin:12px 0}
 .mfield{display:flex;flex-direction:column;gap:6px;margin:8px 0;font-weight:600}.mfield input{font-size:18px;min-height:46px;padding:6px 12px;border-radius:8px;border:1px solid var(--line);background:#0d1216;color:var(--ink)}
@@ -892,6 +899,7 @@ body.lkopen .views,body.lkopen .readout,body.lkopen .misc,body.lkopen .touchpad,
   <script src="js/util.js"></script>
   <script src="js/link.js"></script>
   <script src="js/accept.js"></script>
+  <script src="js/skills.js"></script>
 <script src="js/technician.js"></script>
 <script src="js/scene.js"></script>
 <script src="js/factoryhall.js"></script>

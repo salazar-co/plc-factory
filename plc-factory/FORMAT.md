@@ -1335,6 +1335,30 @@ air-operated valve) and the browser part `shift7a`, which also runs `shift7b`.
 Tests: run-all group `sys7c` (`plc-factory-tests/sys7c-checks.js`; `yours.js` takes `opts.power(sw, ctx, PWR)` to put
 drives on EtherNet/IP) and the browser part `shift7a`, which also runs `shift7c`.
 
+### Your skills (Part 7d)
+
+- `js/skills.js` (`PLCF.SKILLS`, DOM-free): 16 skills in 5 areas (`AREAS`, `ALL`). A skill is proven by a test passed or
+  a breakdown fixed on a shift. The record is the player's, in the save:
+  `save.skills = { v: 1, test: { <skill>: { <key>: { at, what } } }, fix: { <skill>: { n, last: { at, where, what, plant, level, hint } } } }`,
+  so clearing a job or a new factory keeps it ("Reset progress" wipes it with the rest of the save).
+- `SKILLS.scan(save)` notes the tests the save shows (main.js `persist()` calls it every save): your machine builds
+  (`f.tests`), piping, sump and air (`f.pipes.*.test`), control panels, the 480 V side (drives: a `vfd` branch in it),
+  safety circuits, network, links (`.test.pass`), own programs (`f.progs[t].prog`), the acceptance run (`f.accept.pass`),
+  UCP-1's TIC job (`save.m.u1.done['WO-U2']`) and own program, work orders closed on any machine (`save.m[*].done`),
+  good shifts (`save.career.good`). Returns the skills proven for the first time.
+- `SKILLS.kindOf(f)`: a breakdown's skill, by the end of its id after the cell id (`SUF`) and how it is fixed (a
+  program fix is ladder logic); the 24 V circuit faults (`<cell>-I:0/1-...`), 480 V (`<cell>-pw<n>-...`) and safety
+  (`<cell>-sf-...`) by their pattern. A new kind of breakdown needs its suffix in `SUF`, or it counts as machines
+  (the `skills7d` checks fail on a hand-written one that isn't listed).
+- shift.js: `work()` marks the machine's open call `unsafe` (hands in a live machine), `noTry` (no try-out) or `locked`;
+  `closeCall` calls `SKILLS.fixed(save, f, { where, what, plant, level, hint, clean })`, clean = it needed a lockout and
+  was locked, tried, not unsafe; that also proves lockout/tagout. The shift report lists the skills proven for the
+  first time on that shift (`SH.newSkills` and a scan against `SH.skills0`).
+- menu.js: screen `skills` ("Your skills" on the main menu and the pause menu, `.sk[data-skill=<id>]` rows).
+
+Tests: run-all group `skills7d` (`plc-factory-tests/skills7d-checks.js`), the browser part `skills`, and the end of
+`shift7c` (the call closes into your skills, the report).
+
 ## Game loop
 
 Each 10 ms tick, in this order:

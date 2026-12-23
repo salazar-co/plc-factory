@@ -152,7 +152,8 @@
     m.layoutRev = (m.layoutRev || 0) + 1;
   }
   if (byId('c7')) bayLoad(byId('c7'));
-  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* storage blocked: play on without saving */ } };
+  // (step 6 Part 7d) every save also notes the tests you have passed into your skills record (kept when a job is cleared)
+  const persist = () => { if (P.SKILLS) P.SKILLS.scan(save); try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* storage blocked: play on without saving */ } };
 
   // Output terminals to the machine. With the main disconnect off, nothing gets power.
   function drive(m) {
