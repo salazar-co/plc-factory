@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -2965,6 +2965,69 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  checkw     the checkweigher line (${line.ids}): ${run ? `${run.rejBad} of ${run.marked} bad bottles in the bin, ${run.rejGood} good rejected` : '?'}, sorter bench ${b2 && b2.last && b2.last.pass ? 'passes' : 'FAILS'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // (step 6 Part 7a) shifts in your factory: greyed out until the line is in production; then a shift runs your own
+  // programs and calls breakdowns on the machines you built (f-ids), the checkweigher's among them
+  if (part('shift7a')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('factory');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    const waitLine = async () => { for (let k = 0; k < 60; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && PLCF.game.LINE))) break; } catch (e) { /* reloading */ } } await p.waitForTimeout(1000); };
+    const clearJob = async () => {
+      await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); }); await p.waitForTimeout(300);
+      await p.evaluate(() => { document.querySelector('#fc-clear').click(); document.querySelector('#fc-clear').click(); });
+      for (let k = 0; k < 40; k++) { await p.waitForTimeout(250); try { if (await p.evaluate(() => !!(PLCF.game && !PLCF.game.save.factory))) break; } catch (e) { /* reloading */ } }
+      await p.waitForTimeout(800);
+    };
+    if (await p.evaluate(() => !!PLCF.game.save.factory)) await step('shift7a: clear the old job', clearJob);
+    await p.evaluate(() => { if (!PLCF.factoryUI.isOpen()) PLCF.factoryUI.open('job'); });
+    if (await p.evaluate(() => PLCF.factoryUI.isOpen())) { await p.click('#fc-save'); await p.waitForTimeout(400); }
+    await step('shift7a: a line with a checkweigher', async () => {
+      await p.evaluate(() => PLCF.factoryPlan.open()); await p.waitForTimeout(400);
+      await p.selectOption('#fp-checkw', 'capper'); await p.waitForTimeout(300);
+      await p.click('#fp-suggest'); await p.click('#fp-suggest'); await p.waitForTimeout(300);
+      await p.click('#fp-build'); await waitLine();
+    });
+    const menuBtn = () => p.evaluate(() => { const b = document.querySelector('[data-act=shift]'); return b ? { dis: b.disabled, txt: b.textContent.replace(/\s+/g, ' ').trim() } : null; });
+    let m0 = null, m1 = null, sh = null, probs = null;
+    await step('shift7a: greyed out before production', async () => {
+      await p.evaluate(() => { try { sessionStorage.setItem('plcfactory.boot', 'menu'); } catch (e) { /* ignore */ } location.reload(); }).catch(() => {});
+      await p.waitForTimeout(2500); m0 = await menuBtn();
+    });
+    if (!m0 || !m0.dis || !/in production: pass its acceptance run/.test(m0.txt)) notes.push('before production: ' + JSON.stringify(m0));
+    await step('shift7a: everything yours, in production', async () => {
+      probs = await p.evaluate(src => {
+        const module = {}; new Function('module', 'require', src)(module, () => null);
+        const f = PLCF.game.save.factory, out = module.exports(PLCF, f);
+        f.prod = { at: Date.now(), key: PLCF.ACCEPT.prodKey(f), oee: 0.9 };
+        PLCF.game.persist();
+        return out.concat(PLCF.ACCEPT.blockers(f));
+      }, fs.readFileSync(path.join(__dirname, 'yours.js'), 'utf8'));
+      await p.evaluate(() => { try { sessionStorage.setItem('plcfactory.boot', 'menu'); } catch (e) { /* ignore */ } location.reload(); }).catch(() => {});
+      await p.waitForTimeout(3000); m1 = await menuBtn();
+    });
+    if (!probs || probs.length) notes.push('install: ' + JSON.stringify(probs));
+    if (!m1 || m1.dis || !/breakdown calls on the machines you built/.test(m1.txt)) notes.push('in production: ' + JSON.stringify(m1));
+    await step('shift7a: a shift on your line', async () => {
+      await p.click('[data-act=shift]').catch(() => {}); await p.waitForTimeout(4000);
+      await waitLine();
+      if (!(await p.evaluate(() => PLCF.shift && PLCF.shift.started))) await p.evaluate(() => PLCF.shiftUI && PLCF.shiftUI.start());
+      await p.waitForTimeout(800);
+      sh = await p.evaluate(() => { const S = PLCF.shift, G = PLCF.game; return { active: !!S.active, started: !!S.started, pool: S.pool, calls: S.calls.map(c => c.f.id + '@' + Math.round(c.at)), cells: S.calls.map(c => c.f.cell), ids: G.MACHINES.filter(m => m.kind !== 'utility').map(m => m.id).join(' '),
+        own: G.MACHINES.filter(m => m.kind === 'station').every(m => m.ownProg), mode: PLCF.profiles.mode }; });
+      await p.screenshot({ path: path.join(OUT, 'shift7a.png') });
+    });
+    if (!sh || !sh.active || !sh.started || sh.mode !== 'shift' || !sh.pool || sh.pool.length < 14 || sh.pool.some(id => !/^f\d+-/.test(id)) || !sh.pool.includes('f10-stuck') || !sh.calls.length
+      || sh.cells.some(c => !sh.ids.split(' ').includes(c)) || !sh.own) notes.push('the shift: ' + JSON.stringify(sh));
+    await step('shift7a: back to Free play, clear the job', async () => {
+      await p.evaluate(() => { PLCF.profiles.setMode('free'); });
+      await goPlant('factory');
+      await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+      await clearJob();
+    });
+    const ok = !notes.length && errs.length === e0;
+    if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  shift7a    your factory's shift: ${sh ? `${sh.pool ? sh.pool.length : 0} breakdowns to call, ${sh.calls.length} planned (${sh.calls.join(', ')})` : '?'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

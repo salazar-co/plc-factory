@@ -191,7 +191,10 @@
     if (!f) return '';
     const sl = x => (x && x.installed ? JSON.stringify(x.installed) + '@' + (x.test ? x.test.at : '') : '');
     const per = o => (o ? Object.keys(o).sort().map(k => k + '=' + sl(o[k])).join(',') : '');
-    const parts = [JSON.stringify(f.layout || null), JSON.stringify(f.installed || null), f.rate, f.size,
+    // (Part 7a) your machines by type in a fixed order: the save puts them in its own order when it is read again, and a
+    // machine between others (the table, the checkweigher) is installed out of that order
+    const inst = f.installed ? Object.keys(f.installed).sort().map(k => [k, f.installed[k]]) : null;
+    const parts = [JSON.stringify(f.layout || null), JSON.stringify(inst), f.rate, f.size,
       ['product', 'air', 'sump'].map(k => sl(f.pipes && f.pipes[k])).join(','), per(f.panels), sl(f.power), per(f.safety), sl(f.net), sl(f.link),
       f.progs ? Object.keys(f.progs).sort().map(k => k + '=' + f.progs[k].key + '@' + f.progs[k].at).join(',') : ''];
     let h = 5381; const s = parts.join('|');

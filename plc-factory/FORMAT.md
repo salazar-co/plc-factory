@@ -1263,6 +1263,27 @@ Tests: run-all group `checkw6f` (`plc-factory-tests/checkw-checks.js`) and the b
 Not in 6f: a metal detector, a reject with an air blast or a flipper arm, statistics (mean, standard deviation, the
 average-fill rules) on the HMI.
 
+### Shifts in your factory (Part 7a)
+
+- The menu's "Start a shift" opens in your factory once the line is in production: `save.factory.prod` with
+  `prod.key === ACCEPT.prodKey(f)` and nothing temporary (`ACCEPT.blockers(f)` empty). main.js checks the same at boot;
+  a shift that no longer qualifies falls back to Free play (`profiles.setMode('free')`).
+- `ACCEPT.prodKey` sorts `f.installed` by type (since 7a): the save is read back in its own order, and a machine between
+  others is installed out of it, so the key used to change on every reload.
+- On a shift every machine runs `m.good`: your program where it is in service (`progs.js`), else the maker's.
+- The calls (`shift.js`, `SH.pool` lists them): `BOTTLE.factoryFaults(machines)`. The bottling plant's `FAULTS` move
+  from their cell (b1..b7 in `BOTTLE.TYPES` order) onto your machine of that type, id `<machine id>-<name>` (f3-drift),
+  `from` = the original id; the monoblock takes the filler's and the capper's; a breakdown whose part the type lacks is
+  left out, and so is the handshake wire when the handshake runs over EtherNet/IP. `BOTTLE.FAULTS_X` adds the table's
+  (`fulleye`: knocked off its mark, PE_FULL always on, `flt.fullAim`; fix fulleye adjust) and the checkweigher's
+  (`stuck`: the pusher's valve, `flt.stuck`; `confeye`: the confirmation eye, `flt.confEye`; `tare`: the scale reads 30 g,
+  `flt.tare`, no lockout). `stuck` and `confeye` also set `s.shortNext = 2`: the next two bottles into the checkweigher
+  are 70 g short, so the call has a reject to miss. Plus your machines' 24 V and 480 V faults and their safety faults,
+  as on the plant shifts.
+- The operator empties a checkweigher bin that is nearly full, unless a call on that machine is open.
+
+Tests: run-all group `shift7a` (`plc-factory-tests/shift7a-checks.js`) and the browser part `shift7a`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

@@ -14,7 +14,8 @@
   const hasAirLoto = m => m.kind === 'station' ? (m.air !== undefined ? m.air : m.st !== 'palletizer') : !!AIR_CELLS[m.id];
   // Plant levels bring their own breakdowns and their own idea of "running again"
   const MOD = G.MOD || null, PACKED = !!MOD;
-  const FL = PACKED ? MOD.FAULTS : F.FAULTS;
+  // (Step 6 Part 7a) your factory: the breakdowns of the machines you built (BOTTLE.factoryFaults)
+  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES) : PACKED ? MOD.FAULTS : F.FAULTS;
   const CNT = m => m.kind === 'station' ? MOD.counters(m) : F.counters(m);
   const RUNOK = (m, b) => m.kind === 'station' ? MOD.runningOK(m, b) : F.runningOK(m, b);
   const AGAIN = (m, b) => CNT(m).bad > b.bad;
@@ -90,7 +91,7 @@
   });
 
   // ---------- Shift ----------
-  const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false };
+  const SH = { active: G.SHIFT, t: 0, len: 15 * 60, calls: [], score: 0, incidents: [], penalties: [], over: false, started: false, pool: FL.map(f => f.id) }; // pool: the hand-written breakdowns this plant can call
   P.shift = SH;
   const COUNTS = { 1: 2, 2: 3 + (Math.random() < 0.5 ? 1 : 0), 3: 5 };
   // What the line makes, for the operators' words ("cannot see the bottles")
@@ -227,7 +228,9 @@
         if (m.id === 'c3') s.resetHeld = SH.t > 1 && SH.t < 1.3;
         s.startHeld = SH.t > 2 && SH.t < 2.3;
       } else if (SH.t < 4.1) { s.startHeld = false; if (m.id === 'c3') s.resetHeld = false; }
-      // Plant operators keep the consumables topped up
+      // Plant operators keep the consumables topped up (and in your factory empty the checkweigher's reject bins when they
+      // are nearly full, unless a breakdown call is open on it: then that is the tech's job)
+      if (m.st === 'checkw' && !busy && !s.doorT && P.BOTTLE && Math.max(s.binN || 0, s.binN2 || 0) >= P.BOTTLE.CW.BIN - 2) s.doorT = 4;
       if (m.kind === 'station') { const d = P.PACK.DEFS[m.st], r = d && d.refill; if (r) { if (s[r[0]] < r[1] * 0.05) s[r[0]] = r[1]; } else { if (s.blanks < 10) s.blanks = 120; if (s.tape < 5) s.tape = 100; if (s.labels < 20) s.labels = 300; } }
       if (m.id === 'c4' && SH.t > 6 && !busy && m.loto.power) {
         const idle = !m.plc.out().slice(0, 4).some(Boolean);

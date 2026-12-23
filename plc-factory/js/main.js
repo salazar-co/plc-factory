@@ -25,7 +25,8 @@
   const FAC = PLANT === 'factory' && P.FACTORY ? P.FACTORY : null;
   if (FAC) MACHINES.splice(0, MACHINES.length);
   const byId = id => MACHINES.find(m => m.id === id);
-  const SHIFT = !!(P.profiles && P.profiles.mode === 'shift' && P.faults) && (PLANT === 'training' || !!PLANT_MOD);
+  // (step 6 Part 7a) your factory has shifts too, once its line is in production (checked below, when the save is read)
+  let SHIFT = !!(P.profiles && P.profiles.mode === 'shift' && P.faults) && (PLANT === 'training' || !!PLANT_MOD || !!FAC);
   const ZERO = new Array(16).fill(false);
   // Cell 7: the build bay, where you design your own machine (not on shifts)
   if (!SHIFT && P.BuildCell && PLANT === 'training') MACHINES.push({ id: 'c7', kind: 'custom', name: 'Cell 7: Build bay', short: 'Build bay', origin: [57, 0], io: {}, wos: P.BUILD_JOBS, init: [], layoutRev: 0, layout: P.buildCore.emptyLayout(), sim: new P.BuildCell() });
@@ -81,6 +82,11 @@
   if (ofNew) save.of5b = 1;
   // Your factory, Part 1: the line you laid out and built stands in the hall (the bottling plant's machines stand in, ids f1..f7)
   if (FAC && save.factory && save.factory.layout) MACHINES.push(...FAC.machines(save.factory));
+  // a shift in your factory needs the line in production (a passed acceptance run, nothing changed since): else Free play
+  if (SHIFT && FAC) {
+    const fj = save.factory, prod = !!(fj && fj.prod && P.ACCEPT && fj.prod.key === P.ACCEPT.prodKey(fj) && !P.ACCEPT.blockers(fj).length && MACHINES.length);
+    if (!prod) { SHIFT = false; if (P.profiles.setMode) P.profiles.setMode('free'); }
+  }
   const MOD = PLANT_MOD || (FAC && MACHINES.length ? P.BOTTLE : null);
   const LINE = (MACHINES[0] && MACHINES[0].line) || null;
   let utilNew = false;

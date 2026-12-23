@@ -142,6 +142,7 @@
   // eye's mark it flickers (the gaps between moving bottles). Off the table it is an ordinary eye over the belt.
   function tableEye(s, tag, x) {
     const d = s.devOf(tag, x); if (!d) return false;
+    if (tag === 'PE_FULL' && s.flt.fullAim) return true; // (Part 7a) a breakdown: knocked off its mark, it looks at the side guide
     if (d.x < TBL.IN || d.x > TBL.OUT) return s.job(tag, x);
     // a device you placed sees the bottles on the table as it would one on the belt (across a crowd of bottles a retro
     // eye's beam is broken by their walls, so it sees them like a clear-object eye)
@@ -348,7 +349,7 @@
         const t = s.line.t;
         I[2] = s.job('PE_WEIGH', CW.EYE); I[3] = s.sizeSel === 1000;
         I[4] = !s.flt.enc && (s.beltPos % CW.ENC) < CW.ENC / 2;
-        I[5] = s.conf.some(c => t - c >= CW.CONF[0] && t - c <= CW.CONF[1]);
+        I[5] = !s.flt.confEye && s.conf.some(c => t - c >= CW.CONF[0] && t - c <= CW.CONF[1]); // (Part 7a) a dirty confirmation eye never sees the push
         I[6] = s.binN >= CW.BIN || s.binN2 >= CW.BIN;
         I[8] = s.locked;
         I[9] = !s.dumped && !s.sfDump && (!s.line.air || s.airBar() > 4);
@@ -377,6 +378,9 @@
         s.conf = s.conf.filter(c => t - c < 1);
         // bottles weighed, bad ones that got past the pusher that should have taken them, bad ones that left the machine
         for (const b of inS) {
+          // (Part 7a) s.shortNext: the next few bottles coming in were short-filled upstream (a breakdown's call needs a
+          // bad bottle to show a reject that can't be made or proven)
+          if (s.shortNext > 0 && !b.cwS && b.x - s.x0 < CW.W0 && b.fill > 0) { b.cwS = true; b.fill = Math.max(0, b.fill - 70); s.shortNext--; }
           const lx = b.x - s.x0, c = wClass(b);
           if (!b.cwW && lx > CW.W1) { b.cwW = true; s.weighed++; }
           for (const [pu, k] of pus) if (pu && c !== 'ok' && (!srt || c === (k === 1 ? 'under' : 'over')) && !b['cwP' + k] && lx > pu.x + 0.07) {
@@ -866,6 +870,41 @@
       hint: 'The rinser turns its READY output (Local:2:O.Pt04.Data) on, but at the unscrambler DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.',
       fix: { part: 'panel', action: 'rewire' }, inject(m) { m.sim.flt.dsWire = true; }, repair(m) { m.sim.flt.dsWire = false; }, fixed(m) { return !m.sim.flt.dsWire; } }
   ];
+  // (Step 6 Part 7a) breakdowns on the machines of your factory: the hand-written ones of the bottling plant, moved
+  // from its cells (b1..b7, BOTTLE.TYPES order) onto your machine of that type (the monoblock takes the filler's and the
+  // capper's), and the table's and the checkweigher's own. A handshake wire only breaks where the handshake is a wire.
+  const FAULTS_X = {
+    accum: [{ id: 'fulleye', print: 'I:0/2', level: 1, title: 'Table full eye knocked off its mark',
+      call: 'The machine before the accumulation table keeps stopping and waiting, but the table is nearly empty.',
+      hint: 'PE_FULL (I:0/2) is on with only a few bottles on the table, so READY goes off and the machine before waits. Someone knocked the eye\'s bracket: it now looks at the side guide. Lock out, re-aim it at its mark across the table.',
+      fix: { part: 'fulleye', action: 'adjust' }, inject(m) { m.sim.flt.fullAim = true; }, repair(m) { m.sim.flt.fullAim = false; } }],
+    checkw: [{ id: 'stuck', print: 'O:0/1', level: 2, title: 'Checkweigher pusher valve stuck',
+      call: 'QA found a short-filled bottle in a case. The checkweigher stopped with its red light on.',
+      hint: 'REJECT (O:0/1) comes on for a bad bottle but the cylinder does not move, so PE_CONFIRM never sees a bottle drop and REJ_FAULT stops the belt. The bad bottle went past: find it. The pusher\'s valve spool is stuck. Lock out, dump the air, replace the valve.',
+      fix: { part: 'pusher', action: 'replace' }, inject(m) { m.sim.flt.stuck = true; m.sim.shortNext = 2; }, repair(m) { m.sim.flt.stuck = false; } },
+    { id: 'confeye', print: 'I:0/5', level: 2, title: 'Confirmation eye splashed',
+      call: 'The checkweigher stopped with its red light on just after it pushed a short-filled bottle out. The bottle is in the bin.',
+      hint: 'The push works and the bottle lands in the bin, but PE_CONFIRM (I:0/5) never comes on, so the program can\'t prove the reject and stops the belt. The eye in the chute is splashed with drink. Lock out, clean it.',
+      fix: { part: 'pusher', action: 'clean' }, inject(m) { m.sim.flt.confEye = true; m.sim.shortNext = 2; }, repair(m) { m.sim.flt.confEye = false; } },
+    { id: 'tare', print: 'I:1.0', level: 3, title: 'Checkweigher scale off zero',
+      call: 'The checkweigher is rejecting lots of bottles as overweight. QA weighed some from the reject bin and they are fine.',
+      hint: 'With nothing on the weigh belt, WEIGHT (I:1.0) reads 30 g instead of 0, so good bottles weigh in over the limit. Dried drink on the weigh belt. Zero (calibrate) the scale.',
+      fix: { part: 'scale', action: 'calibrate' }, noLockout: true, inject(m) { m.sim.flt.tare = true; }, repair(m) { m.sim.flt.tare = false; } }]
+  };
+  function factoryFaults(machines) {
+    const out = [];
+    for (const m of machines || []) {
+      if (m.kind !== 'station' || !m.sim) continue;
+      const t = m.st, from = t === 'fillcap' ? ['filler', 'capper'] : [t], parts = PARTS_BY_TYPE[t] || {};
+      const own = FAULTS.filter(f => from.includes(TYPES[Number(f.cell.slice(1)) - 1])).concat(FAULTS_X[t] || []);
+      for (const f of own) {
+        if (f.fix && f.fix.part && !parts[f.fix.part]) continue;
+        if (f.id === 'b1-dswire' && (m.sim.dsNet || m.sim.dsLink && m.hsIn && m.hsIn.via === 'net')) continue;
+        out.push(Object.assign({}, f, { id: m.id + '-' + f.id.replace(/^b\d-/, ''), cell: m.id, from: f.id }));
+      }
+    }
+    return out;
+  }
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
     meter: (s, m) => { const i = s.inputs(); return names.map(([n, k]) => ['PLC terminal I:0/' + k + ' ' + n, P.wiring && m ? P.wiring.volts(m, 'I:0/' + k) : V(i[k])]).concat(s.type !== 'palletizer' ? [['Handshake wire at the next machine\'s READY terminal', V(s.next() ? s.next().readyOut : !s.dsHold)]] : []); } });
@@ -908,14 +947,14 @@
   };
   PARTS_BY_TYPE.fillcap = Object.assign({}, PARTS_BY_TYPE.filler, PARTS_BY_TYPE.capper);
   PARTS_BY_TYPE.accum = { fulleye: { name: 'Table full eye', actions: [['clean', 'Clean the lens'], ['adjust', 'Re-aim the eye']],
-      look: s => `The eye looks across the table at its full mark. About ${s.tq.length} bottles on the table; its LED ${s.inputs()[2] ? 'is on' : 'is off'}.`,
+      look: s => (s.flt.fullAim ? 'The eye\'s bracket is bent: it points at the side guide, not across the table. ' : '') + `The eye looks across the table at its full mark. About ${s.tq.length} bottles on the table; its LED ${s.inputs()[2] ? 'is on' : 'is off'}.`,
       meter: s => [['PE_FULL output', V(s.inputs()[2])], ['PE_LOW output', V(s.inputs()[3])]] },
     panel: panelPart([['START', 0], ['STOP', 1], ['PE_FULL', 2], ['PE_LOW', 3], ['DS_READY', 7]]) };
   PARTS_BY_TYPE.checkw = { scale: { name: 'Weigh belt load cell and weight transmitter', actions: [['calibrate', 'Zero and calibrate'], ['rerange', 'Set its 4-20 mA range'], ['replace', 'Replace the load cell']],
       look: s => (s.flt.tare ? 'With nothing on the weigh belt, the scale display reads 30 g: drink has dried on the belt.' : 'With nothing on the weigh belt, the scale display reads 0 g.') + ' ' + P.lx.rangeLook(s, 0),
       meter: (s, m) => P.lx.txRows(s, m, 0, 'Scale display') },
     pusher: { name: 'Reject pusher and the locked bin', actions: [['replace', 'Replace the pusher\'s valve'], ['clean', 'Clean the confirmation eye']],
-      look: s => (s.flt.stuck || s.faults.stuck || s.stuck ? 'The pusher\'s valve spool is stuck: the cylinder does not move when REJECT comes on.' : 'The cylinder snaps out and back when REJECT comes on.') + ` The reject bin holds ${s.binN} of ${CW.BIN} bottles; its door is ${s.locked ? 'locked' : 'open'}.`,
+      look: s => (s.flt.stuck || s.faults.stuck || s.stuck ? 'The pusher\'s valve spool is stuck: the cylinder does not move when REJECT comes on.' : 'The cylinder snaps out and back when REJECT comes on.') + ` The reject bin holds ${s.binN} of ${CW.BIN} bottles; its door is ${s.locked ? 'locked' : 'open'}.` + (s.flt.confEye ? ' The confirmation eye in the chute is splashed with drink: its LED stays off when a bottle drops past it.' : ''),
       meter: s => { const i = s.inputs(); return [['REJECT valve coil', V(s.out[1])], ['PE_CONFIRM', V(i[5])], ['BIN_FULL', V(i[6])], ['BIN_LOCKED', V(i[8])], ['AIR_OK', V(i[9])]]; } },
     panel: panelPart([['START', 0], ['STOP', 1], ['PE_WEIGH', 2], ['SIZE_1L', 3], ['ENC_PULSE', 4], ['PE_CONFIRM', 5], ['BIN_FULL', 6], ['DS_READY', 7]]) };
   const PARTS = {}; TYPES.forEach((t, i) => { PARTS['b' + (i + 1)] = PARTS_BY_TYPE[t]; });
@@ -968,7 +1007,7 @@
     return rows;
   }
 
-  const api = { BOTTLE: { B, TYPES, KINDS, NUM, EXTRAS, AFTER, TBL, FC, CW, wClass, grams, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
+  const api = { BOTTLE: { B, TYPES, KINDS, NUM, EXTRAS, AFTER, TBL, FC, CW, wClass, grams, FAULTS_X, factoryFaults, fills, caps, PARTS_BY_TYPE, NAMES, IO, ioFor, INLINE, headOut, torqueIn, inlineProgram, LOADS, DEFS, program, WO, FAULTS, PARTS, machines, changeover, counters, runningOK, readout, fillOK, camBad, goodBottle, PLAN, lineToWorld: PK.lineToWorld } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PLCF = Object.assign(root.PLCF || {}, api);
   if (root.PLCF && root.PLCF.PLANTS) { const p = root.PLCF.PLANTS.find(x => x.id === 'bottling'); if (p) p.built = true; }
