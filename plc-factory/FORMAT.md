@@ -1308,6 +1308,33 @@ Tests: run-all group `shift7a` (`plc-factory-tests/shift7a-checks.js`) and the b
 Tests: run-all group `utils7b` (`plc-factory-tests/utils7b-checks.js`; `yours.js` takes `opts.piping(s)` to add an
 air-operated valve) and the browser part `shift7a`, which also runs `shift7b`.
 
+### Breakdowns in your cables, network, drives and air (Part 7c)
+
+- On a shift in your factory, shift.js adds `LINK.faults(M)`, `NET.faults(M)` and `AIR.faults(M)` to the pool (`SYSF`),
+  at most one of each kind a shift (`hsbreak`, `readyburnt`, `netcable`, `bearing`, `airleak`): a link has two, and they
+  would crowd out the rest. Their parts sit on the machine each is called on: factory.js merges `LINK.parts(m, M)`,
+  `NET.parts(m)` and `AIR.parts(m)` into a new `faults.PARTS[m.id]` (the type's parts object is shared). They lock out at
+  the machine's main disconnect (`m.loto`, with its air dumped).
+- Handshake cables (on cables only, not the unscrambler's: its own breakdown covers it): `<u>-hsbreak` breaks a
+  conductor at the machine before's terminals (`line.links.dmg[W]`; part `hs:<W>` there, fix `reterm`, also `cable`);
+  `<d>-readyburnt` burns the next machine's READY relay contact (`line.links.burnt[W]`: its coil pulls in, a NO contact
+  stays open; part `ready:<W>` there, fix `relay`). `LINK.state` returns `dmg` and `burnt`.
+- Network: `<m>-netcable-<dev>` crushes a device's patch cable (`m.net.dmg[dev]`: `NET.isUp` and the link lights treat it
+  like a pulled cable, but `NET.pulled` is false and plugging it in does nothing; part `net:<dev>`, fix `cable`). A
+  module set to fault the controller faults it; the repair note says PROG and back to RUN. `<m>-bearing-<VFD>` (only a
+  drive on EtherNet/IP, `m.drv`) sets `d.brg`: `NET.drives` trips it F007 after `BRG_S` (4 s) of turning, every time it
+  is cleared, until a new bearing (part `drv:<VFD>`, fix `bearing`; `drive` and `p033` are wrong).
+- Air: `<m>-airleak` (checkweigher, capper, monoblock, case packer) leaks `LEAK_Q` 10 L/s after the machine's regulator
+  (`rt.leak[type]`): its pressure sags `LEAK_SAG` 0.17 bar per L/s (about 3.8 bar), so AIR_OK goes off, the chuck slips
+  or the vacuum is weak. The low-air message names the hiss. Part `air:manifold`, fix `fitting`. Not the rinser: its
+  program only shuts the air knife, and the unrinsed bottles show as bad cases minutes later, after the table.
+- Where to look: on a shift the cabinet lists `Look at:` buttons for `hs:`/`ready:` (the I/O view) and `net:`/`drv:` (the
+  network view), which close the cabinet and open the part (`data-a="look:<part>"`); the air hall puts a spot `ai:<type>`
+  on each machine's filter-regulator (on a shift the part, else its gauge in a toast).
+
+Tests: run-all group `sys7c` (`plc-factory-tests/sys7c-checks.js`; `yours.js` takes `opts.power(sw, ctx, PWR)` to put
+drives on EtherNet/IP) and the browser part `shift7a`, which also runs `shift7c`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

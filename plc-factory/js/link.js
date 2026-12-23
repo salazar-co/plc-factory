@@ -325,7 +325,8 @@
   function attach(M, f) {
     const live = inService(f), line = M[0] && M[0].line;
     for (const m of M) { m.hsIn = null; m.hsOut = null; if (m.sim) { m.sim.dsLink = null; m.sim.dsNet = false; } }
-    if (line) line.links = live ? { cut: {} } : null;
+    // (Step 6 Part 7c) dmg: a cable with a conductor broken inside its ferrule; burnt: a READY relay whose contact won't close
+    if (line) line.links = live ? { cut: {}, dmg: {}, burnt: {} } : null;
     if (!live || !line) return M;
     for (const l of live.ctx.links) {
       const u = M.find(m => m.st === l.t), d = M.find(m => m.st === l.d.t); if (!u || !d || !u.sim || !d.sim) continue;
@@ -343,7 +344,7 @@
       }
       const L = Object.assign(base, { id: l.id, c: x.c, cable: x.cable, len: l.len, inD: l.inD, outD: l.outD });
       u.hsIn = L; d.hsOut = L;
-      u.sim.dsLink = () => !line.links.cut[l.id] && closes(x.c, !!d.sim.readyOut);
+      u.sim.dsLink = () => !line.links.cut[l.id] && !line.links.dmg[l.id] && closes(x.c, !!d.sim.readyOut) && !(line.links.burnt[l.id] && kindOf(x.c) === 'no');
     }
     return M;
   }
@@ -419,8 +420,9 @@
       const c = L.rt, prod = !!(d && d.plc && d.plc.produced(L.name));
       return { net: true, prod, st: c.st, code: c.code, ready: c.ready, run: c.run, faulted: c.st !== 'run', ok: c.st === 'run' && c.run && c.ready };
     }
-    const coil = !!(d && d.sim && d.sim.readyOut), cut = !!(n && n.cut[L.id]);
-    return { coil, cut, closed: !cut && closes(L.c, coil), kind: kindOf(L.c) };
+    const coil = !!(d && d.sim && d.sim.readyOut), cut = !!(n && n.cut[L.id]), dmg = !!(n && n.dmg && n.dmg[L.id]), burnt = !!(n && n.burnt && n.burnt[L.id]);
+    const contact = closes(L.c, coil) && !(burnt && kindOf(L.c) === 'no');
+    return { coil, cut, dmg, burnt, contact, closed: !cut && !dmg && contact, kind: kindOf(L.c) };
   }
   function readout(m, M) {
     const rows = [], hx = c => '16#' + c.toString(16).padStart(4, '0');
@@ -432,9 +434,44 @@
     return rows;
   }
 
+  // ---------- (Step 6 Part 7c) Breakdowns in your handshake cables, on a shift ----------
+  // On cables only (over EtherNet/IP see net.js). Not the unscrambler's: its own handshake wire breakdown covers it.
+  const V24 = b => (b ? '24 V (on)' : '0 V (off)');
+  function faults(M) {
+    const out = [];
+    for (const u of M || []) {
+      const L = u.hsIn; if (!L || L.via === 'net' || u.st === 'unscrambler') continue;
+      const d = M.find(m => m.id === L.d); if (!d) continue;
+      const lu = lc(L.uName), ld = lc(L.dName), cr = L.outD ? L.outD.dev : 'the READY relay';
+      out.push({ id: `${u.id}-hsbreak`, print: IN, cell: u.id, level: 2, title: `${L.id}: a conductor broken at the ${lu}'s terminals`,
+        call: `The ${lu} keeps stopping to wait, but the ${ld} is running and has room.`,
+        hint: `DS_READY (${IN}) on the ${lu} is off. Measure both ends of ${L.id}: at the ${ld}, ${cr} is pulled in and its contact is closed; at the ${lu}'s terminals no 24 V arrives. Between them is the cable. Lock out the ${lu} and look at its end.`,
+        fix: { part: 'hs:' + L.id, action: 'reterm', alt: ['cable'] }, repairNote: `The broken conductor is cut back, stripped, a new ferrule crimped on and the terminal tightened.`,
+        inject(m) { const n = lineOf(m); if (n) n.dmg[L.id] = true; }, repair(m) { const n = lineOf(m); if (n) delete n.dmg[L.id]; } });
+      out.push({ id: `${d.id}-readyburnt`, print: OUT, cell: d.id, level: 3, title: `${cr} on the ${ld}: its contact burnt`,
+        call: `The ${lu} keeps stopping to wait, but the ${ld} is running and has room.`,
+        hint: `The ${ld}'s READY (${OUT}) is on and ${cr}'s coil is pulled in, but its contact stays open: no 24 V comes out on ${L.id}. A burnt or pitted contact. Lock out the ${ld} and change the relay.`,
+        fix: { part: 'ready:' + L.id, action: 'relay' }, repairNote: `A new ${cr} in its socket.`,
+        inject(m) { const n = lineOf(m); if (n) n.burnt[L.id] = true; }, repair(m) { const n = lineOf(m); if (n) delete n.burnt[L.id]; } });
+    }
+    return out;
+  }
+  // The parts to look at (faults.js PARTS): the cable at the machine before, the relay at the next machine
+  function parts(m, M) {
+    const out = {};
+    const Li = m.hsIn && m.hsIn.via !== 'net' ? m.hsIn : null, Lo = m.hsOut && m.hsOut.via !== 'net' ? m.hsOut : null;
+    if (Li) out['hs:' + Li.id] = { name: `${Li.id}, the handshake cable from the ${lc(Li.dName)}`, actions: [['reterm', 'Re-terminate it at these terminals'], ['cable', 'Pull in a new cable'], ['relay', `Replace ${Li.outD ? Li.outD.dev : 'the READY relay'} at the ${lc(Li.dName)}`]],
+      look: () => { const s = state(M, Li), locked = m.loto && m.loto.lock && m.loto.power === false; return `${Li.id} lands on this panel's DS_READY terminal (${IN}).` + (s.dmg ? (locked ? ' Locked out, you tug each conductor: one comes out of its ferrule, broken off clean where it was crimped.' : ' It looks plugged in and tight from outside. Lock out to open the panel and check the terminations.') : ' Its conductors are tight in their ferrules.'); },
+      meter: () => { const s = state(M, Li); return [[`At the ${lc(Li.dName)}: ${Li.outD ? Li.outD.dev : 'READY relay'} coil`, s.coil ? 'pulled in' : 'dropped out'], [`At the ${lc(Li.dName)}: across its contact`, s.contact ? '0 V (closed)' : '24 V (open)'], [`Here: DS_READY (${IN})`, V24(s.closed)]]; } };
+    if (Lo) out['ready:' + Lo.id] = { name: `${Lo.outD ? Lo.outD.dev : 'The READY relay'}: this machine's READY to the ${lc(Lo.uName)}`, actions: [['relay', 'Replace the relay'], ['reterm', `Re-terminate ${Lo.id} here`]],
+      look: () => { const s = state(M, Lo), locked = m.loto && m.loto.lock && m.loto.power === false; return `Its LED is ${s.coil ? 'on: the coil is pulled in' : 'off'}.` + (s.burnt ? (locked ? ' Locked out, you pull it from its socket: the contact tips are black and pitted.' : s.coil ? ' Through its clear cover the contact tips look dark.' : '') : ''); },
+      meter: () => { const s = state(M, Lo); return [[`READY (${OUT}) to its coil`, V24(s.coil)], ['Across its contact', s.contact ? '0 V (closed)' : '24 V (open)']]; } };
+    return out;
+  }
+
   const LINK = { PAIRS, CABLES, CABLE_IDS, CORES, SLACK, PRICE, IN, OUT, money, kindOf, closes, nameOf, ctxOf, linkOf, empty, normSys, keyOf, suggest,
     checks, loopOf, stepsOf, commission, bom, normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, row,
-    attach, cablesOf, cableName, pulled, pull, state, readout,
+    attach, cablesOf, cableName, pulled, pull, state, readout, faults, parts,
     VIAS, HS_NAME, HS_TYPES, RPI, isNet, hsName, netChecks, netStepsOf, netLoopOf, hasNet, hsIo, hsOf, tick };
   P.LINK = LINK;
   if (typeof module !== 'undefined' && module.exports) module.exports = { LINK };

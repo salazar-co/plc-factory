@@ -137,7 +137,7 @@
   }
 
   // The whole system: sys and its geometry g (air.js), and for a ghost what is bad
-  function build(scene, sys, g, ghost, bad) {
+  function build(scene, sys, g, ghost, bad, rt) {
     const root = new THREE.Group(); root.name = ghost ? 'air-draft' : 'air';
     const base = mats(), gm = ghost ? ghosts() : null, live = { comps: [], gauges: [], valves: [], hits: [], blocks: [], discs: [] };
     const mfor = isBad => !ghost ? base : new Proxy(base, { get: () => isBad ? gm.bad : gm.ok });
@@ -233,6 +233,9 @@
         if (!set.includes(p)) scene.label(root, name, '', p.pos[0], p.pos[1] + 0.32, p.pos[2]);
         if (mesh.live.needle) live.gauges.push({ id: p.id, needle: mesh.live.needle });
         if (p.def.hand) live.valves.push({ id: p.id, handle: mesh.live.handle, name, hit: scene.hit(root, ID, 'av:' + p.id, 0.3, p.pos[0], p.pos[1] + 0.04, p.pos[2], name) });
+        // (Part 7c) a machine's filter-regulator: a look at the machine's air (its gauge, and on a shift its valve manifold)
+        if (p.def.reg && rt && rt.net) { const uid = Object.keys(rt.net.drops).find(u => rt.net.drops[u].fr === p.id), us = uid && rt.users.find(x => x.u.id === uid);
+          if (us) scene.hit(root, ID, 'ai:' + uid, 0.22, p.pos[0], p.pos[1] - 0.06, p.pos[2], `Look at the ${us.u.name}'s air (${p.id})`); }
       }
     }
     if (ghost) root.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.renderOrder = 2; } });
@@ -244,7 +247,7 @@
   S3.prototype.buildAir = function () {
     const m = (this.machines || []).find(x => x.line && x.line.air), rt = m && m.line.air;
     if (!rt) return;
-    const b = build(this, rt.sys, rt.g, false, null);
+    const b = build(this, rt.sys, rt.g, false, null, rt);
     this.airG = b.root; this.airLive = Object.assign(b.live, { rt });
     for (const r of b.live.blocks) this.obstacles.push(r.slice());
   };
@@ -314,6 +317,13 @@
       const PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];
       if (SU && PT && PT['comp:' + id]) { SU.inspect(UM, 'comp:' + id); return; }
       g.toast(`${id}: ${rt.summary()}.`); return;
+    }
+    // (Part 7c) a machine's air: on a shift its valve manifold is a part to look at and work on; else what its gauge reads
+    if (k === 'ai') {
+      const mm = (g.MACHINES || []).find(x => x.st === id && x.kind !== 'utility'), PT = mm && P.faults && P.faults.PARTS && P.faults.PARTS[mm.id];
+      if (SU && P.shift && P.shift.active && PT && PT['air:manifold']) { SU.inspect(mm, 'air:manifold'); return; }
+      const us = rt.users.find(x => x.u.id === id); if (us) g.toast(`The ${us.u.name}: ${(us.p >= 10 ? us.p.toFixed(1) : us.p.toFixed(2))} bar on its regulator gauge, ${(us.pin >= 10 ? us.pin.toFixed(1) : us.pin.toFixed(2))} bar before it.`);
+      return;
     }
     if (k === 'cm') {
       if (UM && SU && SU.tryOut && SU.tryOut(UM, id)) return; // its disconnect is off: the try-out

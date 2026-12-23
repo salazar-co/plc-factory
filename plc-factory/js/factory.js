@@ -530,6 +530,13 @@
     if (P.NET) P.NET.attach(M, f);
     // Part 6a: your handshake links in service (until then the integrator's temporary handshake cables)
     if (P.LINK) P.LINK.attach(M, f);
+    // (Part 7c) the parts of the systems you built that a shift can break, on each machine: its handshake cable and READY
+    // relay, its network patch cables and drives, its air at the valve manifold (new objects: the type's parts are shared)
+    if (P.faults && P.faults.PARTS) for (const m of M) {
+      if (m.kind === 'utility' || m.kind === 'custom') continue;
+      const x = Object.assign({}, P.LINK && P.LINK.parts ? P.LINK.parts(m, M) : {}, P.NET && P.NET.parts ? P.NET.parts(m) : {}, P.AIR && P.AIR.parts ? P.AIR.parts(m) : {});
+      if (Object.keys(x).length) P.faults.PARTS[m.id] = Object.assign({}, P.faults.PARTS[m.id] || {}, x);
+    }
     // Part 4b: OEE counts against your target pace once it is faster than the plant's (one case every 11 s)
     if (M[0] && f.rate) M[0].line.opts.ideal = Math.min(B.B.IDEAL_S, Math.round(SHIFT_S * B.B.CASE / f.rate * 10) / 10);
     return M;

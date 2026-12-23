@@ -17,7 +17,9 @@
   // (Step 6 Part 7a) your factory: the breakdowns of the machines you built (BOTTLE.factoryFaults)
   // (Part 7b) and of your utilities, on UCP-1 (its call is about the whole line: it runs again when the line makes good cases)
   const UT = P.UTIL, UF = G.PLANT === 'factory' && UT && UT.faults ? G.MACHINES.filter(m => m.kind === 'utility').flatMap(m => UT.faults(m)) : [];
-  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES).concat(UF) : PACKED ? MOD.FAULTS : F.FAULTS;
+  // (Part 7c) and the systems you built on the line: handshake cables and READY relays, network patch cables and drives, the machines' air
+  const SYSF = G.PLANT === 'factory' ? [P.LINK, P.NET, P.AIR].flatMap(X => (X && X.faults ? X.faults(G.MACHINES) : [])) : [];
+  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES).concat(UF, SYSF) : PACKED ? MOD.FAULTS : F.FAULTS;
   const LINEWIDE = m => m.kind === 'station' || m.kind === 'utility';
   const CNT = m => LINEWIDE(m) ? MOD.counters(m) : F.counters(m);
   const RUNOK = (m, b) => LINEWIDE(m) ? MOD.runningOK(m, b) : F.runningOK(m, b);
@@ -134,7 +136,10 @@
   // What the line makes, for the operators' words ("cannot see the bottles")
   function itemsOf(m) { const LB = m.line && m.line.opts && m.line.opts.labels; return LB && LB.items ? { items: LB.items } : { items: { packaging: 'cases', bottling: 'bottles' }[G.PLANT] || 'boxes' }; }
   function plan() {
-    const pool = FL.filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5);
+    // (Part 7c) the breakdowns in your systems come one of each kind a shift at most (a handshake cable, a READY relay, a
+    // patch cable, a drive's bearing, a machine's air): there are two for every link, and they would crowd out the rest
+    const sysKind = f => (SYSF.includes(f) ? f.id.replace(/^[a-z]+\d+-/, '').replace(/-.*$/, '') : null), seen = {};
+    const pool = FL.filter(f => f.level <= LEVEL).sort(() => Math.random() - 0.5).filter(f => { const k = sysKind(f); if (!k) return true; if (seen[k]) return false; seen[k] = true; return true; });
     // About half the calls are faults in a machine's wiring: the 24 V side (a loose screw, a dead sensor, a burnt coil...)
     // or the 480 V side (a blown fuse, a burnt contact, a broken motor cable, an overload dial set too low...)
     const cells = new Set(FL.map(f => f.cell)), PW = P.power;

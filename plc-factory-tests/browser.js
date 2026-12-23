@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b), tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -3081,6 +3081,79 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok7 = !n7.length && errs.length === e7;
     if (!ok7) fails++;
     console.log(`${ok7 ? 'ok  ' : 'FAIL'}  browser  shift7b    your utilities on a shift: ${(b7.pool || []).length} breakdowns on UCP-1; P-101 called, locked out at its starter with a try-out, fixed, ${b7.after && b7.after.run ? 'pumping again' : 'NOT pumping'}${ok7 ? '' : ': ' + n7.join(' | ')}${errs.length > e7 ? ' errors: ' + errs.slice(e7).join(' | ') : ''}`);
+    // (Part 7c) breakdowns in the systems you built, on the same shift: the checkweigher's READY relay burnt (the capper
+    // waits), looked at from the checkweigher's cabinet, locked out with the air dumped and a try-out, a new relay; and the
+    // capper's air leak, looked at from its regulator in the air hall
+    const n8 = [], e8 = errs.length; let b8 = {};
+    await step('shift7c: the pool and the air hall spot', async () => {
+      b8.pool = await p.evaluate(() => PLCF.shift.pool.filter(id => /-(hsbreak|readyburnt|netcable|bearing|airleak)/.test(id)));
+      b8.hits = await p.evaluate(() => PLCF.game.scene.clickables.map(c => c.userData.machine + ':' + c.userData.action).filter(a => /:ai:/.test(a)).sort());
+    });
+    for (const id of ['f4-hsbreak', 'f10-readyburnt', 'f3-netcable-VB1', 'f7-netcable-RIO1', 'f4-airleak', 'f10-airleak', 'f6-airleak']) if (!(b8.pool || []).includes(id)) n8.push('not in the pool: ' + id);
+    if ((b8.pool || []).some(id => /^f1-hsbreak|^f2-airleak|bearing/.test(id))) n8.push('pool ' + JSON.stringify(b8.pool));
+    for (const h of ['factory:ai:capper', 'factory:ai:casepacker']) if (!(b8.hits || []).includes(h)) n8.push('no ' + h + ' in ' + JSON.stringify(b8.hits));
+    await step('shift7c: the checkweigher\'s READY relay burns, the call comes', async () => {
+      await p.evaluate(() => {
+        const S = PLCF.shift, f = PLCF.LINK.faults(PLCF.game.MACHINES).find(x => x.id === 'f10-readyburnt');
+        S.calls.forEach(c => { if (c.state === 'pending') c.at = 1e9; });
+        S.calls.push({ n: 10, f, at: S.t + 1, state: 'pending', down: 0, wrong: 0, hint: false });
+      });
+      for (let k = 0; k < 80; k++) { await p.waitForTimeout(500); if (await p.evaluate(() => PLCF.shift.calls.some(c => c.n === 10 && c.state === 'open'))) break; }
+      b8.open = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 10); return c ? c.state : null; });
+    });
+    const lookBtn = async (id, k) => {
+      await p.evaluate(id => PLCF.cabinet.open(PLCF.game.byId(id)), id); await p.waitForTimeout(500);
+      const btns = await p.evaluate(() => [...document.querySelectorAll('#cabview .cv-acts [data-a^="look:"]')].map(b => b.dataset.a + '=' + b.textContent));
+      const b = btns.find(x => x.startsWith('look:' + k));
+      if (b) await p.click(`#cabview .cv-acts [data-a="${b.split('=')[0]}"]`); else await p.evaluate(() => PLCF.cabinet.close());
+      await p.waitForTimeout(400);
+      return { btns, title: await p.evaluate(() => (document.querySelector('#inspect .ih2') || {}).textContent || ''), look: await p.evaluate(() => (document.querySelector('#inspect .ip-info') || {}).textContent || '') };
+    };
+    await step('shift7c: look at it from the checkweigher\'s cabinet', async () => {
+      b8.live = await lookBtn('f10', 'ready:');
+      b8.cabOpen = await p.evaluate(() => PLCF.cabinet.isOpen());
+      await p.screenshot({ path: path.join(OUT, 'shift7c-relay.png') });
+      await p.evaluate(() => PLCF.shiftUI.close());
+    });
+    await step('shift7c: lock out the checkweigher, air dumped, try it, a new relay', async () => {
+      await p.evaluate(() => PLCF.shiftUI.loto(PLCF.game.byId('f10'))); await p.waitForTimeout(300);
+      await p.click('#inspect [data-loto=off]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.game.press('f10', 'dump', true)); await p.waitForTimeout(200);
+      await p.click('#inspect [data-loto=lock]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      await p.evaluate(() => PLCF.game.press('f10', 'start', true)); await p.waitForTimeout(200); await p.evaluate(() => PLCF.game.press('f10', 'start', false));
+      b8.locked = await lookBtn('f10', 'ready:');
+      await p.click('#inspect [data-fix=relay]').catch(() => {}); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      b8.rep = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 10), L = PLCF.game.LINE.links; return { st: c ? c.state : null, burnt: Object.keys((L && L.burnt) || {}) }; });
+      await p.evaluate(() => PLCF.shiftUI.loto(PLCF.game.byId('f10'))); await p.waitForTimeout(250);
+      await p.click('#inspect [data-loto=unlock]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.game.press('f10', 'dump', true)); await p.waitForTimeout(200);
+      await p.click('#inspect [data-loto=on]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      b8.after = await p.evaluate(() => JSON.stringify(PLCF.game.byId('f10').loto));
+    });
+    await step('shift7c: the capper\'s air leak, from its regulator in the air hall', async () => {
+      b8.air = await p.evaluate(() => {
+        const m = PLCF.game.byId('f4'), f = PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak'); f.inject(m);
+        PLCF.airHall.press('ai:capper');
+        const r = { title: (document.querySelector('#inspect .ih2') || {}).textContent || '', look: (document.querySelector('#inspect .ip-info') || {}).textContent || '', fix: !!document.querySelector('#inspect [data-fix=fitting]') };
+        return r;
+      });
+      await p.waitForTimeout(1500);
+      b8.air.look2 = await p.evaluate(() => { PLCF.shiftUI.close(); PLCF.airHall.press('ai:capper'); return (document.querySelector('#inspect .ip-info') || {}).textContent || ''; });
+      await p.screenshot({ path: path.join(OUT, 'shift7c-air.png') });
+      await p.evaluate(() => { PLCF.shiftUI.close(); const m = PLCF.game.byId('f4'); PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak').repair(m); });
+    });
+    if (b8.open !== 'open') n8.push('the call: ' + b8.open);
+    if (!b8.live || !b8.live.btns.some(b => /^look:hs:W-30\d=Look at: W-30\d, the handshake cable/.test(b)) || !/READY/.test(b8.live.title) || !/Its LED is (on|off)/.test(b8.live.look) || !/Across its contact/.test(b8.live.look) || b8.cabOpen) n8.push('from the cabinet: ' + JSON.stringify(b8.live) + ' cabinet open ' + b8.cabOpen);
+    if (!b8.locked || !/black and pitted/.test(b8.locked.look)) n8.push('locked out: ' + JSON.stringify(b8.locked && b8.locked.look));
+    if (!b8.rep || b8.rep.st !== 'repaired' || b8.rep.burnt.length) n8.push('after the fix: ' + JSON.stringify(b8.rep));
+    if (!b8.after || !/"power":true/.test(b8.after) || !/"lock":false/.test(b8.after) || !/"dumped":false/.test(b8.after)) n8.push('back on: ' + b8.after);
+    if (!b8.air || !/Its air: the regulator/.test(b8.air.title) || !b8.air.fix || !/loud hiss/.test(b8.air.look2 || '')) n8.push('the air: ' + JSON.stringify(b8.air));
+    const ok8 = !n8.length && errs.length === e8;
+    if (!ok8) fails++;
+    console.log(`${ok8 ? 'ok  ' : 'FAIL'}  browser  shift7c    your systems on a shift: ${(b8.pool || []).length} breakdowns in your cables, network and air; the checkweigher's READY relay called, looked at from its cabinet, locked out with the air dumped and a try-out, a new relay${b8.rep && b8.rep.st === 'repaired' ? '' : ' NOT'}; the capper's air leak heard at its regulator${ok8 ? '' : ': ' + n8.join(' | ')}${errs.length > e8 ? ' errors: ' + errs.slice(e8).join(' | ').slice(0, 400) : ''}`);
     await step('shift7a: back to Free play, clear the job', async () => {
       await p.evaluate(() => { PLCF.profiles.setMode('free'); });
       await goPlant('factory');

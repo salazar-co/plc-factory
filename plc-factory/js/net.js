@@ -676,7 +676,7 @@
       if (!live || !BT() || !(BT().KINDS.includes(m.st) || m.kind === 'utility')) { attachLone(m); continue; }
       const cm = machOf(live.ctx, m.st), x = live.sys.m[m.st]; if (!cm || !x) { attachLone(m); continue; }
       const n = m.net = { t: m.st, name: cm.name, mode: x.mode, a1: x.a1, a2: x.mode === 'linear' ? null : x.a2, sw: x.sw, direct: !x.sw || x.sw === 'none', hmi: x.hmi,
-        devs: devsOf(cm), dev: {}, cut: {}, conn: {}, held: null, frozen: null, line, len: cm.len };
+        devs: devsOf(cm), dev: {}, cut: {}, dmg: {}, conn: {}, held: null, frozen: null, line, len: cm.len };
       for (const id of n.devs) if (id !== 'hmi') n.dev[id] = Object.assign({}, x.dev[id], { ip: plannedIp(x.dev[id]), pts: id === 'VB1' ? cm.vb : id === 'RIO1' ? cm.rio : null, drive: cm.drives.find(v => v.id === id) || null });
       for (const id of n.devs.concat(['tile'])) n.conn[id] = { st: 'run', down: 0, t: 0, code: null };
       const pts = [].concat(cm.vb || [], cm.rio || []);
@@ -734,7 +734,9 @@
   }
   const lineCut = m => !!(m.net && m.net.line && m.net.line.net && m.net.line.net.cut.chmi);
   const pathOf = (n, id) => (id === 'tile' ? ['a1', 'chmi'] : n.direct ? ['a2'] : ['a2', id]);
-  const isUp = (m, id) => pathOf(m.net, id).every(c => (c === 'chmi' ? !lineCut(m) : !m.net.cut[c]));
+  // (Part 7c) dmg: a patch cable crushed on a shift. It looks plugged in, but no link comes through it
+  const linkOk = (n, c) => !n.cut[c] && !(n.dmg && n.dmg[c]);
+  const isUp = (m, id) => pathOf(m.net, id).every(c => (c === 'chmi' ? !lineCut(m) : linkOk(m.net, c)));
   function pull(m, id, out) {
     if (id === 'chmi') { const L = m && m.net && m.net.line && m.net.line.net; if (L) { L.cut.chmi = out !== false; if (!L.cut.chmi) L.said = false; } return !!L; }
     if (!m || !m.net || !cablesOf(m).includes(id)) return false;
@@ -829,6 +831,8 @@
         const link = d.none ? 'none' : !c || c.st !== 'run' ? 'lost' : !p || p.mode !== 'RUN' ? 'idle' : 'run';
         const ev = V.step(d, p && p.DO ? p.DO[id] : null, !!out[d.k], link);
         if (ev) say(m, ev);
+        // (Part 7c) a seizing bearing on the belt it drives: the motor draws more and more, and F007 comes after a few seconds
+        if (d.brg && V.moving(d)) { d.brgT = (d.brgT || 0) + dt; if (d.brgT >= BRG_S) { d.brgT = 0; say(m, V.trip(d, 7) + ' It ran a few seconds, then its current climbed past P033.'); } }
         if (p && p.fieldD && link !== 'lost' && link !== 'none') p.fieldD[id] = V.status(d);
       }
       o[d.k] = V.moving(d);
@@ -869,11 +873,11 @@
       : [p.mode || 'RUN'].concat(lostMods.map(id => `I/O Fault ${id} #${hex(n.conn[id].code).slice(3)} ${n.conn[id].code === 0x0203 ? 'Connection timed out' : 'Connection request timed out'}`))
         .concat(hc && hc.st !== 'run' ? [`I/O Fault ${hid} #${hex(hc.code || 0x0203).slice(3)} ${hc.code === 0x0204 ? 'Connection request timed out' : 'Connection timed out'}`] : []);
     const io = !all ? 'off' : lost === all ? 'flashing red' : lost ? 'flashing green' : 'green';
-    const ports = [{ id: 'a1', name: 'A1', ip: n.a1, link: !n.cut.a1, to: 'line switch in NC-1' }, { id: 'a2', name: 'A2', ip: n.mode === 'linear' ? n.a1 : n.a2, link: !n.cut.a2, to: n.direct ? 'HMI' : 'machine switch' }];
+    const ports = [{ id: 'a1', name: 'A1', ip: n.a1, link: linkOk(n, 'a1'), to: 'line switch in NC-1' }, { id: 'a2', name: 'A2', ip: n.mode === 'linear' ? n.a1 : n.a2, link: linkOk(n, 'a2'), to: n.direct ? 'HMI' : 'machine switch' }];
     const tree = mods.map(id => { const d = n.dev[id], c = n.conn[id]; return { id, ip: d.tree, mf: !!d.mf, fs: d.fs || null, st: c.st, code: c.code, text: c.st === 'run' ? 'Running' : c.st === 'wait' ? 'Connecting...' : `Faulted (${hex(c.code)}) ${c.code === 0x0203 ? 'Connection timed out' : 'Connection request timed out'}` }; });
     if (hl) tree.push({ id: hid, ip: hl.tree, mf: false, fs: null, st: hc.st, code: hc.code, hs: hl.name, note: `5069-L320ER controller · consumed ${hl.name}, RPI ${hl.rpi || 20} ms`,
       text: hc.st === 'run' ? `Running: consuming ${hl.name}` : hc.st === 'wait' ? 'Connecting...' : `Faulted (${hex(hc.code || 0x0203)}) ${hc.code === 0x0204 ? 'Connection request timed out' : 'Connection timed out'}: ${hl.name} holds its last value` });
-    const sw = n.direct ? null : { name: SWITCHES[n.sw] ? SWITCHES[n.sw].name : '', managed: !!(SWITCHES[n.sw] || {}).managed, ports: ['a2'].concat(n.devs).map(id => ({ id, link: !n.cut[id] })) };
+    const sw = n.direct ? null : { name: SWITCHES[n.sw] ? SWITCHES[n.sw].name : '', managed: !!(SWITCHES[n.sw] || {}).managed, ports: ['a2'].concat(n.devs).map(id => ({ id, link: linkOk(n, id) })) };
     return { mode: p.mode, fault, display: disp, io, ports, tree, sw, hmi: hmiOk(m), tile: tileOk(m), modeName: n.mode === 'linear' ? 'Linear' : 'Dual-IP' };
   }
   // An LED for VB1 or RIO1 in the hall: NS green (connected), flashing red (timed out); MS green
@@ -890,12 +894,60 @@
     return ['Network', txt, lost.length || flt.length ? 'bad' : ''];
   }
 
+  // ---------- (Step 6 Part 7c) Breakdowns in your network and your drives, on a shift ----------
+  const BRG_S = 4; // seconds a drive runs on a seizing bearing before F007
+  const devWhat = (m, id) => (id === 'VB1' ? 'VB1, the fill valves\' valve bank' : id === 'RIO1' ? 'RIO1, the ArmorBlock with the pallet station\'s eyes' : `${id}, the drive for the ${m.drv && m.drv[id] && m.drv[id].load === 'M2' ? (m.st === 'accum' ? 'table' : 'pallet conveyor') : 'belt'}`);
+  const nmOf = m => lc(String((m.net && m.net.name) || m.name || '').replace(/^\d+:\s*/, ''));
+  const devCall = (m, id) => (id === 'VB1' ? `The ${nmOf(m)} stopped filling: its fill valves stay shut.` : id === 'RIO1' ? `The ${nmOf(m)} froze in the middle of a pallet.` : `The ${nmOf(m)}'s ${m.drv && m.drv[id] && m.drv[id].load === 'M2' ? (m.st === 'accum' ? 'table' : 'pallet conveyor') : 'belt'} stopped.`);
+  function faults(M) {
+    const out = [];
+    for (const m of M || []) {
+      const n = m.net; if (!n || n.direct || m.kind === 'utility') continue;
+      for (const id of Object.keys(n.dev)) {
+        if (!n.devs.includes(id)) continue;
+        out.push({ id: `${m.id}-netcable-${id}`, print: 'NET', cell: m.id, level: 2, title: `${id}'s patch cable crushed`,
+          call: devCall(m, id),
+          hint: `The controller's display scrolls "I/O Fault ${id} #0203 Connection timed out" and ${id}'s NS light flashes red. At the machine switch the port for ${id} has no link light, though the cable is plugged in at both ends: somewhere along it the cable is crushed. Lock out the machine and fit a new patch cable.`,
+          fix: { part: 'net:' + id, action: 'cable' }, repairNote: `A new patch cable from the machine switch to ${id}, run clear of the moving parts and tied in.${n.dev[id].mf ? ` The controller major faulted when ${id} went (it is set to): once ${id} is connected again, key switch to PROG and back to RUN.` : ''}`,
+          inject(x) { if (x.net) x.net.dmg[id] = true; }, repair(x) { if (x.net) delete x.net.dmg[id]; } });
+      }
+      for (const id of Object.keys(m.drv || {})) {
+        if (m.drv[id].none) continue;
+        out.push({ id: `${m.id}-bearing-${id}`, print: 'NET', cell: m.id, level: 3, title: `${id}: F007 Motor Overload, a bearing seizing`,
+          call: devCall(m, id),
+          hint: `${id} shows F007 Motor Overload. Clear it and it runs a few seconds, then trips again: its current climbs past P033 as soon as it turns. Not the drive and not its setting: something is dragging. Lock out, turn the belt by hand at its drive pulley, and change the bearing that grinds.`,
+          fix: { part: 'drv:' + id, action: 'bearing' }, repairNote: `A new drive-end bearing on the belt's pulley shaft; it turns freely by hand now. ${id}'s F007 still wants a ClearFaults (STOP, then START).`,
+          inject(x) { const d = x.drv && x.drv[id]; if (d) { d.brg = true; d.brgT = 0; } }, repair(x) { const d = x.drv && x.drv[id]; if (d) { d.brg = false; d.brgT = 0; } } });
+      }
+    }
+    return out;
+  }
+  // The parts to look at on a shift (faults.js PARTS): each device's patch cable, each drive
+  function parts(m) {
+    const out = {}, n = m && m.net, V = VFD(); if (!n || n.direct) return out;
+    for (const id of Object.keys(n.dev)) {
+      if (!n.devs.includes(id)) continue;
+      out['net:' + id] = { name: `${id}'s patch cable, from the machine switch to ${devWhat(m, id)}`, actions: [['reseat', 'Unplug it at both ends and plug it back in'], ['cable', 'Fit a new patch cable'], ['module', `Replace ${id}`]],
+        look: () => { const locked = m.loto && m.loto.lock && m.loto.power === false;
+          return `Plugged in at both ends; the switch port's link light is ${linkOk(n, id) && !n.cut[id] ? 'on' : 'off'}, and ${id}'s NS light is ${nsLed(m, id) || 'off'}.` + (n.dmg[id] ? (locked ? ' Locked out, you run your hand along it: under the guard rail it is flattened, the jacket split where something pinched it.' : ' It runs along the frame under a guard rail; lock out the machine to follow it in there.') : ''); },
+        meter: () => [['Switch port link light', linkOk(n, id) ? 'on' : 'off'], [`${id} NS light`, nsLed(m, id) || 'off'], [`${id} connection`, n.conn[id] ? (n.conn[id].st === 'run' ? 'Running' : n.conn[id].st === 'wait' ? 'Connecting' : `Faulted ${hex(n.conn[id].code || 0x0203)}`) : '']] };
+    }
+    for (const id of Object.keys(m.drv || {})) {
+      const d = m.drv[id]; if (d.none || !V) continue;
+      out['drv:' + id] = { name: `${devWhat(m, id)}, and its motor and belt`, actions: [['bearing', 'Change the drive-end bearing on the belt\'s pulley'], ['drive', `Replace ${id}`], ['p033', 'Raise P033 Motor OL Current']],
+        look: () => { const locked = m.loto && m.loto.lock && m.loto.power === false;
+          return `${id}'s keypad: ${V.text(d)}.` + (d.brg ? (locked ? ' Locked out, you turn the pulley by hand: it is stiff and grinds, and the bearing housing at the drive end is hot.' : ' When it runs you hear a low growl at the belt\'s drive end.') : (locked ? ' Locked out, the pulley turns freely by hand.' : '')); },
+        meter: () => [[`${id} status`, V.text(d)], ['Motor current while it runs', d.brg ? 'climbs past P033 in a few seconds' : 'steady, under P033']] };
+    }
+    return out;
+  }
+
   const NET = { SWITCHES, SW_IDS, KINDS, HOWS, SHORT, PRICE, TIMEOUT, RETRY, MAKER_NET, LINE_NET, RIO_POINTS, vbPoints, kindOf, viaTool,
     normIp, ipWhy, ipOk, net24, sameNet, normSw, swOk, swIp, plannedIp, ctxOf, machOf, devsOf, label, normSys, normMach, normDev, keyOf, empty, full,
     makerMach, makers, suggest, graph, domains, powerUp, connect, consumeOpen, checks, commission, pullBench, benchWords, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, sameAsDraft, row, attach,
     cablesOf, cableName, pull, plug, pulled, isUp, tick, lineEvents, majorFault, toRun, clearFault, hmiOk, tileOk, inputs, outputs, modStatus, driveInfo, status, nsLed, readout, money, hex,
-    netDrives, attachDrives, drives };
+    netDrives, attachDrives, drives, faults, parts, BRG_S, linkOk };
   P.NET = NET;
   if (typeof module !== 'undefined' && module.exports) module.exports = { NET };
 })(typeof window !== 'undefined' ? window : globalThis);

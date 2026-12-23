@@ -525,6 +525,10 @@
     if (nview && hasNet(m)) NT().cablesOf(m).forEach(id => { const out = NT().pulled(m, id); if (out || !sh) b.push(`<button data-a="net:${id}">${out ? 'Plug back in: ' : 'Pull out: '}${esc(NT().cableName(m, id))}</button>`); });
     if (!pview && !sview && !nview && hasLink(m)) LK().cablesOf(m).forEach(id => { const out = LK().pulled(m, id); if (out || !sh) b.push(`<button data-a="link:${id}">${out ? 'Plug back in: ' : 'Unplug: '}${esc(LK().cableName(m, id))}</button>`); });
     if (nview && hasNet(m) && m.plc.mode === 'FAULT') b.push('<button data-a="netclear">Key switch to PROG (clears the major fault)</button>');
+    // (Part 7c) on a shift: the parts of your systems at this panel, to look at and work on (the handshake cable and the
+    // READY relay; in the network view, the patch cables and the drives)
+    const PT = sh && P.shiftUI && F && F.PARTS[m.id];
+    if (PT) Object.keys(PT).filter(k => (nview ? /^(net|drv):/.test(k) : !pview && !sview && /^(hs|ready):/.test(k))).forEach(k => b.push(`<button data-a="look:${esc(k)}">Look at: ${esc(PT[k].name)}</button>`));
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {
@@ -595,6 +599,7 @@
     if (b.dataset.a === 'view:ctl' || b.dataset.a === 'view:pw' || b.dataset.a === 'view:sf' || b.dataset.a === 'view:net') { pview = b.dataset.a === 'view:pw'; sview = b.dataset.a === 'view:sf'; nview = b.dataset.a === 'view:net'; probe = null; }
     if (b.dataset.a && b.dataset.a.startsWith('net:')) netCable(b.dataset.a.slice(4));
     if (b.dataset.a && b.dataset.a.startsWith('link:')) linkCable(b.dataset.a.slice(5));
+    if (b.dataset.a && b.dataset.a.startsWith('look:') && P.shiftUI) { const who = m, k = b.dataset.a.slice(5); close(); P.shiftUI.inspect(who, k); return; }
     if (b.dataset.a === 'netclear' && NT() && NT().clearFault(m)) { toast(`${m.short}: key switch to PROG, the major fault is cleared. Outputs stay off: switch to RUN when the connections are back.`, 'ok'); if (G.status) G.status(); }
     if (b.dataset.a === 'vfdreset' && m.sim.vfd) { if (!m.sim.vfd.fault) toast('VFD1 has no fault to reset.'); else { m.sim.resetDrive(); P.sound && P.sound.play('click', m); } }
     if (b.dataset.par && m.sim.vfd) {

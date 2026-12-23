@@ -18,6 +18,7 @@
   const PA = 1.013;                 // the atmosphere, bar absolute
   const Y = 3.4;                    // air pipe runs overhead: above the product pipes (2.7 m) and the machines
   const HAND_MAX = 2.0;             // a valve or a regulator higher than this needs a ladder
+  const LEAK_SAG = 0.17;             // (Part 7c) bar lost at a machine for each L/s leaking after its regulator
   const MIN_OK = 5.0;               // the machine makers want at least this at the machine (they are set up for 5.5)
   const P_NOAIR = 3.0, P_AIROK = 4.0, P_CHUCK = 4.5, P_VAC = 4.0; // below these: nothing moves / the rinser's AIR_OK / loose caps / weak vacuum
   const SET_FR = 5.5;               // the filter-regulators' setting
@@ -783,6 +784,8 @@
     let sol = null, solKey = '', pOut = pl.p, line = null, gen = 0;
     const rt = {
       sys, g, net, pl, ctx, events, users: us, shut,
+      // (Step 6 Part 7c) a leak after a machine's regulator (a cracked fitting at its valve manifold), by user id: L/s
+      leak: {},
       // the line's move calls this once a scan
       step(dt, L) {
         line = L || line;
@@ -792,7 +795,7 @@
           let q = 0;
           if (s.u.kind === 'mach') {
             const st = line && line.stations[s.u.i];
-            if (st && !st.dumped && !st.sfDump) { const U = USE[s.u.id]; if (st.out[0] || st.v > 0) q += U.bleed; for (const o in U.out) if (st.out[o]) q += U.out[o]; }
+            if (st && !st.dumped && !st.sfDump) { const U = USE[s.u.id]; if (st.out[0] || st.v > 0) q += U.bleed; for (const o in U.out) if (st.out[o]) q += U.out[o]; q += rt.leak[s.u.id] || 0; }
           } else {
             const pr = line && line.product; q = pr && pr.st && pr.st.run[s.u.id] ? aoddAir(s.u.air) : 0;
           }
@@ -803,6 +806,8 @@
         pOut = pl.out(pl.qout);
         for (const s of us) {
           const r = userP(net, sol, s.u, pOut); s.p = r.p; s.pin = r.pin; s.pfr = r.pfr;
+          // (Part 7c) a leak after the regulator pulls the machine's air down past what the regulator can make up
+          if (rt.leak[s.u.id] && s.q > 0) s.p = Math.max(0, s.p - LEAK_SAG * rt.leak[s.u.id]);
           if (s.u.kind === 'aodd' && line && line.product && line.product.st) { line.product.st.air = line.product.st.air || {}; line.product.st.air[s.u.id] = Math.min(s.u.air, s.p); }
         }
         rt.watch(dt);
@@ -839,7 +844,7 @@
             m.said = true;
             const fx = s.u.id === 'rinser' ? ' AIR_OK goes off below 4 bar.' : s.u.id === 'capper' || s.u.id === 'fillcap' ? ' Below 4.5 bar the chuck slips and the caps go on loose.' : s.u.id === 'casepacker' ? ' Below 4 bar the gripper\'s vacuum is too weak to hold the bottles.' : '';
             if (s.p <= 0.01 && s.pin <= 0.01) rt.say(st, `No air at the ${s.u.name}: a valve on its drop is shut.${fx}`);
-            else rt.say(st, `Low air: ${fbar(s.p)} at the ${s.u.name} (${s.pin < SET_FR ? `only ${fbar(s.pin)} reaches its regulator` : 'its regulator is turned down'}).${fx}`);
+            else rt.say(st, `Low air: ${fbar(s.p)} at the ${s.u.name} (${s.pin < SET_FR ? `only ${fbar(s.pin)} reaches its regulator` : rt.leak[s.u.id] ? `${fbar(s.pin)} reaches its regulator, and a loud hiss comes from inside the machine` : 'its regulator is turned down'}).${fx}`);
           }
         }
       },
@@ -933,7 +938,39 @@
     return rt;
   }
 
-  const AIR = { PA, Y, HAND_MAX, MIN_OK, P_NOAIR, P_AIROK, P_CHUCK, P_VAC, SET_FR, INLET, AODD_IN, SIZES, SIZE_IDS, COMPS, COMP_KINDS, RECVS, RECV_TEXT, DRAINS, DRYERS, RFILT, PADS, PARTS, USE, LEAK, MAX,
+  // ---------- (Step 6 Part 7c) A breakdown in a machine's air, on a shift ----------
+  // A push-in fitting cracked at the machine's valve manifold, after its regulator: only on machines where low air shows
+  // (AIR_OK on the checkweigher, the capper's chuck, the case packer's vacuum). Not the rinser: its program only keeps the air
+  // knife shut without AIR_OK, so the unrinsed bottles show up as bad cases minutes later, after the table
+  const LEAK_Q = 10; // L/s out of the crack: about 3.8 bar left at the machine
+  const LEAK_ON = { checkw: 'The checkweigher keeps stopping by itself.',
+    capper: 'Loose caps are coming off the capper.', fillcap: 'Loose caps are coming off the monoblock.', casepacker: 'The case packer keeps dropping bottles.' };
+  const airOf = m => { const L = (m && (m.line || (m.sim && m.sim.line))) || null; return L && L.air && L.air.users ? L.air : null; };
+  const leakUser = (rt, m) => rt && rt.users.find(s => s.u.id === m.st) || null;
+  function faults(M) {
+    const out = [];
+    for (const m of M || []) {
+      const rt = airOf(m), s = leakUser(rt, m); if (!s || !LEAK_ON[m.st] || !rt.net.drops[m.st]) continue;
+      const fr = rt.net.drops[m.st].fr, set = rt.net.drops[m.st].set || SET_FR;
+      out.push({ id: `${m.id}-airleak`, print: 'AIR', cell: m.id, level: 2, title: 'A push-in fitting cracked at its valve manifold',
+        call: LEAK_ON[m.st],
+        hint: `Its regulator${fr ? ' ' + fr : ''} is set to ${set.toFixed(1)} bar, but its gauge reads under 4 while the machine runs, and the pipe before it has plenty. There is a loud hiss from the valve manifold: air is getting out after the regulator. Lock out, dump the air, and change the cracked fitting.`,
+        fix: { part: 'air:manifold', action: 'fitting' }, repairNote: 'A new push-in fitting at the manifold, the tube cut square and pushed fully home.',
+        inject(x) { const r = airOf(x); if (r) r.leak[x.st] = LEAK_Q; }, repair(x) { const r = airOf(x); if (r) delete r.leak[x.st]; } });
+    }
+    return out;
+  }
+  function parts(m) {
+    const rt = airOf(m), s = leakUser(rt, m); if (!s || !LEAK_ON[m.st] || !rt.net.drops[m.st]) return {};
+    const dr = rt.net.drops[m.st], set = dr.set || SET_FR;
+    return { 'air:manifold': { name: `Its air: the regulator${dr.fr ? ' ' + dr.fr : ''}, the valve manifold and its fittings`, actions: [['fitting', 'Change the cracked push-in fitting'], ['reg', `Turn the regulator up past ${set.toFixed(1)} bar`], ['filter', 'Change the filter element']],
+      look: () => { const locked = m.loto && m.loto.lock && m.loto.power === false, leak = !!rt.leak[m.st];
+        if (leak && locked) return 'With the air dumped you find it: the push-in fitting on the manifold\'s supply port is split along its body.';
+        return `The regulator gauge shows ${fbar(s.p)}.` + (leak ? ' A loud hiss from the valve manifold, and you feel air blowing out near its supply port.' : ' No hiss: the fittings hold.'); },
+      meter: () => [[`Regulator gauge (set ${set.toFixed(1)} bar)`, fbar(s.p)], ['Before the regulator', fbar(s.pin)]] } };
+  }
+
+  const AIR = { faults, parts, LEAK_Q, LEAK_SAG, PA, Y, HAND_MAX, MIN_OK, P_NOAIR, P_AIROK, P_CHUCK, P_VAC, SET_FR, INLET, AODD_IN, SIZES, SIZE_IDS, COMPS, COMP_KINDS, RECVS, RECV_TEXT, DRAINS, DRYERS, RFILT, PADS, PARTS, USE, LEAK, MAX,
     normSys, keyOf, anchor, empty, nextTag, padsAt, stub, comps, capacity, ctxOf, userOf, geom, network, solve, plant, leaks, userP, checks, designUsers, designAvg, pulseQ, commission, bom, suggest, runtime,
     normSave, draft, installed, setDraft, testOf, saveTest, sameSpot, install, uninstall, inService, row, attach, aoddAir, money, fbar, fls, fm, compName };
   if (root.PLCF) root.PLCF.AIR = AIR;
