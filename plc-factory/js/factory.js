@@ -519,7 +519,7 @@
     if (P.SUMP) P.SUMP.attach(M, f);
     // Part 4f: the utilities control panel UCP-1 in service runs the pump and valves and watches the utilities (until then the
     // pump runs with the filler's green light and the automated valves sit on their manual overrides)
-    if (P.UTIL) P.UTIL.attach(M, f);
+    if (P.UTIL) { const u = P.UTIL.attach(M, f); if (u && P.faults && P.faults.PARTS && P.UTIL.parts) P.faults.PARTS[u.id] = P.UTIL.parts(u); } // (Part 7b) its parts to inspect on a shift
     // Part 4a: your own control panels in service (until then each machine has the machine maker's panel), and UCP-1's
     if (P.PANEL) P.PANEL.attach(M, f);
     // Part 4c: your 480 V side in service (until then the machine makers' branch circuits on the contractor's temporary feeds)

@@ -437,8 +437,12 @@
         let qin = 0;
         for (const c of cs) {
           const d = c.d;
-          if (c.mode === 'off') { if (c.state !== 'off') c.state = 'off'; c.q = 0; }
-          else if (c.trip) { c.state = 'trip'; c.q = 0; c.heat -= dt * (d.duty || 0.5); if (c.heat <= 0) { c.heat = 0; c.trip = false; c.state = 'off'; } }
+          // (Step 6 Part 7b) locked out at its disconnect: no power, so it doesn't run (a latched shutdown stays latched)
+          if (c.lock) { c.state = c.trip ? 'trip' : 'off'; c.q = 0; c.heat = Math.max(0, c.heat - dt * (d.duty || 0.5)); }
+          else if (c.mode === 'off') { if (c.state !== 'off') c.state = 'off'; c.q = 0; }
+          // a thermal trip resets itself once it has cooled; a controller's high-temperature shutdown (c.latch) waits for
+          // its switch to go Off and back to Auto
+          else if (c.trip) { c.state = 'trip'; c.q = 0; c.heat -= dt * (d.duty || 0.5); if (c.heat <= 0) { c.heat = 0; if (!c.latch) { c.trip = false; c.state = 'off'; } } }
           else if (d.ctl === 'lu') {
             if (c.state === 'off') { if (p <= c.cutIn) { pl.start(c); c.state = 'load'; c.loads++; } }
             else if (c.state === 'load') { if (p >= c.set) { c.state = 'unload'; c.unT = 0; } }
@@ -463,6 +467,8 @@
               if (want < d.min && p >= c.set) { c.state = 'unload'; c.unT = 0; c.q = 0; } else c.q = clamp(want, d.min, d.fad);
             } else c.q = 0;
           }
+          // (Part 7b) a cooler packed with dust: the discharge gets hotter while it makes air, until its controller shuts it down
+          if (c.hot && (c.state === 'load' || c.state === 'run')) { c.heat += dt; if (c.heat > HEAT_TRIP) { c.trip = true; c.latch = true; c.state = 'trip'; c.q = 0; pl.events.push({ k: 'hot', id: c.id, t: pl.t }); } }
           if (c.state === 'load' || c.state === 'run') { c.runT += dt; c.loadT += dt; } else if (c.state === 'unload') c.runT += dt;
           // power: a screw unloaded runs on 30%; a VSD's power follows its speed; 7% more for every bar over 7
           const kwp = d.kw * 1.15, pf = 1 + 0.07 * (p - 7);
@@ -800,6 +806,7 @@
           if (s.u.kind === 'aodd' && line && line.product && line.product.st) { line.product.st.air = line.product.st.air || {}; line.product.st.air[s.u.id] = Math.min(s.u.air, s.p); }
         }
         rt.watch(dt);
+        for (const e of pl.events) if (e.k === 'hot') rt.say(null, `${e.id} shut down: high discharge temperature (its display shows ${Math.round(rt.tDis(e.id))} °C). It stays down until its switch goes OFF and back to AUTO.`);
         for (const e of pl.events.splice(0)) if (e.k === 'trip') rt.say(null, `${e.id} overheated and its thermal tripped: a ${COMPS[sys.pads[e.id].model].name.toLowerCase()} is rated for ${Math.round((COMPS[sys.pads[e.id].model].duty || 1) * 100)}% duty. It resets when it cools.`);
       },
       // a machine's air at its inlet (after its regulator), bar
@@ -847,10 +854,14 @@
         return shut[id] ? 0 : 1;
       },
       // the compressors' local switch: Auto (runs on its pressure settings) or Off
-      compMode(id, mode) { const c = pl.cs.find(x => x.id === id); if (!c) return null; c.mode = mode || (c.mode === 'auto' ? 'off' : 'auto'); if (c.mode === 'auto' && c.trip && c.heat <= 0) c.trip = false; return c.mode; },
+      compMode(id, mode) { const c = pl.cs.find(x => x.id === id); if (!c) return null; c.mode = mode || (c.mode === 'auto' ? 'off' : 'auto'); if (c.mode === 'auto' && c.trip && c.heat <= 0 && !c.lock) { c.trip = false; c.latch = false; } return c.mode; },
+      // (Part 7b) its disconnect: off (locked out) or on
+      lockout(id, on) { const c = pl.cs.find(x => x.id === id); if (c) c.lock = !!on; return !!c; },
+      // (Part 7b) the discharge temperature its display shows, °C: about 80 making air, more as a dirty cooler heats it up
+      tDis(id) { const c = pl.cs.find(x => x.id === id); if (!c) return NaN; const on = c.state === 'load' || c.state === 'run'; return (on || c.trip ? 80 : 35) + (c.hot || c.latch ? 32 * Math.min(1.1, c.heat / HEAT_TRIP) : 0); },
       read(id) {
         const c = pl.cs.find(x => x.id === id);
-        if (c) return { state: c.state, mode: c.mode, q: c.q, kw: c.kw, starts: c.starts, hours: c.runT / 3600, trip: c.trip, p: pl.p };
+        if (c) return { state: c.state, mode: c.mode, q: c.q, kw: c.kw, starts: c.starts, hours: c.runT / 3600, trip: c.trip, latch: !!c.latch, hot: !!c.hot, lock: !!c.lock, heat: c.heat, p: pl.p };
         if (id === 'R-1') return { p: pl.p, q: pl.qout, text: fbar(pl.p) };
         if (id === 'D-1') return { p: pOut, q: pl.qout, text: fbar(pOut) };
         const s = us.find(x => x.u.id === id); if (s) return { p: s.p, pin: s.pin, q: s.q, text: fbar(s.p) };

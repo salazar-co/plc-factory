@@ -139,7 +139,7 @@
   // The whole system: sys and its geometry g (air.js), and for a ghost what is bad
   function build(scene, sys, g, ghost, bad) {
     const root = new THREE.Group(); root.name = ghost ? 'air-draft' : 'air';
-    const base = mats(), gm = ghost ? ghosts() : null, live = { comps: [], gauges: [], valves: [], hits: [], blocks: [] };
+    const base = mats(), gm = ghost ? ghosts() : null, live = { comps: [], gauges: [], valves: [], hits: [], blocks: [], discs: [] };
     const mfor = isBad => !ghost ? base : new Proxy(base, { get: () => isBad ? gm.bad : gm.ok });
     const isBad = (k, id) => !!(bad && bad[k] && bad[k][id]);
     const PADS = A.padsAt(), sb = A.stub(), pads = sys.pads;
@@ -156,6 +156,13 @@
       if (!ghost) {
         const px = pd.x + cm.panel[0], py = 0.1 + cm.panel[1], pz = pd.z + cm.panel[2];
         live.comps.push({ id, spin: cm.live.spin, axis: cm.live.axis, knob: cm.live.knob, light: cm.live.light, hit: scene.hit(root, ID, 'cm:' + id, 0.36, px, py, pz, id + ' Auto/Off switch') });
+        // (Step 6 Part 7b) its disconnect on the package's panel, under the switch (a lockout point), and the compressor to look at
+        const dy = py - 0.3, red = new THREE.MeshStandardMaterial({ color: 0xd42020, roughness: 0.5 });
+        root.add(at(box(0.16, 0.16, 0.05, m.dark || mats().dark || red), px, dy, pz - 0.01));
+        const handle = new THREE.Group(); at(handle, px, dy, pz + 0.03); handle.add(box(0.03, 0.12, 0.03, red)); root.add(handle);
+        const lock = new THREE.Group(); at(lock, px + 0.05, dy - 0.07, pz + 0.05); lock.add(box(0.05, 0.06, 0.025, red)); lock.add(at(box(0.06, 0.08, 0.004, new THREE.MeshBasicMaterial({ color: 0xffffff })), 0, -0.08, 0.015)); lock.visible = false; root.add(lock);
+        live.discs.push({ id, handle, lock, hit: scene.hit(root, ID, 'cd:' + id, 0.2, px, dy, pz + 0.04, id + ' disconnect') });
+        scene.hit(root, ID, 'ci:' + id, 0.5, pd.x, 0.1 + cm.top * 0.5, pd.z, 'Look at ' + id);
         scene.titleLabel(root, id + ' ' + d.name.toLowerCase(), d.spec + ': aim at its panel for Auto/Off', pd.x, top + 0.55, pd.z);
       }
     }
@@ -272,6 +279,13 @@
       c.hit.userData.name = `${c.id}: ${r.mode === 'off' ? 'switched OFF' : r.trip ? 'TRIPPED (it resets when it cools)' : on ? 'AUTO, making air' : idle ? 'AUTO, running unloaded' : 'AUTO, stopped: it starts on low pressure'}. Turn it to ${r.mode === 'auto' ? 'OFF' : 'AUTO'}`;
     }
     for (const gz of L.gauges) { const r = rt.read(gz.id), p = r ? Math.max(0, Math.min(10.5, r.p)) : 0; gz.needle.rotation.z = -(-135 + 27 * p) * Math.PI / 180; }
+    // (Part 7b) the compressors' disconnects (UCP-1 keeps the lockout points)
+    const UM = P.game && P.game.byId ? P.game.byId(P.UTIL ? P.UTIL.ID : 'u1') : null;
+    for (const d of L.discs || []) {
+      const LP = UM && UM.lotoPts && UM.lotoPts[d.id], off = !!(LP && LP.power === false);
+      d.handle.rotation.z = off ? -Math.PI / 2 : 0; d.lock.visible = !!(LP && LP.lock);
+      d.hit.userData.name = `${d.id} disconnect: ${LP && LP.lock ? 'OFF, locked by ' + (LP.who || 'you') : off ? 'OFF' : 'ON'}`;
+    }
     for (const v of L.valves) {
       const o = rt.valveOpen(v.id);
       v.handle.rotation.y = -(1 - o) * Math.PI / 2; // along the pipe is open, across it is shut
@@ -293,7 +307,16 @@
       if (g.scene && g.scene.sfx) g.scene.sfx('valve');
       return;
     }
+    // (Part 7b) its disconnect (a lockout point) and a look at it (on a shift: where you repair it)
+    const UM = g.byId ? g.byId(P.UTIL ? P.UTIL.ID : 'u1') : null, SU = P.shiftUI;
+    if (k === 'cd') { if (UM && SU) { SU.loto(UM, id); return; } g.toast(`${id}'s disconnect: a lockout point. Lock it out here before you open it up.`); return; }
+    if (k === 'ci') {
+      const PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];
+      if (SU && PT && PT['comp:' + id]) { SU.inspect(UM, 'comp:' + id); return; }
+      g.toast(`${id}: ${rt.summary()}.`); return;
+    }
     if (k === 'cm') {
+      if (UM && SU && SU.tryOut && SU.tryOut(UM, id)) return; // its disconnect is off: the try-out
       const md = rt.compMode(id); if (!md) return;
       g.toast(md === 'off' ? `${id} switched OFF. ${rt.pl.cs.length > 1 ? 'The other compressor has to carry the line now.' : 'Nothing makes air now: watch the receiver pressure fall.'}` : `${id} in AUTO: it starts and stops on its own pressure settings.`, md === 'off' ? 'warn' : 'ok');
     }

@@ -300,7 +300,7 @@
     for (const x of pl.ins) {
       const s = x.src, k = pt(x.addr);
       I[k] = s.k === 'filler' ? !!W.filler() : s.k === 'auto' ? W.hoa(s.id) === 'auto' : s.k === 'run' ? !!W.run(s.id)
-        : s.k === 'zso' ? W.pos(s.id) >= 0.98 : s.k === 'zsc' ? W.pos(s.id) <= 0.02
+        : s.k === 'zso' ? W.pos(s.id) >= 0.98 && !(W.flt && W.flt.zso && W.flt.zso[s.id]) : s.k === 'zsc' ? W.pos(s.id) <= 0.02
           : s.k === 'lsl' ? !W.tank(s.id).low : s.k === 'lsh' ? !W.tank(s.id).high : s.k === 'sw' ? !!W.sw(s.id)
             : s.k === 'crun' ? !!W.comp(s.id).run : s.k === 'cok' ? !!W.comp(s.id).ok : s.k === 'cpok' ? !!W.cp().ok : s.k === 'cprun' ? !!W.cp().run
               : s.k === 'reset' ? !!W.reset() : false;
@@ -644,17 +644,19 @@
       this.W = {
         filler: () => { const s = C.fillerSt(); return !!(s && s.lights && s.lights[0]); },
         hoa: id => { const r = C.pipe(); return r && r.hoa ? r.hoa[id] : 'off'; },
-        run: id => { const r = C.pipe(); return !!(r && r.st && r.st.run[id]); },
-        pos: id => C.pos[id] || 0,
+        // the starter's auxiliary contact follows the motor (Part 7b: a pump can slip on its shaft with its motor running)
+        run: id => { const r = C.pipe(); return !!(r && (r.motor && r.motor[id] !== undefined ? r.motor[id] : r.st && r.st.run[id])); },
+        pos: id => C.pos[id] || 0, flt: C.flt,
         tank: id => { const r = C.pipe(), x = r && r.read(id); return x ? { level: x.level, low: !!x.low, high: !!x.high } : { level: 0, low: true, high: false }; },
         sw: id => { const r = C.pipe(), x = r && r.read(id); return !!(x && x.on); },
-        comp: id => { const A = C.line && C.line.air, x = A && A.read(id); return x ? { run: ['load', 'unload', 'run'].includes(x.state), ok: !x.trip } : { run: false, ok: false }; },
+        comp: id => { const A = C.line && C.line.air, x = A && A.read(id); return x ? { run: ['load', 'unload', 'run'].includes(x.state), ok: !x.trip && !x.lock } : { run: false, ok: false }; },
         cp: () => { const S = C.line && C.line.sump, T = SUMP() && SUMP().TAGS; if (!S || !T) return { ok: false, run: false }; const pit = S.read(T.pit); return { ok: !(pit && pit.alarm), run: T.pumps.some(id => { const x = S.read(id); return !!(x && x.run); }) }; },
         reset: () => C.resetHeld,
         val: s => {
           if (s.k === 'ap') { const A = C.line && C.line.air, x = A && A.read(s.id); return x ? Math.max(0, x.p) : 0; }
           const r = C.pipe(), x = r && r.read(s.id); if (!x) return 0;
-          return s.k === 'lt' ? x.level * 100 : s.k === 'p' ? Math.max(0, x.p) : s.k === 'dp' ? x.p : s.k === 't' ? x.t : s.k === 'q' ? Math.abs(x.q) * 1000 : 0;
+          // (Part 7b) flt.tOff: a transmitter reading off (moisture in TT-101's head shunts its RTD: it reads low)
+          return s.k === 'lt' ? x.level * 100 : s.k === 'p' ? Math.max(0, x.p) : s.k === 'dp' ? x.p : s.k === 't' ? x.t + ((C.flt.tOff || {})[s.id] || 0) : s.k === 'q' ? Math.abs(x.q) * 1000 : 0;
         }
       };
     }
@@ -672,7 +674,8 @@
       // wire, the card off) and the spring shuts it (air to open)
       const tc = this.pl.tic;
       if (tc && rt.setTv) {
-        const sig = this.flt.tvWire ? 0 : Math.max(0, Math.min(100, (this.ao || [])[0] || 0)) / 100;
+        // (Part 7b) flt.tvAir: the positioner's air tube is split, so its signal can't move the valve: the spring shuts it
+        const sig = this.flt.tvWire || this.flt.tvAir ? 0 : Math.max(0, Math.min(100, (this.ao || [])[0] || 0)) / 100;
         if (this.tvPos === undefined) this.tvPos = (rt.ticStart ? rt.ticStart(tc.hx, TIC.sp) : rt.tv(tc.hx)) || 0;
         const k = dt / TIC.stroke; this.tvPos += Math.max(-k, Math.min(k, sig - this.tvPos));
         rt.setTv(tc.hx, this.tvPos);
@@ -686,6 +689,15 @@
       }
       const air = this.airP();
       rt.ctl = rt.ctl || { run: {} };
+      // (Part 7b) the lockout points of the pumps and the compressors: a disconnect off means that motor has no power
+      // (Part 7b) a transmitter drifting (flt.tTo): its error creeps toward the target, 0.04 °C a second
+      if (this.flt.tTo) for (const id in this.flt.tTo) { const o = this.flt.tOff || (this.flt.tOff = {}), now = o[id] || 0, to = this.flt.tTo[id]; o[id] = now + Math.sign(to - now) * Math.min(Math.abs(to - now), dt * 0.04); }
+      const LP = this.m && this.m.lotoPts, A = this.line && this.line.air;
+      if (LP) {
+        rt.ctl.off = rt.ctl.off || {};
+        for (const p of this.pl.pumps) if (!p.aodd) rt.ctl.off[p.id] = !!(LP[p.id] && LP[p.id].power === false);
+        if (A && A.lockout) for (const c of A.pl.cs) A.lockout(c.id, !!(LP[c.id] && LP[c.id].power === false));
+      }
       // the pumps' Auto circuits: CR-1xx's contact (or the diaphragm pump's air solenoid)
       for (const p of this.pl.pumps) rt.ctl.run[p.id] = p.aodd ? !!this.out[pt(p.air)] && air >= AODD_MIN : !!this.out[pt(p.start)];
       // the valves stroke toward where their solenoids send them (an air-operated one needs air to open); a valve in
@@ -902,6 +914,124 @@
     if (!c) return [T, 'Comes once your product piping is in service', 'warm'];
     return [T, PN.hasDraft(f, TYPE) ? 'Planned, not in service yet' : 'Not wired yet: the pump runs with the filler\'s green light, the valves sit on their manual overrides', 'warm'];
   }
+  // ---------- (Step 6 Part 7b) Breakdowns in your utilities, on a shift ----------
+  // UCP-1 is the call's cell: its HMI is where the alarms show. The pumps and the compressors have lockout points of their
+  // own (m.lotoPts, their disconnects: a pump's 480 V comes from MSB-1 through its own starter, so UCP-1's disconnect does
+  // not make it safe); the valves' switch tops and UCP-1's 24 V side lock out at UCP-1.
+  const V = b => (b ? '24 V (on)' : '0 V (off)');
+  const pumpDef = (m, id) => { const rt = m.sim.pipe(), e = rt && rt.sys.eq.find(o => o.id === id); return e && PIPE() ? PIPE().PUMPS[e.model] : null; };
+  const lotoPt = (m, id) => (m.lotoPts || (m.lotoPts = {}))[id] || (m.lotoPts[id] = { power: true, lock: false, tried: false });
+  const lockedOut = (m, id) => { const L = m.lotoPts && m.lotoPts[id]; return !!(L && L.lock && L.power === false); };
+  const fla = d => Math.max(1, d.kw * 1000 / (1.732 * 460 * 0.8 * 0.85)); // a motor's full-load amps at 460 V, near enough
+  // the pumps a breakdown can turn loose: on UCP-1 (not air-operated), not a submersible (its motor is sealed on it)
+  const slipPumps = (m, pl) => pl.pumps.filter(p => !p.aodd && p.start && (pumpDef(m, p.id) || {}).wet !== true);
+  function faults(m) {
+    const pl = m.util, out = []; if (!pl) return out;
+    const A = m.line && m.line.air, tic = pl.tic;
+    for (const p of slipPumps(m, pl)) {
+      const d = pumpDef(m, p.id), cf = d && d.fam === 'cf', dry = p.dryT ? p.dry : null;
+      out.push({ id: `${ID}-${cf ? 'impeller' : 'coupling'}-${p.id}`, print: p.run, cell: ID, level: 2, loto: p.id,
+        title: cf ? `${p.id}'s impeller loose on its shaft` : `${p.id}'s coupling insert torn up`,
+        call: dry ? `The filler stopped: no drink. UCP-1's screen has an alarm on ${p.id}.` : `The filler is waiting for drink, and ${p.id} sounds like it is running.`,
+        hint: `${p.tag}_RUN is on: the starter runs the motor. But ${dry ? `${dry.by} saw no ${dry.how === 'q' ? 'flow' : 'pressure'}, so UCP-1 tripped it on dry run 5 s later` : 'no drink reaches the filler'}: something between the motor and the drink isn't turning. Lock ${p.id} out at its starter's disconnect (not at UCP-1: the pump's 480 V comes from MSB-1 through its own starter), try it in HAND, open it up${cf ? ' and check the impeller on the shaft' : ' and look at the coupling'}.`,
+        fix: { part: 'pump:' + p.id, action: cf ? 'impeller' : 'coupling' },
+        repairNote: cf ? `The impeller is back on its key, its nut torqued and locked.` : 'A new coupling insert, the guard back on.',
+        after: `turn ${p.id}'s disconnect back ON, then RESET on UCP-1's HMI (the trips latch) and start the line if it stopped`,
+        inject(m) { const rt = m.sim.pipe(); if (rt) rt.flt.slip[p.id] = true; }, repair(m) { const rt = m.sim.pipe(); if (rt) delete rt.flt.slip[p.id]; } });
+    }
+    if (A && A.pl) for (const c of A.pl.cs) {
+      const mon = pl.comps.find(x => x.id === c.id), one = A.pl.cs.length === 1;
+      out.push({ id: `${ID}-cooler-${c.id}`, print: mon ? mon.ok : undefined, cell: ID, level: 2, loto: c.id,
+        title: `${c.id}'s cooler packed with dust`,
+        call: one ? `${mon ? `UCP-1's screen shows a ${c.id} fault` : `${c.id} has stopped`}, and the plant air is falling. Under about 4 bar the machines stop.` : `${mon ? `UCP-1's screen shows a ${c.id} fault` : `${c.id} has stopped`}. The other compressor is carrying the line, with nothing spare.`,
+        ready(m) { const x = m.line.air.read(c.id); return !!(x && x.trip); },
+        hint: `${c.id}'s controller shut it down on high discharge temperature. The oil carries the compressor's heat to its cooler, and a cooler that can't breathe can't get rid of it. Read its display, lock it out at its disconnect, open it up and look at the cooler. After the fix its switch goes OFF and back to AUTO to reset the controller.`,
+        fix: { part: 'comp:' + c.id, action: 'cooler' }, repairNote: 'The cooler is blown out from the inside with low-pressure air: the fins are clean.',
+        after: `turn ${c.id}'s disconnect back ON, its switch OFF and back to AUTO to reset its controller${one ? ', then start the line from the central HMI' : ''}`,
+        inject(m) { const x = m.line.air.pl.cs.find(o => o.id === c.id); if (x) { x.hot = true; x.heat = Math.max(x.heat || 0, 110); } },
+        repair(m) { const x = m.line.air.pl.cs.find(o => o.id === c.id); if (x) { x.hot = false; x.heat = 0; } } });
+    }
+    if (tic) {
+      out.push({ id: ID + '-ttwet', print: tic.pv, cell: ID, level: 3, noLockout: true,
+        title: `${tic.tt} reading low: moisture in its head`,
+        call: `QA: bottles are foaming over at the filler and coming out short. UCP-1's screen shows the drink at ${f1(TIC.sp)} °C, right on its setpoint, and no alarm.`,
+        hint: `Don't trust one reading: put a reference thermometer in the drink at the filler. If it disagrees with ${tic.tt}, the transmitter is wrong, and ${tic.name} holds the wrong temperature as well as it can. Water in an RTD's head shunts it, so it reads low. Dry it, then calibrate it against the reference.`,
+        fix: { part: 'tt:' + tic.tt, action: 'cal', alt: ['replace'] }, repairNote: `${tic.tt}'s head is dry, a new gasket on its cover, and it reads what the reference reads.`,
+        after: `then watch ${tic.name} bring the drink back to ${f1(TIC.sp)} °C`,
+        // the call comes once QA sees it: the bottles foam
+        ready(m) { const rt = m.sim.pipe(); return !!(rt && rt.drinkT() > 7.5); },
+        inject(m) { (m.sim.flt.tTo = m.sim.flt.tTo || {})[tic.tt] = -5; }, repair(m) { if (m.sim.flt.tTo) delete m.sim.flt.tTo[tic.tt]; if (m.sim.flt.tOff) delete m.sim.flt.tOff[tic.tt]; } });
+      out.push({ id: ID + '-tvair', print: tic.cv, cell: ID, level: 2, noLockout: true,
+        title: `${tic.tv}'s air tube split`,
+        call: `The drink at the filler is warming up and the bottles are starting to foam. On UCP-1's screen ${tic.name} keeps opening ${tic.tv}.`,
+        hint: `${tic.name}'s output climbs toward 100%, but ${tic.tv} stays shut. Its positioner gets the 4-20 mA, but it can't move the valve without air: air to open, the spring shuts it. Listen at the positioner.`,
+        fix: { part: 'tv:' + tic.hx, action: 'tube' }, repairNote: `A new air tube to ${tic.tv}'s positioner, pushed fully into its fittings.`,
+        after: `then watch ${tic.name} bring the drink back to ${f1(TIC.sp)} °C`,
+        ready(m) { const rt = m.sim.pipe(); return !!(rt && rt.drinkT() > 7); },
+        inject(m) { m.sim.flt.tvAir = true; }, repair(m) { m.sim.flt.tvAir = false; } });
+    }
+    for (const v of pl.xvs.slice(0, 2)) {
+      if (!v.zso) continue;
+      out.push({ id: `${ID}-zso-${v.id}`, print: v.zso, cell: ID, level: 2,
+        title: `${v.id}'s open sensor slipped on its shaft`,
+        call: `The filler stopped: no drink. UCP-1's screen has a valve fault.`,
+        hint: `${v.tag}_ZSO never came on although the valve opened, so after 5 s UCP-1 called a valve fault, shut the valves and holds the pump off. Look at the valve and its switch top: does the open sensor's LED agree with the valve? Lock out UCP-1 to work on it.`,
+        fix: { part: 'xv:' + v.id, action: 'adjust' }, repairNote: `The open sensor's cam is set on the shaft again and its screw tightened: the LED comes on as the valve reaches open.`,
+        after: 'then RESET on UCP-1\'s HMI and start the line if it stopped',
+        inject(m) { (m.sim.flt.zso = m.sim.flt.zso || {})[v.id] = true; }, repair(m) { if (m.sim.flt.zso) delete m.sim.flt.zso[v.id]; } });
+    }
+    return out;
+  }
+  // The parts you inspect on a shift (faults.js PARTS[UCP-1]): look, measure, and what you can do to each
+  function parts(m) {
+    const pl = m.util, out = {}; if (!pl) return out;
+    const A = m.line && m.line.air, tic = pl.tic, ptOf = id => { const rt = m.sim.pipe(), x = rt && rt.read(id); return x && Number.isFinite(x.p) ? Math.max(0, x.p) : NaN; };
+    for (const p of slipPumps(m, pl)) {
+      const d = pumpDef(m, p.id) || { kw: 1.5, name: 'pump' }, cf = d.fam === 'cf', by = p.dry && p.dry.by;
+      out['pump:' + p.id] = { name: `${p.id} ${d.name.replace(/ [A-Z]+-\d+$/, '').toLowerCase()}`,
+        actions: [[cf ? 'impeller' : 'coupling', cf ? 'Refit the impeller and torque its nut' : 'Replace the coupling insert'], ['seal', 'Replace the mechanical seal'], ['motor', 'Replace the motor']],
+        look: () => {
+          const rt = m.sim.pipe(), r = rt && rt.read(p.id), slip = !!(rt && rt.flt.slip[p.id]), mot = !!(r && r.motor);
+          if (lockedOut(m, p.id)) return slip ? (cf ? 'Locked out, the casing cover off: the impeller turns by hand on the shaft. Its nut has backed off and the key is worn bright.' : 'Locked out, the coupling guard off: the coupling\'s rubber insert is torn to shreds. The motor\'s half turns, the pump\'s half doesn\'t.')
+            : 'Locked out and opened up: the impeller is tight on its shaft, the seal is dry, the coupling is good.';
+          const run = mot ? (slip ? `The motor hums and its fan turns at full speed, but the pump is quiet and its casing is cold${by ? `; ${by} reads ${f1(ptOf(by))} bar` : ''}.` : `Motor and pump run smoothly${by ? `; ${by} reads ${f1(ptOf(by))} bar` : ''}.`)
+            : `It is stopped${r && r.tripped ? ' (tripped)' : ''}.`;
+          return run + ` To open it up, lock it out at its starter's disconnect, beside its Hand-Off-Auto switch.`;
+        },
+        meter: () => {
+          const rt = m.sim.pipe(), r = rt && rt.read(p.id), slip = !!(rt && rt.flt.slip[p.id]), mot = !!(r && r.motor), a = fla(d);
+          return [['Motor current (clamp meter)', mot ? `${f1(a * (slip ? 0.33 : 0.82))} A (full load ${f1(a)} A)` : '0.0 A'], [`${p.tag}_RUN (the starter's auxiliary contact)`, V(mot)]].concat(by ? [[by, `${f1(ptOf(by))} bar`]] : []);
+        } };
+    }
+    if (A && A.pl) for (const c of A.pl.cs) {
+      out['comp:' + c.id] = { name: `${c.id} ${c.d.name.replace(/ [A-Z]+-\d+$/, '').toLowerCase()}`,
+        actions: [['cooler', 'Blow out the cooler'], ['filter', 'Change the air intake filter'], ['sep', 'Change the oil separator']],
+        look: () => {
+          const x = A.read(c.id), T = Math.round(A.tDis(c.id));
+          const disp = x.lock ? 'Its display is dark: locked out.' : x.trip ? (x.latch ? `Its display: SHUTDOWN, HIGH DISCHARGE TEMP, ${T} °C.` : 'Its display: THERMAL TRIP. It resets itself once it cools.') : `Its display: ${x.state === 'load' || x.state === 'run' ? 'LOADED' : x.state === 'unload' ? 'UNLOADED' : 'STANDBY'}, discharge ${T} °C, ${f1(x.p)} bar.`;
+          if (lockedOut(m, c.id)) return disp + (x.hot ? ' With its side panel off: the cooler\'s fins are packed solid with dust and lint. No air gets through them.' : ' With its side panel off: the cooler is clean, the intake filter and the separator look fine.');
+          return disp + (x.hot ? ' The air blowing out of its cooler is weak and hot.' : '') + ' To open it up, lock it out at its disconnect.';
+        },
+        meter: () => { const x = A.read(c.id); return [['Discharge temperature (its display)', x.lock ? '--' : `${Math.round(A.tDis(c.id))} °C`], ['Receiver R-1', `${f1(x.p)} bar`]].concat(pl.comps.some(q => q.id === c.id) ? [[`${tagOf(c.id)}_FLT to UCP-1`, V(!x.trip && !x.lock)]] : []); } };
+    }
+    if (tic) {
+      const ref = () => { const rt = m.sim.pipe(); return rt ? rt.drinkT() : NaN; }, rd = () => { const rt = m.sim.pipe(), x = rt && rt.read(tic.tt); return x ? x.t + ((m.sim.flt.tOff || {})[tic.tt] || 0) : NaN; };
+      const rg = (pl.ai.find(x => x.dev === tic.tt) || {}).range || [0, 50], mA = t => 4 + 16 * Math.max(0, Math.min(1, (t - rg[0]) / (rg[1] - rg[0])));
+      out['tt:' + tic.tt] = { name: `${tic.tt} temperature transmitter`, actions: [['cal', 'Dry its head and calibrate it against the reference'], ['replace', 'Replace the transmitter']],
+        look: () => `${tic.tt}'s head display reads ${f1(rd())} °C. Your reference thermometer in the drink at the filler reads ${f1(ref())} °C.` + ((m.sim.flt.tOff || {})[tic.tt] ? ' Under its head cover: drops of water on the terminal block, and the cover\'s gasket is cracked.' : ''),
+        meter: () => [[`${tic.tt} loop current`, `${mA(rd()).toFixed(2)} mA`], [`${tic.tt} reads`, `${f1(rd())} °C`], ['Reference thermometer at the filler', `${f1(ref())} °C`]] };
+      out['tv:' + tic.hx] = { name: `${tic.tv} ice-water valve and its positioner`, actions: [['tube', 'Replace the split air tube'], ['positioner', 'Replace the positioner'], ['cal', 'Stroke and calibrate the positioner']],
+        look: () => { const cv = Math.max(0, Math.min(100, (m.sim.ao || [])[0] || 0)), pos = Math.round((m.sim.tvPos || 0) * 100); return m.sim.flt.tvAir ? `A hiss at the positioner: its air tube is split at the push-in fitting. The valve is ${pos}% open while ${tic.name} asks for ${Math.round(cv)}%.` : `The valve follows its signal: ${tic.name} asks for ${Math.round(cv)}%, it is ${pos}% open.`; },
+        meter: () => { const cv = Math.max(0, Math.min(100, (m.sim.ao || [])[0] || 0)); return [['Signal from UCP-1', `${(4 + cv * 0.16).toFixed(2)} mA`], ['Air to the actuator', m.sim.flt.tvAir ? '0.3 bar' : `${f1(Math.min(4, 0.4 + (m.sim.tvPos || 0) * 3.6))} bar`], ['Valve position', `${Math.round((m.sim.tvPos || 0) * 100)}%`]]; } };
+    }
+    for (const v of pl.xvs.slice(0, 2)) {
+      out['xv:' + v.id] = { name: `${v.id} valve and its switch top`, actions: [['adjust', 'Re-set the open sensor\'s cam'], ['sol', 'Replace the pilot solenoid'], ['act', 'Replace the actuator']],
+        look: () => { const pos = m.sim.pos[v.id] || 0, slip = !!(m.sim.flt.zso && m.sim.flt.zso[v.id]); return `The valve's indicator says ${pos >= 0.98 ? 'open' : pos <= 0.02 ? 'shut' : 'moving'}.` + (slip && pos >= 0.98 ? ' The open sensor\'s LED is off: its cam has slipped round on the shaft.' : ` Its ${pos >= 0.98 ? 'open' : 'closed'} sensor's LED is ${pos >= 0.98 || pos <= 0.02 ? 'on' : 'off'}.`); },
+        meter: () => { const I = readIns(pl, m.sim.W); return [[`${v.tag}_SOL (pilot solenoid)`, V(!!m.sim.out[pt(v.sol)])], [`${v.tag}_ZSO`, V(I[pt(v.zso)])], [`${v.tag}_ZSC`, V(I[pt(v.zsc)])]]; } };
+    }
+    return out;
+  }
+
   // The price list's extra lines for UCP-1 (panel.js bom)
   function bomLines(pl) {
     const n = pl ? pl.pumps.filter(p => !p.aodd).length : 0, out = [];
@@ -913,7 +1043,7 @@
   const UTIL = { ID, TYPE, NAME, SHORT, SPOT, STROKE, AIR_OPEN, TMR, AL, RANGE, N_IN, RESET_PT, LP,
     ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO,
     starterRungs, LCHK, loopCheck, ownCommission, OWN_WO, ownWO, ticStarter, ticWO, startProg, ofNew,
-    wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines };
+    wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines, faults, parts, lotoPt, lockedOut };
   if (root.PLCF) root.PLCF.UTIL = UTIL;
   if (typeof module !== 'undefined' && module.exports) module.exports = { UTIL };
 })(typeof window !== 'undefined' ? window : globalThis);

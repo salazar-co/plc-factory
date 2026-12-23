@@ -144,7 +144,15 @@
     const face = new THREE.Mesh(new THREE.PlaneGeometry(0.13, 0.17), new THREE.MeshBasicMaterial({ map: HFACE || (HFACE = hoaFace()) })); st.add(at(face, 0, hp[1], 0.041));
     const knob = new THREE.Group(); at(knob, 0, hp[1] + 0.015, 0.045); knob.add(at(box(0.016, 0.05, 0.02, m.black), 0, 0, 0.01)); knob.add(at(cyl(0.022, 0.022, 0.012, m.black, 14), 0, 0, 0.004)); knob.children[1].rotation.x = Math.PI / 2; st.add(knob);
     const light = new THREE.Mesh(new THREE.SphereGeometry(0.012, 10, 8), new THREE.MeshBasicMaterial({ color: 0x1f3a26 })); st.add(at(light, 0, hp[1] - 0.06, 0.045));
-    return { g, knob, light, spin };
+    // (Step 6 Part 7b) its starter's lockable disconnect on the same post, under the switch (not on an air-operated pump)
+    let disc = null;
+    if (d.fam !== 'aodd' && !m.__ghost) {
+      const dy = hp[1] - 0.3; st.add(at(box(0.15, 0.2, 0.1, m.dull), 0, dy, 0.01));
+      const handle = new THREE.Group(); at(handle, 0, dy, 0.065); handle.add(at(box(0.03, 0.13, 0.03, new THREE.MeshStandardMaterial({ color: 0xd42020, roughness: 0.5 })), 0, 0, 0)); st.add(handle);
+      const lock = new THREE.Group(); at(lock, 0.05, dy - 0.07, 0.08); lock.add(box(0.05, 0.06, 0.025, new THREE.MeshStandardMaterial({ color: 0xd42020 }))); lock.add(at(box(0.06, 0.08, 0.004, new THREE.MeshBasicMaterial({ color: 0xffffff })), 0, -0.08, 0.015)); lock.visible = false; st.add(lock);
+      disc = { handle, lock };
+    }
+    return { g, knob, light, spin, disc };
   }
   // a plate heat exchanger; local frame: the fixed plate with all four connections at -x, the plate pack, the pressure
   // plate and the support column toward +x; the drink's connections at -z, the ice water's at +z (it goes in at the
@@ -260,7 +268,7 @@
   // The whole system: sys and its geometry g (piping.js), the live runtime (or null), and for a ghost what is bad
   function build(scene, sys, g, rt, ghost, bad) {
     const root = new THREE.Group(); root.name = ghost ? 'pipe-draft' : 'pipes';
-    const base = mats(), gm = ghost ? ghosts() : null, live = { gauges: [], valves: [], hoas: [], tanks: [], pumps: [], hits: [], tvs: [], temps: [] };
+    const base = mats(), gm = ghost ? ghosts() : null, live = { gauges: [], valves: [], hoas: [], tanks: [], pumps: [], hits: [], tvs: [], temps: [], discs: [] };
     const mfor = isBad => !ghost ? base : new Proxy(base, { get: (o, k) => k === '__ghost' ? true : isBad ? gm.bad : gm.ok });
     const isBad = (k, id) => !!(bad && bad[k] && bad[k][id]);
     for (const e of sys.eq) {
@@ -277,6 +285,12 @@
         if (!ghost) {
           const hp = PI.local(e, PI.HOA_AT), lb = PI.local(e, [0, 1.25, 0]);
           live.hoas.push({ id: e.id, knob: pm.knob, light: pm.light, hit: scene.hit(root, ID, 'hoa:' + e.id, 0.26, hp[0], hp[1], hp[2], e.id + ' Hand-Off-Auto switch') });
+          // (Part 7b) its starter's disconnect (a lockout point), and the pump itself to look at on a shift
+          if (pm.disc) {
+            const dp = PI.local(e, [PI.HOA_AT[0], PI.HOA_AT[1] - 0.3, PI.HOA_AT[2] + 0.06]), cp = PI.local(e, [-0.25, 0.4, 0]);
+            live.discs.push({ id: e.id, handle: pm.disc.handle, lock: pm.disc.lock, hit: scene.hit(root, ID, 'pd:' + e.id, 0.2, dp[0], dp[1], dp[2], e.id + ' starter disconnect') });
+            scene.hit(root, ID, 'pi:' + e.id, 0.45, cp[0], cp[1], cp[2], 'Look at ' + e.id);
+          }
           live.pumps.push({ id: e.id, spin: pm.spin });
           scene.titleLabel(root, e.id + ' ' + PI.PUMP_KINDS[PI.PUMPS[e.model].kind].toLowerCase() + ' pump', PI.PUMPS[e.model].name.split(' ').pop() + ', ' + PI.PUMPS[e.model].spec, lb[0], lb[1], lb[2]);
         }
@@ -285,6 +299,8 @@
         if (!ghost) {
           const tvp = PI.local(e, PI.tvAt(d)), lb = PI.local(e, [0, 1.7, 0]);
           live.tvs.push({ id: e.id, tag: 'TV-' + num, ptr: hm.ptr, hit: scene.hit(root, ID, 'tv:' + e.id, 0.3, tvp[0], tvp[1], tvp[2], 'TV-' + num + ' ice-water valve') });
+          // (Part 7b) its positioner, to look at on a shift
+          scene.hit(root, ID, 'vi:' + e.id, 0.18, tvp[0], tvp[1] + 0.2, tvp[2], 'Look at TV-' + num + "'s positioner");
           scene.titleLabel(root, e.id + ' plate heat exchanger', d.name.split(' ').pop() + ', ' + d.spec + ': ice water cools the drink', lb[0], lb[1], lb[2]);
           scene.label(root, 'TV-' + num + ' ice-water valve', 'aim at it and press E to open it 10% more', tvp[0], tvp[1] + 0.34, tvp[2]);
           // the ice-water mains, overhead from the top of the two risers to the nearest wall (from the chiller plant)
@@ -329,7 +345,7 @@
         const name = p.id + ' ' + p.def.name.replace(/ \(.*\)$/, '').toLowerCase();
         scene.label(root, name, p.def.reads === 'p' ? 'reads the pressure here' : p.def.reads === 't' ? 'reads the drink\'s temperature here' : p.def.hand ? 'a hand valve: aim at it and press E' : '', p.pos[0], p.pos[1] + 0.3, p.pos[2]);
         if (mesh.live.needles) live.gauges.push({ id: p.id, needles: mesh.live.needles });
-        if (mesh.live.disp) live.temps.push({ id: p.id, disp: mesh.live.disp, last: '' });
+        if (mesh.live.disp) { live.temps.push({ id: p.id, disp: mesh.live.disp, last: '' }); scene.hit(root, ID, 'ti:' + p.id, 0.22, p.pos[0], p.pos[1] + 0.12, p.pos[2], 'Look at ' + p.id); } // (Part 7b) on a shift
         if (p.def.hand) live.valves.push({ id: p.id, handle: mesh.live.handle, turns: mesh.live.turns, name, hit: scene.hit(root, ID, 'pv:' + p.id, 0.3, p.pos[0], p.pos[1] + 0.05, p.pos[2], name) });
       }
     }
@@ -400,13 +416,20 @@
       else v.handle.rotation.y = -(1 - o) * Math.PI / 2;  // a lever: along the pipe is open, across it is shut
       v.hit.userData.name = `${v.name}: ${o > 0.999 ? 'open' : o <= 0.001 ? 'shut' : Math.round(o * 100) + '% open'}. ${o > 0.001 ? 'Shut it' : 'Open it'}`;
     }
+    // (Part 7b) the starters' disconnects: their handle and your lock (UCP-1 keeps the lockout points)
+    const UM = P.game && P.game.byId ? P.game.byId(P.UTIL ? P.UTIL.ID : 'u1') : null;
+    for (const d of L.discs || []) {
+      const LP = UM && UM.lotoPts && UM.lotoPts[d.id], off = !!(LP && LP.power === false);
+      d.handle.rotation.z = off ? -Math.PI / 2 : 0; d.lock.visible = !!(LP && LP.lock);
+      d.hit.userData.name = `${d.id} starter disconnect: ${LP && LP.lock ? 'OFF, locked by ' + (LP.who || 'you') : off ? 'OFF' : 'ON'}`;
+    }
     for (const h of L.hoas) {
-      const md = rt.hoa[h.id], trip = rt.tripped[h.id], run = !!rt.st.run[h.id];
+      const md = rt.hoa[h.id], trip = rt.tripped[h.id], run = !!(rt.motor && rt.motor[h.id] !== undefined ? rt.motor[h.id] : rt.st.run[h.id]);
       h.knob.rotation.z = md === 'hand' ? 0.7 : md === 'auto' ? -0.7 : 0;
       h.light.material.color.setHex(trip ? 0xffa000 : run ? 0x33ff77 : 0x1f3a26);
       h.hit.userData.name = `${h.id} Hand-Off-Auto: ${md.toUpperCase()}${trip ? ', TRIPPED' : run ? ', running' : ', stopped'}. Turn it to ${md === 'auto' ? 'OFF' : md === 'off' ? 'HAND' : 'AUTO'}${trip ? ' (resets the trip)' : ''}`;
     }
-    for (const p of L.pumps) if (rt.st.run[p.id]) p.spin.rotation.x += dt * 40;
+    for (const p of L.pumps) if (rt.motor && rt.motor[p.id] !== undefined ? rt.motor[p.id] : rt.st.run[p.id]) p.spin.rotation.x += dt * 40;
     // (Part 3c) the temperature displays, and each ice-water valve's pointer and what it says when you aim at it
     for (const t of L.temps || []) { const r = rt.read(t.id), txt = r && Number.isFinite(r.t) ? r.t.toFixed(1) + '°C' : '--'; if (txt !== t.last) { t.last = txt; t.disp.draw(txt); } }
     for (const v of L.tvs || []) {
@@ -427,7 +450,19 @@
       if (g.scene && g.scene.sfx) g.scene.sfx('valve');
       return l;
     }
+    // (Part 7b) the lockout point, and a look at a pump, a transmitter or a positioner (on a shift: where you repair it)
+    const UM = g.byId ? g.byId(P.UTIL ? P.UTIL.ID : 'u1') : null, SU = P.shiftUI;
+    if (k === 'pd') {
+      if (UM && SU) { SU.loto(UM, id); return; }
+      g.toast(`${id}'s starter disconnect: a lockout point. Lock it out here before you work on ${id}: its 480 V comes from MSB-1 through this starter.`); return;
+    }
+    if (k === 'pi' || k === 'ti' || k === 'vi') {
+      const part = { pi: 'pump:', ti: 'tt:', vi: 'tv:' }[k] + id, PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];
+      if (SU && PT && PT[part]) { SU.inspect(UM, part); return; }
+      g.toast(k === 'pi' ? `${id}: ${rt.summary()}.` : k === 'ti' ? `${id}: ${(rt.read(id) || {}).text || '--'}.` : `TV-${id.slice(2)}: ${Math.round((rt.tv(id) || 0) * 100)}% open.`); return;
+    }
     if (k === 'hoa') {
+      if (UM && SU && SU.tryOut && SU.tryOut(UM, id)) return; // its disconnect is off: the try-out
       const was = rt.tripped[id], md = rt.cycleHOA(id); if (!md) return;
       g.toast(`${id} switched to ${md.toUpperCase()}${was ? ' (trip reset)' : ''}: ${md === 'auto' ? 'it runs while the filler runs' : md === 'hand' ? 'it runs now, filler or not' : 'it is stopped'}.`, md === 'off' ? 'warn' : 'ok');
       return;

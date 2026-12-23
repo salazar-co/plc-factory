@@ -28,9 +28,12 @@
     drop(lpx, LP1.y + LP1.h / 2, y); run(lpx, ux); drop(ux, 1.9, y);
     this.titleLabel(g, 'UCP-1 utilities control panel', `${pl.ins.length} inputs, ${pl.outs.length} output${pl.outs.length === 1 ? '' : 's'}, ${pl.ai.length} analog`, 0, 2.5, 0);
     const starts = pl.pumps.filter(p => !p.aodd).map(p => +String(p.start).split('/')[1]);
+    // (Step 6 Part 7b) UCP-1's main disconnect, a lockout point for its 24 V side and the valves, right of the panel
+    if (!m.loto) m.loto = { power: true };
+    const lg = this.lotoGear(g, m, 0.88, 0.5, false);
     return {
       m, g, at: new THREE.Vector3(SP.cx + 0.6, 0, CAB_Z + 0.9),
-      update: (dt, t) => { const o = plc.out(); this.panelLeds(cab, plc, t, starts.some(k => o[k])); }
+      update: (dt, t) => { const o = plc.out(); this.panelLeds(cab, plc, t, starts.some(k => o[k])); if (lg && lg.update) lg.update(); }
     };
   };
 

@@ -1284,6 +1284,30 @@ average-fill rules) on the HMI.
 
 Tests: run-all group `shift7a` (`plc-factory-tests/shift7a-checks.js`) and the browser part `shift7a`.
 
+### Breakdowns in your utilities (Part 7b)
+
+- UCP-1 (`u1`, kind `utility`) is a call cell on a shift in your factory: `UTIL.faults(m)` adds its breakdowns to the
+  pool, and its 24 V wiring faults (`WR.circuitFaults`) join like any machine's. Its counters are the line's
+  (`PACK.counters`), so its call closes once the line makes good cases again. `UTIL.parts(m)` is `faults.PARTS.u1`
+  (factory.js sets it when UCP-1 attaches): `pump:<id>`, `comp:<id>`, `tt:<TT>`, `tv:<HX>`, `xv:<id>`.
+- Lockout points: `m.lotoPts[<pump or compressor id>] = { power, lock, who, tried }` (`UTIL.lotoPt`). A breakdown with
+  `loto` locks out there, not at `m.loto`; `noLockout` needs none. `Cell.step` passes them on: `rt.ctl.off[id]` (piping:
+  the pump's motor can't run, in Hand or Auto) and `air.lockout(id, on)` (the compressor doesn't run; UCP-1 sees its
+  fault contact open). shift.js: `work(m, pt)`, the loto panel `{ kind: 'loto', m, pt }`, `shiftUI.loto(m, pt)` and
+  `shiftUI.tryOut(m, pt)` (the pump's Hand-Off-Auto or the compressor's switch with the disconnect off). The pipe hall
+  draws each starter's disconnect under its switch (`pd:<id>`) and the spots `pi:` (pump), `ti:` (temperature
+  transmitter), `vi:` (TV positioner); the compressor room `cd:` and `ci:`; utilhall.js gives UCP-1 a main disconnect.
+- Hooks: piping runtime `rt.flt.slip[id]` (the motor turns, the pump doesn't: `rt.motor[id]` on, `st.run[id]` off; the
+  starter's aux contact follows the motor); air plant `c.hot` (heat +1/s while making air, a latched shutdown `c.latch`
+  at 120, reset by its switch Off then Auto), `c.lock`, `rt.tDis(id)`; UCP-1 `flt.tTo[tt]` (a transmitter's error
+  creeps to it at 0.04 °C/s, `flt.tOff` is where it is now), `flt.tvAir` (the positioner has signal but no air),
+  `flt.zso[id]` (the open sensor stays off).
+- A breakdown can have `ready(m)`: its call is announced once that is true (the drink warm, the compressor down), at the
+  latest 240 s after it broke; `after` is what the tech does after the repair (the repair toast).
+
+Tests: run-all group `utils7b` (`plc-factory-tests/utils7b-checks.js`; `yours.js` takes `opts.piping(s)` to add an
+air-operated valve) and the browser part `shift7a`, which also runs `shift7b`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

@@ -2,6 +2,7 @@
 // PLC Factory tests: a factory with everything yours and in service, built through each module's own API in the order
 // the job board asks for it (builds, piping, air, sump, panels, power, safety, network, links, programs). The 6c checks
 // use it for the acceptance run and production. opts.net: every handshake over EtherNet/IP instead of on cables.
+// opts.piping / opts.air / opts.sump: a function that changes that system's suggestion before it is tested.
 // Returns the problems it met (an empty list when everything went in).
 module.exports = function yours(P, f, opts) {
   const F = P.FACTORY, MK = P.MK, PN = P.PANEL, W = P.PWR, S = P.SAFE, N = P.NET, LK = P.LINK, R = P.PROGS, o = opts || {}, out = [];
@@ -9,7 +10,7 @@ module.exports = function yours(P, f, opts) {
   for (const t of types) { MK.setDraft(f, t, MK.makerBuild(t)); MK.saveTest(f, t, MK.commission(MK.draft(f, t), f, {})); const e = MK.install(f, t); if (e) out.push(`build ${t}: ${e}`); }
   for (const [k, M] of [['piping', P.PIPE], ['air', P.AIR], ['sump', P.SUMP]]) {
     if (!M) continue;
-    const c = M.ctxOf(f), s = M.suggest(c), r = M.commission(s, c); M.setDraft(f, s); M.saveTest(f, r); const e = M.install(f, c); if (e !== true && e) out.push(`${k}: ${e}`);
+    const c = M.ctxOf(f), s = M.suggest(c); if (o[k]) o[k](s, c); const r = M.commission(s, c); M.setDraft(f, s); M.saveTest(f, r); const e = M.install(f, c); if (e !== true && e) out.push(`${k}: ${e}`);
   }
   for (const t of types.concat(P.UTIL ? [P.UTIL.TYPE] : [])) {
     const s = PN.suggest(f, t), r = PN.commission(f, t, s); PN.setDraft(f, t, s); PN.saveTest(f, t, r); const e = PN.install(f, t); if (e) out.push(`panel ${t}: ${e}`);

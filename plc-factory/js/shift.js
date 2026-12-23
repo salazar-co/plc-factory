@@ -15,9 +15,17 @@
   // Plant levels bring their own breakdowns and their own idea of "running again"
   const MOD = G.MOD || null, PACKED = !!MOD;
   // (Step 6 Part 7a) your factory: the breakdowns of the machines you built (BOTTLE.factoryFaults)
-  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES) : PACKED ? MOD.FAULTS : F.FAULTS;
-  const CNT = m => m.kind === 'station' ? MOD.counters(m) : F.counters(m);
-  const RUNOK = (m, b) => m.kind === 'station' ? MOD.runningOK(m, b) : F.runningOK(m, b);
+  // (Part 7b) and of your utilities, on UCP-1 (its call is about the whole line: it runs again when the line makes good cases)
+  const UT = P.UTIL, UF = G.PLANT === 'factory' && UT && UT.faults ? G.MACHINES.filter(m => m.kind === 'utility').flatMap(m => UT.faults(m)) : [];
+  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES).concat(UF) : PACKED ? MOD.FAULTS : F.FAULTS;
+  const LINEWIDE = m => m.kind === 'station' || m.kind === 'utility';
+  const CNT = m => LINEWIDE(m) ? MOD.counters(m) : F.counters(m);
+  const RUNOK = (m, b) => LINEWIDE(m) ? MOD.runningOK(m, b) : F.runningOK(m, b);
+  // (Part 7b) a lockout point of its own (a pump's starter disconnect, a compressor's), or the machine's main disconnect
+  const lotoOf = (m, pt) => (pt && UT && UT.lotoPt ? UT.lotoPt(m, pt) : m.loto);
+  const ptOfPart = part => { const x = /^(pump|comp):(.+)$/.exec(part || ''); return x ? x[2] : undefined; };
+  const isPump = (m, pt) => !!(m.util && m.util.pumps.some(p => p.id === pt));
+  const ptName = (m, pt) => (isPump(m, pt) ? `${pt} starter disconnect` : `${pt} disconnect`);
   const AGAIN = (m, b) => CNT(m).bad > b.bad;
   const fmt = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
@@ -32,9 +40,9 @@
   }
   function close() { view = null; panel.hidden = true; panel.innerHTML = ''; }
 
-  function lotoLine(m) {
-    const L = m.loto;
-    return L.lock ? `<span class="lk ok">Locked out by ${esc(L.who)}${hasAirLoto(m) ? (L.dumped ? ', air dumped' : ', <b>air NOT dumped</b>') : ''}${L.tried ? ', try-out done' : ''}</span>`
+  function lotoLine(m, pt) {
+    const L = lotoOf(m, pt), air = !pt && hasAirLoto(m);
+    return L.lock ? `<span class="lk ok">Locked out by ${esc(L.who)}${air ? (L.dumped ? ', air dumped' : ', <b>air NOT dumped</b>') : ''}${L.tried ? ', try-out done' : ''}</span>`
       : L.power ? '<span class="lk bad">Live: not locked out</span>' : '<span class="lk warn">Power off, but no lock on it</span>';
   }
 
@@ -48,6 +56,26 @@
   }
   function build() {
     const m = view.m;
+    if (view.kind === 'loto' && view.pt) {
+      // (Part 7b) a pump's or a compressor's own disconnect: the try-out is its own switch
+      const pt = view.pt, L = lotoOf(m, pt), pump = isPump(m, pt), x = pump ? null : m.line && m.line.air && m.line.air.read(pt);
+      const rt = pump && m.sim.pipe ? m.sim.pipe() : null, runs = pump ? !!(rt && rt.motor[pt]) : !!(x && ['load', 'unload', 'run'].includes(x.state));
+      const step = (done, txt) => `<li class="${done ? 'y' : ''}">${done ? '✓' : '○'} ${txt}</li>`;
+      return { info: `<div class="ih2"><b>${esc(ptName(m, pt))}</b><button class="x" data-x aria-label="Close">✕</button></div>
+        <p>${lotoLine(m, pt)}</p>
+        <ol class="loto">
+          ${step(!runs || !L.power, pump ? `Stop it: its Hand-Off-Auto switch to OFF (UCP-1 trips it if the filler asks for it).` : 'Stop it: its switch to OFF.')}
+          ${step(!L.power, 'Turn the disconnect OFF.')}
+          ${step(L.lock, 'Put your own lock and tag on the handle.')}
+          ${step(L.tried, pump ? 'Try-out: turn its switch to HAND and check it doesn\'t start.' : 'Try-out: switch it to AUTO and check it doesn\'t start.')}
+        </ol>`, acts: `
+        <div class="acts2">
+          ${L.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
+            : L.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
+            : `<button class="primary" data-loto="lock">Put my lock and tag on</button><button data-loto="on">Turn back ON</button>`}
+        </div>
+        <p class="help">${pump ? `The pump's 480 V comes from MSB-1 through this starter: UCP-1's own disconnect only takes away its control power, so it is no lockout for the pump.` : 'Its 480 V comes from MSB-1 to this disconnect.'} Only the person who put a lock on takes it off.</p>` };
+    }
     if (view.kind === 'loto') {
       const L = m.loto, air = hasAirLoto(m);
       const step = (done, txt) => `<li class="${done ? 'y' : ''}">${done ? '✓' : '○'} ${txt}</li>`;
@@ -72,15 +100,24 @@
     return { info: `<div class="ih2"><b>${esc(part.name)}</b> <small>${esc(m.short)}</small><button class="x" data-x aria-label="Close">✕</button></div>
       <h4>You look closely</h4><p>${esc(XH(part.look(s, m), m))}</p>
       <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(XH(k, m))}</td><td><b>${esc(XH(v, m))}</b></td></tr>`).join('')}</table>
-      ${sh ? `<h4>Work on it</h4><p class="small">${lotoLine(m)}</p>` : ''}`,
+      ${sh ? `<h4>Work on it</h4><p class="small">${/^tt:/.test(view.part) ? 'No lockout needed: an instrument on its 24 V loop.' : /^tv:/.test(view.part) ? 'No lockout needed: shut the positioner\'s instrument air valve while you change its tube.' : `${ptOfPart(view.part) ? esc(ptName(m, ptOfPart(view.part))) + ': ' : ''}${lotoLine(m, ptOfPart(view.part))}`}</p>` : ''}`,
       acts: (part.ops ? `<div class="acts2">${part.ops.map(([id, label]) => `<button data-op="${id}">${esc(label)}</button>`).join('')}</div>` : '') + (sh && part.actions.length ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
         : sh ? '' : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>') };
   }
   panel.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !view) return;
     if (b.dataset.x !== undefined) return close();
-    const m = view.m, L = m.loto;
+    const m = view.m, L = view.kind === 'loto' ? lotoOf(m, view.pt) : m.loto;
     if (b.dataset.loto && P.sound) P.sound.play(/lock/.test(b.dataset.loto) ? 'lock' : 'clunk', m);
+    if (b.dataset.loto && view.pt) {
+      // (Part 7b) a pump's or a compressor's own disconnect
+      const pt = view.pt, nm = ptName(m, pt), k = b.dataset.loto;
+      if (k === 'off') { L.power = false; toast(`${nm} OFF.`); }
+      if (k === 'on') { L.power = true; L.tried = false; toast(`${nm} ON. ${isPump(m, pt) ? `If UCP-1 tripped ${pt} while it was off, RESET on UCP-1's HMI.` : `If its controller shut it down, its switch goes OFF and back to AUTO.`}`); }
+      if (k === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${nm}: your lock and a tag saying "${prof.name}, do not operate" are on it.`, 'ok'); }
+      if (k === 'unlock') { L.lock = false; L.tried = false; toast(`${nm}: your lock is off. The disconnect is still OFF.`); }
+      render(); return;
+    }
     if (b.dataset.loto === 'off') { L.power = false; toast(m.short + ': main disconnect OFF.'); }
     if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. ' + (P.safety && P.safety.has(m) ? (P.safety.layout(m).glx ? 'The safety controller has just started: test the E-stop, press the blue RESET, then START.' : 'Press the blue RESET, then START.') : 'Press START to run.')); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
     if (b.dataset.loto === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${m.short}: your lock and a tag saying "${prof.name}, do not operate" are on the disconnect.`, 'ok'); }
@@ -136,10 +173,10 @@
   function note(m, key, msg) { if (noted[m.id + key]) return; noted[m.id + key] = 1; toast(msg, 'warn'); }
 
   // Lockout check before hands go in. Returns false when the work is blocked.
-  function work(m) {
-    const L = m.loto, safe = L.lock && (!hasAirLoto(m) || L.dumped);
+  function work(m, pt) {
+    const L = lotoOf(m, pt), air = !pt && hasAirLoto(m), safe = L.lock && (!air || L.dumped);
     if (!safe) {
-      const what = !L.lock ? 'Lock out the main disconnect first' : 'Dump the air first (air dump valve)';
+      const what = !L.lock ? (pt ? `Lock it out at the ${ptName(m, pt)} first` : 'Lock out the main disconnect first') : 'Dump the air first (air dump valve)';
       if (LEVEL === 1) { toast(`${what}. Hands go into a machine only when it is locked out: OFF, air dumped, your lock on, then try START.`, 'warn'); return false; }
       if (LEVEL === 2) { penalty(100, `${m.short}: you tried to work on a live machine. ${what}.`); return false; }
       penalty(300, `${m.short}: hands in a machine that was not locked out.`, true); return false;
@@ -166,12 +203,14 @@
   }
   function doFix(m, part, action) {
     const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id && c.f.fix.part === part && (c.f.fix.action === action || (c.f.fix.alt || []).includes(action)));
-    const needLoto = !(call && call.f.noLockout);
-    if (needLoto && !work(m)) return;
+    // (Part 7b) a pump's or a compressor's parts lock out at its own disconnect; a transmitter or a positioner needs none
+    const pt = call ? call.f.loto : ptOfPart(part), needLoto = call ? !call.f.noLockout : !/^(tt|tv):/.test(part);
+    if (needLoto && !work(m, pt)) return;
     if (call) {
       call.f.repair(m);
       repaired(call, m);
-      toast(`${m.short}: done. ${XH(call.f.repairNote || '', m)} Now remove your lock, restore power and air, ${restartWords(m)}.`, 'ok');
+      toast(call.f.after ? `${pt || m.short}: done. ${XH(call.f.repairNote || '', m)} Now ${call.f.noLockout ? '' : 'remove your lock, '}${call.f.after}.`
+        : `${m.short}: done. ${XH(call.f.repairNote || '', m)} Now remove your lock, restore power and air, ${restartWords(m)}.`, 'ok');
     } else wasted(m);
   }
   // A repair at a point of the circuit (from the meter): lockout first; mending something that was fine costs you.
@@ -251,12 +290,14 @@
         if (SH.calls.some(o => o !== c && o.f.cell === c.f.cell && (o.state === 'open' || o.state === 'injected' || o.state === 'repaired'))) c.at += 30;
         else inject(c);
       }
-      if (c.state === 'injected' && SH.t - c.injT > 10) announce(c);
+      // (Part 7b) a breakdown that takes a while to show (the drink warming, a compressor heating up) is called when it does
+      if (c.state === 'injected' && SH.t - c.injT > 10 && (!c.f.ready || c.f.ready(m) || SH.t - c.injT > 240)) announce(c);
       if (c.state === 'open' || c.state === 'repaired') c.down += dt;
       if (c.state === 'open' && c.f.fixed && c.f.fixed(m)) { repaired(c, m); toast(`${m.short}: that looks fixed. Restart the machine and check it runs.`, 'ok'); }
       // Product already spoiled before the fix (a half-mixed batch, a box in flight) should not keep the call open forever
       if (c.state === 'repaired' && AGAIN(m, c.base)) c.base = CNT(m);
-      if (c.state === 'repaired' && m.loto.power && !m.loto.lock && RUNOK(m, c.base)) closeCall(c, m);
+      const LP = c.f.loto ? lotoOf(m, c.f.loto) : m.loto;
+      if (c.state === 'repaired' && m.loto.power && !m.loto.lock && LP.power && !LP.lock && RUNOK(m, c.base)) closeCall(c, m);
     }
     if (SH.t >= SH.len) endShift();
   }
@@ -288,6 +329,7 @@
     const closed = SH.calls.filter(c => c.state === 'closed'), missed = SH.calls.filter(c => c.state !== 'closed' && c.state !== 'pending');
     missed.forEach(() => { SH.score -= 200; });
     for (const m of G.MACHINES) if (m.loto.lock) { SH.score -= 100; SH.penalties.push(m.short + ': your lock was still on at the end of the shift.'); }
+    for (const m of G.MACHINES) for (const pt in m.lotoPts || {}) if (m.lotoPts[pt].lock) { SH.score -= 100; SH.penalties.push(`${ptName(m, pt)}: your lock was still on at the end of the shift.`); }
     const down = SH.calls.reduce((a, c) => a + c.down + (c.extra || 0), 0);
     // Plant shifts: the line's OEE is worth up to 500 points
     const LN = G.LINE, oee = LN ? LN.oee().oee : null, oeePts = LN ? Math.round(oee * 500) : 0;
@@ -330,7 +372,14 @@
 
   P.shiftUI = {
     inspect(m, part) { if (F.PARTS[m.id] && F.PARTS[m.id][part]) openPanel({ kind: 'part', m, part }); },
-    loto(m) { openPanel({ kind: 'loto', m }); },
+    loto(m, pt) { openPanel({ kind: 'loto', m, pt }); },
+    // (Part 7b) the try-out at a pump's or a compressor's own switch, with its disconnect off: true when it was one
+    tryOut(m, pt) {
+      const L = m && m.lotoPts && m.lotoPts[pt]; if (!L || L.power !== false) return false;
+      if (L.lock && !L.tried) { L.tried = true; toast(`${pt} try-out: you turned its switch and nothing started. Zero energy proven. Safe to work.`, 'ok'); }
+      else toast(`${ptName(m, pt)} is OFF, so ${pt} can't start${L.lock ? '' : '. Put your lock on it before you work on it'}.`);
+      return true;
+    },
     isOpen: () => !!view, close,
     doFix: (m, part, action) => doFix(m, part, action), lotoLine, level: LEVEL, work, wasted, circuitFix, charge,
     start() { if (!SH.active || SH.started) return; SH.started = true; toast(PACKED ? `Plant shift started, ${PR.DIFFS[DIFF].name}. The operators are starting the line. Keep it running for 15 minutes: you are scored on the calls and on the line's OEE.` : `Shift started, ${PR.DIFFS[DIFF].name}. The operators are starting every cell. Keep them running for 15 minutes.`, 'ok'); renderHud(true); },

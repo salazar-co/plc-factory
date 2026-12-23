@@ -32,7 +32,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b), tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -3013,12 +3013,74 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await waitLine();
       if (!(await p.evaluate(() => PLCF.shift && PLCF.shift.started))) await p.evaluate(() => PLCF.shiftUI && PLCF.shiftUI.start());
       await p.waitForTimeout(800);
-      sh = await p.evaluate(() => { const S = PLCF.shift, G = PLCF.game; return { active: !!S.active, started: !!S.started, pool: S.pool, calls: S.calls.map(c => c.f.id + '@' + Math.round(c.at)), cells: S.calls.map(c => c.f.cell), ids: G.MACHINES.filter(m => m.kind !== 'utility').map(m => m.id).join(' '),
+      sh = await p.evaluate(() => { const S = PLCF.shift, G = PLCF.game; return { active: !!S.active, started: !!S.started, pool: S.pool, calls: S.calls.map(c => c.f.id + '@' + Math.round(c.at)), cells: S.calls.map(c => c.f.cell), ids: G.MACHINES.filter(m => m.kind === 'station' || m.kind === 'utility').map(m => m.id).join(' '),
         own: G.MACHINES.filter(m => m.kind === 'station').every(m => m.ownProg), mode: PLCF.profiles.mode }; });
       await p.screenshot({ path: path.join(OUT, 'shift7a.png') });
     });
-    if (!sh || !sh.active || !sh.started || sh.mode !== 'shift' || !sh.pool || sh.pool.length < 14 || sh.pool.some(id => !/^f\d+-/.test(id)) || !sh.pool.includes('f10-stuck') || !sh.calls.length
+    if (!sh || !sh.active || !sh.started || sh.mode !== 'shift' || !sh.pool || sh.pool.length < 14 || sh.pool.some(id => !/^(f\d+|u1)-/.test(id)) || !sh.pool.includes('f10-stuck') || !sh.calls.length
       || sh.cells.some(c => !sh.ids.split(' ').includes(c)) || !sh.own) notes.push('the shift: ' + JSON.stringify(sh));
+    // (Part 7b) a breakdown in your utilities on the same shift, worked the way its call says: P-101 locked out at its
+    // starter's disconnect (try-out at its switch), the pump opened up and fixed, back on, RESET on UCP-1, the line started
+    const n7 = [], e7 = errs.length; let b7 = {};
+    await step('shift7b: the lockout points and spots in the halls', async () => {
+      b7.hits = await p.evaluate(() => PLCF.game.scene.clickables.map(c => c.userData.machine + ':' + c.userData.action).filter(a => /:(pd|pi|cd|ci|ti|vi):|^u1:disc$/.test(a)).sort());
+    });
+    for (const h of ['factory:pd:P-101', 'factory:pi:P-101', 'factory:cd:C-1', 'factory:ci:C-1', 'factory:ti:TT-101', 'factory:vi:E-101', 'u1:disc']) if (!(b7.hits || []).includes(h)) n7.push('no ' + h);
+    await step('shift7b: P-101 breaks, the call comes', async () => {
+      b7.pool = await p.evaluate(() => {
+        const S = PLCF.shift, u = PLCF.game.byId('u1'), f = PLCF.UTIL.faults(u).find(x => /-(impeller|coupling)-/.test(x.id));
+        S.calls.forEach(c => { if (c.state === 'pending') c.at = 1e9; });
+        S.calls.push({ n: 9, f, at: S.t + 1, state: 'pending', down: 0, wrong: 0, hint: false });
+        return S.pool.filter(id => /^u1-/.test(id));
+      });
+      for (let k = 0; k < 80; k++) { await p.waitForTimeout(500); if (await p.evaluate(() => PLCF.shift.calls.some(c => c.n === 9 && c.state === 'open'))) break; }
+      b7.open = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 9); return c ? c.state : null; });
+    });
+    await step('shift7b: lock out P-101 at its starter, try it', async () => {
+      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      b7.lotoT = await p.evaluate(() => (document.querySelector('#inspect .ih2') || {}).textContent || '');
+      await p.click('#inspect [data-loto=off]'); await p.waitForTimeout(250);
+      await p.click('#inspect [data-loto=lock]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      await p.evaluate(() => PLCF.pipeHall.press('hoa:P-101')); await p.waitForTimeout(400);
+      b7.L = await p.evaluate(() => JSON.stringify(PLCF.game.byId('u1').lotoPts['P-101']));
+      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      await p.screenshot({ path: path.join(OUT, 'shift7b-loto.png') });
+      await p.evaluate(() => PLCF.shiftUI.close());
+    });
+    await step('shift7b: open the pump up and fix it', async () => {
+      await p.evaluate(() => PLCF.pipeHall.press('pi:P-101')); await p.waitForTimeout(400);
+      b7.look = await p.evaluate(() => (document.querySelector('#inspect .ip-info') || {}).textContent || '');
+      await p.screenshot({ path: path.join(OUT, 'shift7b-pump.png') });
+      await p.click('#inspect [data-fix=impeller]'); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      b7.rep = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 9); return c ? c.state : null; });
+    });
+    await step('shift7b: back on, RESET on UCP-1, start the line', async () => {
+      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      await p.click('#inspect [data-loto=unlock]'); await p.waitForTimeout(250);
+      await p.click('#inspect [data-loto=on]'); await p.waitForTimeout(250);
+      await p.evaluate(() => PLCF.shiftUI.close());
+      await p.evaluate(() => { PLCF.game.byId('u1').sim.resetHeld = true; }); await p.waitForTimeout(600);
+      await p.evaluate(() => { PLCF.game.byId('u1').sim.resetHeld = false; });
+      await p.evaluate(() => PLCF.hmi.open(null)); await p.waitForTimeout(500);
+      await lineStart();
+      await p.evaluate(() => PLCF.hmi.close && PLCF.hmi.close());
+      for (let k = 0; k < 60; k++) { await p.waitForTimeout(500); if (await p.evaluate(() => { const rt = PLCF.game.LINE.product; return !!rt.st.run['P-101']; })) break; }
+      b7.after = await p.evaluate(() => { const rt = PLCF.game.LINE.product, u = PLCF.game.byId('u1'); return { run: !!rt.st.run['P-101'], slip: !!rt.flt.slip['P-101'], lock: !!u.lotoPts['P-101'].lock, power: u.lotoPts['P-101'].power, alarms: (u.sim.active || []).map(a => a.id) }; });
+      b7.cd = await p.evaluate(() => { PLCF.airHall.press('cd:C-1'); const t = (document.querySelector('#inspect .ih2') || {}).textContent || ''; PLCF.shiftUI.close(); return t; });
+    });
+    if (!b7.pool || !['u1-impeller-P-101', 'u1-cooler-C-1', 'u1-ttwet', 'u1-tvair'].every(id => b7.pool.includes(id))) n7.push('pool ' + JSON.stringify(b7.pool));
+    if (b7.open !== 'open') n7.push('the call: ' + b7.open);
+    if (!/P-101 starter disconnect/.test(b7.lotoT || '')) n7.push('loto panel: ' + b7.lotoT);
+    if (!b7.L || !/"lock":true/.test(b7.L) || !/"tried":true/.test(b7.L) || !/"power":false/.test(b7.L)) n7.push('lockout ' + b7.L);
+    if (!/impeller turns by hand/.test(b7.look || '')) n7.push('look: ' + (b7.look || '').slice(0, 160));
+    if (b7.rep !== 'repaired') n7.push('after the fix: ' + b7.rep);
+    if (!b7.after || !b7.after.run || b7.after.slip || b7.after.lock || !b7.after.power) n7.push('after: ' + JSON.stringify(b7.after));
+    if (!/C-1 disconnect/.test(b7.cd || '')) n7.push('C-1 panel: ' + b7.cd);
+    const ok7 = !n7.length && errs.length === e7;
+    if (!ok7) fails++;
+    console.log(`${ok7 ? 'ok  ' : 'FAIL'}  browser  shift7b    your utilities on a shift: ${(b7.pool || []).length} breakdowns on UCP-1; P-101 called, locked out at its starter with a try-out, fixed, ${b7.after && b7.after.run ? 'pumping again' : 'NOT pumping'}${ok7 ? '' : ': ' + n7.join(' | ')}${errs.length > e7 ? ' errors: ' + errs.slice(e7).join(' | ') : ''}`);
     await step('shift7a: back to Free play, clear the job', async () => {
       await p.evaluate(() => { PLCF.profiles.setMode('free'); });
       await goPlant('factory');

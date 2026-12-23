@@ -1142,6 +1142,9 @@
     }
     const rt = {
       sys, g, net, st, hoa, tripped, events, hp, toDrain: 0, drainQ: 0, ctl: null,
+      // (Step 6 Part 7b) breakdowns: slip[id] = the motor turns but the pump doesn't (a loose impeller, a torn coupling);
+      // motor[id] = its motor is running (the starter's auxiliary contact), which st.run (the pump moving drink) follows
+      flt: { slip: {} }, motor: {},
       get th() { return th; },
       // called by the filler every scan: how many fill valves are open (true = 1), is the filler running; returns the g/s
       // through all of them together
@@ -1150,7 +1153,11 @@
         let key = '';
         // (Part 4f) a pump on UCP-1 runs in Auto on its interposing relay's contact (rt.ctl.run), the others with the filler
         const auto = id => (rt.ctl && rt.ctl.run[id] !== undefined ? !!rt.ctl.run[id] : running);
-        for (const e of sys.eq) if (e.kind === 'pump') { st.run[e.id] = !tripped[e.id] && (hoa[e.id] === 'hand' || (hoa[e.id] === 'auto' && auto(e.id))); key += st.run[e.id] ? '1' : '0'; }
+        // (Part 7b) a pump locked out at its starter's disconnect (rt.ctl.off) can't run, in Hand or Auto
+        for (const e of sys.eq) if (e.kind === 'pump') {
+          const mot = !tripped[e.id] && !(rt.ctl && rt.ctl.off && rt.ctl.off[e.id]) && (hoa[e.id] === 'hand' || (hoa[e.id] === 'auto' && auto(e.id)));
+          rt.motor[e.id] = mot; st.run[e.id] = mot && !rt.flt.slip[e.id]; key += st.run[e.id] ? '1' : '0';
+        }
         if (key !== runKey || st.fill !== open) dirty = true;
         runKey = key; st.fill = open; since += dt;
         for (const id in st.level) if (Math.abs(st.level[id] - (lastLv[id] || 0)) > 0.01) dirty = true;
@@ -1242,7 +1249,7 @@
           if (d.cat === 'valve' || d.cat === 'inline') { const k = net.links.findIndex(l => l.id === id); const q = k >= 0 ? sol.Q[k] : 0; return { q, open: k >= 0 ? (net.links[k].type === 'valve' ? openOf(net.links[k], st) : sol.status[k] === 'open' ? 1 : 0) : 0, text: d.meter ? flowText(Math.abs(q)) : '' }; }
         }
         const e = sys.eq.find(o => o.id === id);
-        if (e && e.kind === 'pump') { const k = net.links.findIndex(l => l.id === id); return { run: !!st.run[id], hoa: hoa[id], tripped: !!tripped[id], q: sol.Q[k], dp: (sol.H[net.links[k].b] - sol.H[net.links[k].a]) / BAR, cav: st.cav[id] !== undefined && st.cav[id] < 0.9 && st.run[id] }; }
+        if (e && e.kind === 'pump') { const k = net.links.findIndex(l => l.id === id); return { run: !!st.run[id], motor: rt.motor[id] !== undefined ? !!rt.motor[id] : !!st.run[id], hoa: hoa[id], tripped: !!tripped[id], q: sol.Q[k], dp: (sol.H[net.links[k].b] - sol.H[net.links[k].a]) / BAR, cav: st.cav[id] !== undefined && st.cav[id] < 0.9 && st.run[id] }; }
         if (e && e.kind === 'tank') { const T = TANKS[e.model]; return { level: st.level[id] / T.h, litres: Math.round(st.level[id] * area(T.d) * 1000), low: st.level[id] < 0.15 * T.h, high: st.level[id] > 0.95 * T.h }; }
         if (e && e.kind === 'hx') { const on = hxE && hxE.id === id; return { tIn: HEAT.tank, tOut: on ? th.tHx : HEAT.tank, tF: th.tF, tv: tvOf(e, st), qw: on ? th.qw : iceFlow(HX[e.model], tvOf(e, st)) / 3.6, wOut: on ? th.wOut : HEAT.ice, kw: on ? th.kw : 0 }; }
         return null;
