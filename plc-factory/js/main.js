@@ -868,7 +868,7 @@
     // the key switch shows a major fault (step 6 Part 4e) as soon as the controller takes it
     if (active && active.plc.mode !== shownMode) { shownMode = active.plc.mode; status(); }
     if (P.NET && MACHINES[0] && MACHINES[0].net) for (const text of P.NET.lineEvents(MACHINES)) { toast(text, 'warn'); alarms.push({ t: Date.now(), m: MACHINES[0].id, short: 'Network', text, ack: false }); }
-    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers()) || !!(P.netPlan && P.netPlan.covers()) || !!(P.linkPlan && P.linkPlan.covers());
+    const full = termFull() || !!(P.factoryPlan && P.factoryPlan.covers()) || !!(P.machineBuilder && P.machineBuilder.isOpen()) || !!(P.pipePlan && P.pipePlan.covers()) || !!(P.airPlan && P.airPlan.covers()) || !!(P.sumpPlan && P.sumpPlan.covers()) || !!(P.panelPlan && P.panelPlan.covers()) || !!(P.pwrPlan && P.pwrPlan.covers()) || !!(P.safePlan && P.safePlan.covers()) || !!(P.netPlan && P.netPlan.covers()) || !!(P.linkPlan && P.linkPlan.covers()) || !!(P.cabinet && P.cabinet.in3d && P.cabinet.in3d()); // the 3D panel covers the hall: draw one of them, not both
     if (scene && !full) scene.update(dt, now / 1000, !!P.paused);
     uiT += dt;
     if (uiT > 0.1) {

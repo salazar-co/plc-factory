@@ -33,7 +33,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, site, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), skills, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, site, panel3d (PLCF_3D=training for some plants), factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), skills, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -67,6 +67,26 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     await p.waitForTimeout(300);
   };
 
+  // Every machine's panel in 3D (panel3d.js): each test point of its circuit is on the plate and far enough from the next one
+  // to touch, and every wire of the circuit is drawn. Throws with what is wrong.
+  let n3d = [0, 0];
+  const check3d = async where => {
+    const r = await p.evaluate(async () => {
+      const bad = []; let nw = 0, np = 0; const wait = ms => new Promise(f => setTimeout(f, ms));
+      for (const m of PLCF.game.MACHINES) {
+        PLCF.cabinet.open(m); await wait(30); if (!PLCF.cabinet.in3d()) { bad.push(m.id + ': not in 3D'); PLCF.cabinet.close(); continue; }
+        const q = PLCF.panel3d.probe(), N = PLCF.wiring.net(m), has = new Set(q.points.map(x => x.node)), ids = new Set(q.wires.map(w => w.id)); np += has.size; nw += q.wires.length;
+        for (const k in N.nodes) if (N.nodes[k].where === 'panel' && !has.has(k)) bad.push(m.id + ': no point ' + k);
+        for (const e of N.els) if (/^(wire|cable)$/.test(e.kind) && !ids.has(e.id)) bad.push(m.id + ': no wire ' + e.id);
+        if (q.wires.some(w => w.bad)) bad.push(m.id + ': a broken wire path');
+        for (const a of q.points) { if (a.cx < -57 || a.cx > 57 || a.cy < -38 || a.cy > 40) bad.push(m.id + ': off the plate ' + a.node); for (const b of q.points) if (a.node < b.node && !a.end && !b.end && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.9) bad.push(m.id + ': too close ' + a.node + ' ' + b.node); }
+        const ch = Object.keys(m.io).filter(a => /^[IO]:1\.\d+$/.test(a)).length, hot = q.hot.filter(o => /^(ana|aout):/.test(o.id)).length; if (ch !== hot) bad.push(m.id + ': ' + hot + ' of ' + ch + ' analog channels');
+        PLCF.cabinet.close();
+      }
+      return { bad, nw, np, n: PLCF.game.MACHINES.length };
+    });
+    n3d[0] += r.n; n3d[1] += r.nw; if (r.bad.length) throw new Error(where + ' panels in 3D: ' + r.bad.slice(0, 6).join('; ') + (r.bad.length > 6 ? ` and ${r.bad.length - 6} more` : ''));
+  };
   await p.goto('http://app.local/'); await p.evaluate(() => localStorage.clear()); await p.reload(); await p.waitForTimeout(1200);
   await profile();
   let fails = 0;
@@ -1758,12 +1778,15 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       live.reset = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'); return { run: !!u.line.product.st.run['P-101'], fts: !!u.plc.read(u.util.pumps[0].fts.bit) }; });
       await p.evaluate(() => PLCF.hmi.close());
       // its panel, its prints, its terminal
+      await step('the panels in 3D', () => check3d('your factory'));
+      await p.evaluate(() => PLCF.cabinet.set3d(false)); // these checks read the flat drawing
       await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(500);
       live.cab = await p.evaluate(() => ({ tabs: [...document.querySelectorAll('#cabview [data-a^="view:"]')].map(b => b.dataset.a).join(), art: !!document.querySelector('#cabview .cv-art svg'), if8: /Slot 3 5069-IF8/.test(document.querySelector('#cabview .cv-art').textContent.replace(/\s+/g, ' ')) }));
       // tap the third transmitter's row on the analog card: the meter side shows its loop current
       await p.evaluate(() => { const r = document.querySelector('#cabview [data-p="ana:2"]'); if (r) r.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }); await p.waitForTimeout(300);
       live.cabAna = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
       await p.screenshot({ path: path.join(OUT, 'util-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.set3d(true));
       await p.evaluate(() => PLCF.cabinet.close());
       await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'psu')); await p.waitForTimeout(500);
       live.sheet1 = await p.evaluate(() => document.querySelector('#prints .pr-sheet').textContent.replace(/\s+/g, ' '));
@@ -1925,10 +1948,13 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       fixed = await p.evaluate(() => { const u = PLCF.game.MACHINES.find(m => m.kind === 'utility'), h = document.querySelector('#hmi'); return { text: h.textContent.replace(/\s+/g, ' '), pv: u.plc.word('I:1.1'), pos: u.sim.tvPos, n: (u.sim.ticHist || []).length }; });
       await p.screenshot({ path: path.join(OUT, 'tic-hmi.png') });
       await p.evaluate(() => PLCF.hmi.close());
+      await step('UCP-1 in 3D with the OF4', async () => { await check3d('TIC-101'); await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(600); await p.screenshot({ path: path.join(OUT, 'tic-panel3d.png') }); await p.evaluate(() => PLCF.cabinet.close()); });
+      await p.evaluate(() => PLCF.cabinet.set3d(false));
       await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'))); await p.waitForTimeout(500);
       await p.evaluate(() => { const r = document.querySelector('#cabview [data-p="aout:0"]'); if (r) r.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); }); await p.waitForTimeout(400);
       fixed.cab = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
       await p.screenshot({ path: path.join(OUT, 'tic-cabinet.png') });
+      await p.evaluate(() => PLCF.cabinet.set3d(true));
       await p.evaluate(() => PLCF.cabinet.close());
       await p.evaluate(() => PLCF.prints.open(PLCF.game.MACHINES.find(m => m.kind === 'utility'), 'aout:0')); await p.waitForTimeout(600);
       fixed.prints = await p.evaluate(() => document.querySelector('#prints').textContent.replace(/\s+/g, ' '));
@@ -3270,6 +3296,44 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  shift7a    your factory's shift: ${sh ? `${sh.pool ? sh.pool.length : 0} breakdowns to call, ${sh.calls.length} planned (${sh.calls.join(', ')})` : '?'}${ok ? '' : ': ' + notes.join(' | ')}${errs.length > e0 ? ' errors: ' + errs.slice(e0).join(' | ') : ''}`);
+  }
+  // the 3D panel and its meter (panel3d.js): every ready-made plant's panels, then a phone's fingers on one of them: drag the red
+  // probe to a screw, off it, tap a screw, move the meter, turn its dial, trace a wire, double tap, orbit, pinch, the flat drawing
+  if (part('panel3d')) {
+    const e0 = errs.length, notes = []; n3d = [0, 0];
+    for (const plant of (process.env.PLCF_3D || 'packaging,bottling,bakery,water,carparts,training').split(',')) { await goPlant(plant); await p.click('[data-act=free]'); await p.waitForTimeout(800); await step(plant, () => check3d(plant)); }
+    await p.setViewportSize({ width: 915, height: 412 });
+    await step('hands', async () => {
+      const need = (ok, what) => { if (!ok) notes.push(what); };
+      await p.evaluate(() => { localStorage.removeItem('plcfactory.meterpos'); PLCF.cabinet.open(PLCF.game.byId('c3')); }); await p.waitForTimeout(700);
+      const Q = () => p.evaluate(() => { const s = PLCF.meter.S(PLCF.game.byId('c3')); return Object.assign(PLCF.panel3d.probe(), { red: s.red, black: s.black, mode: s.mode, cap: !document.querySelector('.p3-cap').hidden, mag: !document.querySelector('.p3-mag').hidden }); });
+      const ev = (type, id, q) => p.evaluate(([type, id, q]) => { const c = document.querySelector('.p3 canvas'), r = c.getBoundingClientRect(); c.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: id, pointerType: 'touch', clientX: q.x + r.left, clientY: q.y + r.top })); }, [type, id, q]);
+      const go = async (a, b, hold) => { await ev('pointerdown', 5, a); for (let i = 1; i <= 8; i++) await ev('pointermove', 5, { x: a.x + (b.x - a.x) * i / 8, y: a.y + (b.y - a.y) * i / 8 }); await p.waitForTimeout(hold || 250); const q = await Q(); await ev('pointerup', 5, b); await p.waitForTimeout(150); return q; };
+      const tap = async a => { await p.waitForTimeout(350); await ev('pointerdown', 6, a); await ev('pointerup', 6, a); await p.waitForTimeout(250); };
+      const at = (q, n) => q.points.find(x => x.node === n);
+      let q = await Q(); need(q.red == null && q.black === '0V' && q.lcd === '- - -', 'starts with the red lead free and the clip on 0V'); need(q.calls < 220, `${q.calls} draw calls`);
+      const t = at(q, 'PS+'); let d = await go(q.handle.red, { x: t.x + (q.handle.red.x - q.tip.red.x), y: t.y + 46 }, 400);
+      need(d.red === 'PS+' && d.mag && /^24\.\d V DC$/.test(d.lcd), `drag to PS1 + reads ${d.red} ${d.lcd}`); await p.screenshot({ path: path.join(OUT, 'panel3d-phone.png') });
+      q = await Q(); d = await go(q.handle.red, { x: 500 + q.handle.red.x - q.tip.red.x, y: 90 + q.handle.red.y - q.tip.red.y }); need(d.red == null && d.lcd === '- - -', `a probe off the metal reads nothing (${d.red} ${d.lcd})`);
+      q = await Q(); await tap(at(q, 'X12')); q = await Q(); need(q.red === 'X12', `tap a screw: ${q.red}`);
+      need(await p.evaluate(() => { const m = PLCF.game.byId('c3'); return PLCF.panel3d.probe().lcd === PLCF.wiring.measure(m, 'X12', '0V', 'V').text; }), 'the meter shows the circuit\'s own reading');
+      const m0 = q.meter; await go(q.meter, { x: q.meter.x - 160, y: q.meter.y - 15 }); q = await Q(); need(Math.abs(q.meter.x - m0.x + 160) < 6, 'the meter moves with the finger');
+      await tap(q.meter); q = await Q(); need(q.mode === 'VAC', 'tap the meter to turn its dial');
+      await p.evaluate(() => PLCF.cabinet.close()); await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('c3'))); await p.waitForTimeout(500); d = await Q(); need(Math.abs(d.meter.x - q.meter.x) < 2, 'the meter stays where you left it');
+      await tap(d.wires.find(w => w.id === 'w:301').mid); q = await Q(); need(/^(w|cab):30/.test(q.sel || '') && q.cap, `trace a wire: ${q.sel}`); await p.screenshot({ path: path.join(OUT, 'panel3d-trace.png') }); await p.click('[data-p3=clear]');
+      const v0 = (await Q()).view, blank = { x: 500, y: 90 }; await tap(blank); await ev('pointerdown', 6, blank); await ev('pointerup', 6, blank); await p.waitForTimeout(400); q = await Q(); need(q.view.dist < v0.dist * 0.5, 'double tap goes close');
+      await go({ x: 60, y: 200 }, { x: 160, y: 230 }); d = await Q(); need(Math.abs(d.view.yaw - q.view.yaw) > 0.2 || d.red !== q.red, 'drag to look around');
+      await ev('pointerdown', 7, { x: 200, y: 200 }); await ev('pointerdown', 8, { x: 380, y: 200 }); for (let i = 1; i < 7; i++) { await ev('pointermove', 7, { x: 200 + i * 10, y: 200 }); await ev('pointermove', 8, { x: 380 - i * 10, y: 200 }); } await ev('pointerup', 7, { x: 260, y: 200 }); await ev('pointerup', 8, { x: 320, y: 200 }); q = await Q(); need(q.view.dist > d.view.dist * 1.3, 'pinch zooms');
+      await p.click('[data-p3=wide]'); await p.waitForTimeout(300); need(!(await p.isVisible('#cabview .cv-side')), 'wide view hides the side'); await p.click('[data-p3=wide]');
+      await p.click('[data-p3=flat]'); need(await p.isVisible('#cabview .cv-svg svg'), 'the flat drawing'); await p.click('[data-a=view3d]'); await p.waitForTimeout(300); need(await p.evaluate(() => PLCF.cabinet.in3d()), 'back to 3D');
+      await p.click('[data-a="view:pw"]'); await p.waitForTimeout(300); need(!(await p.evaluate(() => PLCF.cabinet.in3d())) && await p.isVisible('#cabview .cv-svg svg'), 'the 480 V side is the drawing'); await p.click('[data-a="view:ctl"]'); await p.waitForTimeout(300); need(await p.evaluate(() => PLCF.cabinet.in3d()), 'the 24 V side again');
+      // a loose wire shows at Apprentice, and its two sides read differently
+      const l = await p.evaluate(async () => { const m = PLCF.game.byId('c3'), W = PLCF.wiring, cur = PLCF.profiles.current; const c = cur(); PLCF.profiles.current = () => Object.assign({}, c, { diff: 'apprentice' }); PLCF.cabinet.set3d(true); const seat = PLCF.panel3d.probe().points.find(x => x.node === 'X2:f'); W.setFault(m, 'scr:X2', 'open'); PLCF.cabinet.set3d(true); const hang = PLCF.panel3d.probe().points.find(x => x.node === 'X2:f'); const a = W.measure(m, 'X2:f', '0V', 'V').value, b = W.measure(m, 'X2', '0V', 'V').value; W.setFault(m, 'scr:X2', null); PLCF.profiles.current = cur; PLCF.cabinet.close(); return { seat: seat.loose, hang: hang.loose, a, b }; });
+      need(!l.seat && l.hang && l.a > 20 && l.b < 1, 'a loose wire: ' + JSON.stringify(l));
+    });
+    await p.setViewportSize({ width: 1280, height: 800 });
+    const ok = !notes.length && errs.length === e0; if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  panel3d    ${n3d[0]} panels in 3D, ${n3d[1]} wires, a phone's fingers on the meter${ok ? '' : ': ' + notes.concat(errs.slice(e0)).join(' | ')}`);
   }
   // the player's technician (technician.js): walks the way he moves, stands, looks at his laptop at the terminal, waves at a closed WO
   if (part('tech')) {

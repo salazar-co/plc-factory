@@ -2,6 +2,7 @@
  * Opening a cell's cabinet shows the inside full size. Two views: the 24 V control side (breaker, 24 V supply,
  * PLC with its input and output cards, the terminal strip where the field wires land) and the 480 V power side
  * (disconnect DS1, breaker Q1, branch fuses, contactors, overloads, control transformer, and each motor's terminal box).
+ * The 24 V side opens in 3D (panel3d.js), with the flat drawing one button away.
  * Tap the test points (small rings on the supply, fuses, cards and terminal strip) to put the meter's leads on them.
  * Works in Free play and on a shift (repairs go through the shift rules). */
 (function (root) {
@@ -12,9 +13,9 @@
   const W = 640, H = 440;
 
   const box = document.createElement('div'); box.id = 'cabview'; box.hidden = true; box.setAttribute('role', 'dialog');
-  box.innerHTML = '<div class="cv-art"></div><div class="cv-side"><div class="cv-info"></div><div class="cv-acts"></div></div>';
+  box.innerHTML = '<div class="cv-art"><div class="cv-svg"></div><div class="cv-3d" hidden></div><button class="cv-to3d" data-a="view3d" hidden>3D view</button></div><div class="cv-side"><div class="cv-info"></div><div class="cv-acts"></div></div>';
   document.body.appendChild(box);
-  const art = box.querySelector('.cv-art'), info = box.querySelector('.cv-info'), acts = box.querySelector('.cv-acts');
+  const art = box.querySelector('.cv-svg'), art3 = box.querySelector('.cv-3d'), to3 = box.querySelector('.cv-to3d'), info = box.querySelector('.cv-info'), acts = box.querySelector('.cv-acts');
   let m = null, probe = null, lastArt = '', lastInfo = '', lastActs = '', pview = false, sview = false, nview = false;
   const SFm = () => P.safety;
   const hasSafety = mm => !!(SFm() && mm && mm.kind !== 'custom' && SFm().has(mm));
@@ -35,7 +36,31 @@
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
-  function close() { if (m && MT()) MT().release(m, true); m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
+  // The 24 V side in 3D (panel3d.js): on unless the player picked the flat drawing, or this device can't draw it
+  const T3 = () => P.panel3d;
+  let want3 = (() => { try { return localStorage.getItem('plcfactory.panel3d') !== 'off'; } catch (e) { return true; } })(), shown3 = false, for3 = null;
+  const ctlView = () => !(nview && hasNet(m)) && !(sview && hasSafety(m)) && !(pview && hasPower(m));
+  const can3 = () => !!(T3() && T3().ok() && MT() && WR);
+  function set3(on) { want3 = on; try { localStorage.setItem('plcfactory.panel3d', on ? 'on' : 'off'); } catch (e) { /* fine */ } lastArt = ''; if (!on) box.classList.remove('cv-wide'); if (m) render(); }
+  const branchOf = k => { const V = hasPower(m) ? PW().view(m) : [], v = V.find(x => x.b && x.b.k === k); return v || null; };
+  const anaMA = (pre, ch) => {
+    if (!powered()) return '---';
+    if (pre === 'I') { const raw = P.lx.ai(m.sim); return (+((F && F.elecAI ? F.elecAI(m, raw) : raw)[ch]) || 0).toFixed(2) + ' mA'; }
+    const keep = probe; probe = 'aout:' + ch; const r = probeReading(); probe = keep; return r ? r.main : '---';
+  };
+  const ctx3 = mm => ({
+    m: mm, powered, level: () => { const c = P.profiles && P.profiles.current && P.profiles.current(); return P.shift && P.shift.active && P.shiftUI ? P.shiftUI.level : (c && { apprentice: 1, technician: 2, engineer: 3 }[c.diff]) || 1; },
+    blown: f => !!E()[f.toLowerCase()], inOn: k => inputSides(k).plc, outOn, branch: branchOf,
+    kin: (n, k) => { const v = branchOf(n); return powered() && (v ? !!v.kin : n === 'K1' && m.sim.contactor !== undefined ? !!m.sim.contactor : outOn(k)); },
+    mA: anaMA, anaKey: () => Object.keys(m.io).filter(a => /^[IO]:1\.\d+$/.test(a)).map(a => anaMA(a[0], +a.split('.')[1])).join(),
+    vfd: () => { const d = m.sim.vfd; return !d || !powered() ? '' : d.fault ? m.sim.faultText().slice(0, 12) : d.hz.toFixed(1) + ' Hz'; },
+    hasSafety: () => hasSafety(m), safetyName: () => (SFm().layout(m).glx ? 'GLX1' : 'SR1'),
+    name: id => XH(WR.pointName(m, id)), text: XH, changed: () => { probe = null; render(); }, mode: k => { MT().handle(m, { dataset: { mt: 'mode:' + k } }); render(); },
+    hot: id => { if (id.startsWith('olreset:')) { const b = hasPower(m) ? PW().net(m).B.find(x => x.ol === id.slice(8)) : null; olReset(b ? b.n : 1); } else if (id === 'view:sf') { sview = true; probe = null; } else probe = id; render(); },
+    flat: () => set3(false), failed: () => { toast('The 3D view stopped on this device, so the flat drawing is back.', 'warn'); lastArt = ''; if (m) render(); },
+    wide: () => box.classList.toggle('cv-wide')
+  });
+  function close() { if (T3() && shown3) { T3().hide(); shown3 = false; } box.classList.remove('cv-wide'); if (m && MT()) MT().release(m, true); m = null; box.hidden = true; document.body.classList.remove('cabopen'); }
 
   const hasPower = mm => !!(PW() && mm && PW().net(mm).B.length);
   // ----- Signals -----
@@ -543,7 +568,11 @@
 
   function render() {
     if (!m) return;
-    const a = draw(), i = sideInfo(), c = sideActs();
+    const on3 = want3 && can3() && ctlView();
+    if (on3 && (!shown3 || for3 !== m)) { const el = T3().show(ctx3(m)); if (el) { art3.appendChild(el); shown3 = true; for3 = m; } } else if (!on3 && shown3) { T3().hide(); shown3 = false; }
+    art.hidden = shown3; art3.hidden = !shown3; to3.hidden = shown3 || !ctlView() || !can3();
+    if (shown3) T3().sync(); else box.classList.remove('cv-wide');
+    const a = shown3 ? lastArt : draw(), i = sideInfo(), c = sideActs();
     if (a !== lastArt) { art.innerHTML = a; lastArt = a; }
     if (i !== lastInfo) { info.innerHTML = i; lastInfo = i; }
     if (c !== lastActs) { acts.innerHTML = c; lastActs = c; }
@@ -593,6 +622,7 @@
   box.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !m) return;
     if (b.dataset.x !== undefined) return close();
+    if (b.dataset.a === 'view3d') return set3(true);
     if (MT() && MT().handle(m, b)) return render();
     if (b.dataset.a === 'practice' && MT()) MT().practice(m);
     if (b.dataset.a && b.dataset.a.startsWith('olreset')) olReset(+b.dataset.a.split(':')[1] || 1);
@@ -618,5 +648,5 @@
   let last = 0;
   (function loop(now) { if (m && now - last > 250) { last = now; render(); } requestAnimationFrame(loop); })(0);
 
-  P.cabinet = { open, close, isOpen: () => !!m, which: () => (m ? m.id : null) };
+  P.cabinet = { open, close, in3d: () => shown3, set3d: set3, isOpen: () => !!m, which: () => (m ? m.id : null) };
 })(window);

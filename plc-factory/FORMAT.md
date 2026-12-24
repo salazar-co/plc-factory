@@ -1598,6 +1598,20 @@ Input loop `i` uses wire number `201+i`, output loop `i` uses `301+i`; X1 termin
 
 **Hints and repairs**: `nextHint(m, addr)` says where to measure next from the readings taken so far (supply, fuse, then half-splitting the loop), never the answer. `repairs(m, point)` lists the work you can do at a point (re-terminate a screw, replace a wire, cable, connector, device, fuse, card or the power supply); `repair(m, id)` does it and reports what it fixed. On a shift, repairs need a lockout and a wrong one costs points.
 
+### The 24 V side in 3D (js/panel3d.js)
+
+- `cabinet.js` opens the 24 V side in 3D when the device can draw it; `localStorage plcfactory.panel3d = 'off'` keeps the flat
+  drawing (its button, or `P.cabinet.set3d(false)`). The other sides are still drawings. While it shows, main.js doesn't draw the hall.
+- Nothing about the circuit lives in panel3d.js: points and wires come from `P.wiring.net(m)` (or panel.js for your own panel),
+  readings and lead positions from meter.js. A lead on a node shows on the nearest of that node's screws (200 and 0V have several).
+  A lead on a field point (`201:p`) shows where that device's cable leaves the panel.
+- API: `show(ctx)` returns the element, `sync()` (4 times a second and after every action) updates lights, readings and leads and
+  rebuilds the panel when its circuit or a visibly loose wire changes, `hide()` frees it, `probe()` is for the tests. `ctx` (cabinet.js
+  `ctx3`) is all it knows about the game. It has its own WebGL renderer, kept between panels, and draws only when something changed.
+- Units are cm on the plate. Wires leave a screw, follow ducts T, A, B, C (across) and VD (down), one lane each.
+- A dragged probe touches a point after resting on it 110 ms, so passing over screws takes no reading. Lifting it clears that lead.
+- Loose wires hang at Apprentice only; tracing a wire works at every level but Controls engineer.
+
 ## The 480 V side (step 5, part 2b)
 
 `js/power.js` builds each machine's power circuit from the same load list the power sheet draws (`wiring.devices(m).loads`: `{k, ol, load, what, rating, out, heater, drive}`). One branch per load:

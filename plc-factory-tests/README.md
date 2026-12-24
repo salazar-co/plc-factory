@@ -9,7 +9,7 @@ One command checks the whole game before anything is published:
 
 Pick groups with `--only=wo,build,logix,factory,piping,air,sump,panel,trace,wiring,power,faults,lines,safety,browser`, one plant with
 `--plant=training|packaging|bottling|bakery|water|carparts|factory`, and named breakdowns with `--fault=id1,id2`.
-`PLCF_ONLY=factory,shift node browser.js` runs only those parts of the browser test (plant ids, `site`, `factory`, `plan`, `build`, `pipe`, `air`, `sump`, `panel`, `tech`, `shift`).
+`PLCF_ONLY=factory,shift node browser.js` runs only those parts of the browser test (plant ids, `site`, `panel3d`, `factory`, `plan`, `build`, `pipe`, `air`, `sump`, `panel`, `tech`, `shift`).
 The exit code is 0 only when every check passed.
 
 ## What it checks

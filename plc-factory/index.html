@@ -335,6 +335,16 @@ body.diff-engineer #lad-names{display:none}
 #cabview{position:fixed;inset:0;z-index:45;background:#0d1317f2;display:flex;gap:12px;padding:12px}
 #cabview[hidden]{display:none}
 #cabview .cv-art{flex:1.7;min-width:0;display:flex;align-items:center;justify-content:center}
+#cabview .cv-art{position:relative}#cabview .cv-svg{width:100%;height:100%;display:flex;align-items:center;justify-content:center}#cabview .cv-svg[hidden],#cabview .cv-3d[hidden]{display:none}
+#cabview .cv-3d{position:absolute;inset:0;border-radius:10px;overflow:hidden}.p3,.p3 canvas{width:100%;height:100%;display:block}.p3{position:relative;user-select:none;-webkit-user-select:none}
+#cabview .cv-to3d{position:absolute;left:8px;top:8px;min-height:40px}#cabview .cv-to3d[hidden]{display:none}
+#cabview.cv-wide .cv-side{display:none}
+.p3-ui{position:absolute;inset:0;pointer-events:none}.p3-ui button{pointer-events:auto;min-height:40px;background:#141b21e0}.p3-bar{position:absolute;left:8px;top:8px;display:flex;gap:6px}
+.p3-cap{position:absolute;left:8px;right:8px;bottom:8px;display:flex;gap:8px;align-items:center;background:#141b21ee;border:1px solid var(--line);border-radius:10px;padding:6px 6px 6px 12px;font-size:15px}.p3-cap span{flex:1}.p3-cap[hidden],.p3-mag[hidden]{display:none}
+@media (max-height:520px){.p3-bar{left:4px;top:3px}.p3-bar button{min-height:32px;padding:3px 10px;font-size:13px}.p3-cap{font-size:13px;padding:2px 4px 2px 10px}.p3-cap button{min-height:34px}}
+.dmm-modes button{min-width:0;padding-left:4px;padding-right:4px}
+@media (max-height:520px){.dmm-modes button{font-size:12.5px}}
+.p3-mag{position:absolute;border:3px solid #ffb000;border-radius:8px}.p3-mag i{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-11px 0 0 -11px;border:2px solid #ffb000;border-radius:50%}.p3-mag b{position:absolute;left:-3px;right:-3px;top:100%;background:#141b21f2;font-size:12.5px;padding:3px 6px;border-radius:0 0 8px 8px}
 #cabview .cv-art svg{width:100%;height:100%;max-height:calc(100vh - 24px)}
 #cabview .hot{cursor:pointer}#cabview .hot.sel{stroke:#ffb000;stroke-width:4}
 #cabview .cv-side{flex:1;min-width:250px;max-width:400px;overflow:auto;background:#141b21;border:1px solid var(--line);border-top:4px solid var(--b);border-radius:12px;padding:10px 14px}
@@ -350,7 +360,7 @@ body.diff-engineer #lad-names{display:none}
 .dmm-modes{display:flex;gap:6px;margin:6px 0}.dmm-modes button{flex:1;background:#2b2f33;color:#fff;border-color:#111}
 .dmm-modes button[aria-pressed=true]{background:#14200f;color:#e7ff9c;box-shadow:inset 0 0 0 2px #e7ff9c}
 .dmm-lead{display:flex;align-items:center;gap:6px;margin:4px 0;font-size:13px;background:#ffe36b;border-radius:8px;padding:4px 6px}
-.dmm-lead i{width:12px;height:12px;border-radius:50%;flex:none;background:#e3262d;border:2px solid #600}.dmm-lead.blk i{background:#111;border-color:#000}
+.dmm-lead>i{width:12px;height:12px;border-radius:50%;flex:none;background:#e3262d;border:2px solid #600}.dmm-lead.blk>i{background:#111;border-color:#000}
 .dmm-lead span{flex:1;min-width:0}.dmm-lead.wait{outline:3px solid #14200f;animation:wait 1s infinite alternate}
 @keyframes wait{to{outline-color:#e3262d}}
 .dmm-lead button,.dmm2 .acts2 button{min-height:34px;padding:4px 9px;font-size:13px;background:#2b2f33;color:#fff;border-color:#111}
@@ -915,6 +925,7 @@ body.lkopen .views,body.lkopen .readout,body.lkopen .misc,body.lkopen .touchpad,
 <script src="js/sound.js"></script>
 <script src="js/shift.js"></script>
 <script src="js/meter.js"></script>
+<script src="js/panel3d.js"></script>
 <script src="js/cabinet.js"></script>
 <script src="js/prints.js"></script>
 <script src="js/build.js"></script>
