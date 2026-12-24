@@ -82,6 +82,15 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
         for (const a of q.points) { if (a.cx < -57 || a.cx > 57 || a.cy < -38 || a.cy > 40) bad.push(m.id + ': off the plate ' + a.node); for (const b of q.points) if (a.node < b.node && !a.end && !b.end && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 0.9) bad.push(m.id + ': too close ' + a.node + ' ' + b.node); }
         const ch = Object.keys(m.io).filter(a => /^[IO]:1\.\d+$/.test(a)).length, hot = q.hot.filter(o => /^(ana|aout):/.test(o.id)).length; if (ch !== hot) bad.push(m.id + ': ' + hot + ' of ' + ch + ' analog channels');
         PLCF.cabinet.close();
+        // the 480 V side: every point of its circuit, the wires you can clamp in every branch, each phase
+        const PN = PLCF.power.net(m); if (!PN.B.length) continue;
+        PLCF.cabinet.open(m, 'pw:1'); await wait(30); const w = PLCF.panel3d.probe(); if (!PLCF.cabinet.in3d() || w.side !== 'pw') { bad.push(m.id + ': 480 V not in 3D'); PLCF.cabinet.close(); continue; }
+        const ph = new Set(w.points.map(x => x.node)); nw += w.wires.length; if (w.wires.some(x => x.bad)) bad.push(m.id + ': a broken 480 V wire path');
+        for (const k in PN.nodes) if (!PN.nodes[k].hidden && !ph.has(k)) bad.push(m.id + ': no 480 V point ' + k);
+        for (const b of PN.B) for (const q of [1, 2, 3]) if (!w.wires.some(x => x.id === `cab:${b.n}.${q}`)) bad.push(`${m.id}: no wire cab:${b.n}.${q}`);
+        for (const x of w.wires) if (/^(cab|f):/.test(x.id) && PLCF.power.measure(m, x.node, '0V', 'A').clamp !== true) bad.push(m.id + ': cannot clamp ' + x.id);
+        for (const a of w.points) for (const b of w.points) if (a.node < b.node && Math.hypot(a.cx - b.cx, a.cy - b.cy) < 1.2) bad.push(m.id + ': too close ' + a.node + ' ' + b.node);
+        PLCF.cabinet.close();
       }
       return { bad, nw, np, n: PLCF.game.MACHINES.length };
     });
@@ -122,9 +131,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     await step('prints', async () => { await p.evaluate(id => PLCF.prints.open(PLCF.game.byId(id)), id); await p.waitForTimeout(500); await p.evaluate(() => PLCF.prints.close && PLCF.prints.close()); });
     // the 480 V side: the power view with a lead on the bus, an overload reset, and the power sheet at a branch
     await step('480 V', async () => {
+      await p.evaluate(() => PLCF.cabinet.set3d(false)); // the flat drawing (the 3D one is checked in part 'panel3d')
       await p.evaluate(id => PLCF.cabinet.open(PLCF.game.byId(id), 'pw:1'), id); await p.waitForTimeout(400);
       await p.evaluate(() => { const t = document.querySelector('#cabview [data-tp="pw:F1.1"]'); if (t) t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); const r = document.querySelector('#cabview [data-a^="olreset"]'); if (r) r.click(); });
-      await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, plant + '-power.png') });
+      await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, plant + '-power.png') }); await p.evaluate(() => PLCF.cabinet.set3d(true));
       await p.evaluate(() => { const b = document.querySelector('#cabview [data-a="prints"]'); if (b) b.click(); }); await p.waitForTimeout(500);
       await p.evaluate(() => PLCF.prints.close && PLCF.prints.close());
     });
@@ -1347,6 +1357,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       live.msb = await p.evaluate(() => ({ lead: (document.querySelector('#fac .fc-lead') || {}).textContent || '', rows: [...document.querySelectorAll('#fac .fc-feed tbody tr')].filter(tr => !/Space, no breaker/.test(tr.textContent)).length, meter: (document.querySelector('#fc-meter') || {}).textContent || '' }));
       await p.screenshot({ path: path.join(OUT, 'power-msb.png') });
       await p.evaluate(() => PLCF.factoryUI.close());
+      await check3d('your 480 V side');
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.MACHINES.find(x => x.st === 'palletizer'), 'pw:1')); await p.waitForTimeout(600); await p.screenshot({ path: path.join(OUT, 'power-panel3d.png') }); await p.evaluate(() => PLCF.cabinet.close());
       await p.evaluate(() => { PLCF.prints.open(PLCF.game.MACHINES.find(x => x.st === 'palletizer')); document.querySelector('#prints [data-sh="1"]').click(); }); await p.waitForTimeout(500);
       live.print = await p.evaluate(() => document.querySelector('#prints').textContent.replace(/\s+/g, ' '));
       await p.screenshot({ path: path.join(OUT, 'power-prints.png') });
@@ -2829,6 +2841,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     if (!/Filler-capper/.test(hm)) notes.push('HMI: ' + hm.slice(0, 160));
     let cp = null;
     await step('mono: its cabinet and prints', async () => {
+      await check3d('the combo machine');
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('f8'), 'pw:1')); await p.waitForTimeout(600); await p.screenshot({ path: path.join(OUT, 'mono-panel3d.png') }); await p.evaluate(() => PLCF.cabinet.set3d(false)); await p.evaluate(() => PLCF.cabinet.close());
       await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('f8'))); await p.waitForTimeout(500);
       const cab = await p.evaluate(() => document.querySelector('#cabview').textContent.replace(/\s+/g, ' '));
       await p.screenshot({ path: path.join(OUT, 'mono-cabinet.png') });
@@ -3303,7 +3317,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     const e0 = errs.length, notes = []; n3d = [0, 0];
     for (const plant of (process.env.PLCF_3D || 'packaging,bottling,bakery,water,carparts,training').split(',')) { await goPlant(plant); await p.click('[data-act=free]'); await p.waitForTimeout(800); await step(plant, () => check3d(plant)); }
     await p.setViewportSize({ width: 915, height: 412 });
-    await step('hands', async () => {
+    if (/training/.test(process.env.PLCF_3D || 'training')) await step('hands', async () => {
       const need = (ok, what) => { if (!ok) notes.push(what); };
       await p.evaluate(() => { localStorage.removeItem('plcfactory.meterpos'); PLCF.cabinet.open(PLCF.game.byId('c3')); }); await p.waitForTimeout(700);
       const Q = () => p.evaluate(() => { const s = PLCF.meter.S(PLCF.game.byId('c3')); return Object.assign(PLCF.panel3d.probe(), { red: s.red, black: s.black, mode: s.mode, cap: !document.querySelector('.p3-cap').hidden, mag: !document.querySelector('.p3-mag').hidden }); });
@@ -3326,7 +3340,21 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await ev('pointerdown', 7, { x: 200, y: 200 }); await ev('pointerdown', 8, { x: 380, y: 200 }); for (let i = 1; i < 7; i++) { await ev('pointermove', 7, { x: 200 + i * 10, y: 200 }); await ev('pointermove', 8, { x: 380 - i * 10, y: 200 }); } await ev('pointerup', 7, { x: 260, y: 200 }); await ev('pointerup', 8, { x: 320, y: 200 }); q = await Q(); need(q.view.dist > d.view.dist * 1.3, 'pinch zooms');
       await p.click('[data-p3=wide]'); await p.waitForTimeout(300); need(!(await p.isVisible('#cabview .cv-side')), 'wide view hides the side'); await p.click('[data-p3=wide]');
       await p.click('[data-p3=flat]'); need(await p.isVisible('#cabview .cv-svg svg'), 'the flat drawing'); await p.click('[data-a=view3d]'); await p.waitForTimeout(300); need(await p.evaluate(() => PLCF.cabinet.in3d()), 'back to 3D');
-      await p.click('[data-a="view:pw"]'); await p.waitForTimeout(300); need(!(await p.evaluate(() => PLCF.cabinet.in3d())) && await p.isVisible('#cabview .cv-svg svg'), 'the 480 V side is the drawing'); await p.click('[data-a="view:ctl"]'); await p.waitForTimeout(300); need(await p.evaluate(() => PLCF.cabinet.in3d()), 'the 24 V side again');
+      await p.click('[data-a="view:sf"]'); await p.waitForTimeout(300); need(!(await p.evaluate(() => PLCF.cabinet.in3d())) && await p.isVisible('#cabview .cv-svg svg'), 'the Safety side is the drawing');
+      // the 480 V side: volts across two phases, the clamp around a motor wire while it runs, the disconnect off, PPE on a shift
+      await p.click('[data-a="view:pw"]'); await p.waitForTimeout(500); q = await Q(); need(q.side === 'pw', 'the 480 V side in 3D');
+      const S3 = f => p.evaluate(f); await S3(() => { PLCF.meter.handle(PLCF.game.byId('c3'), { dataset: { mt: 'mode:VAC' } }); PLCF.cabinet.set3d(true); });
+      q = await Q(); await tap(at(q, 'pw:L1')); q = await Q(); need(q.red === 'pw:L1' && /^27\d V AC$/.test(q.lcd), `L1 to ground reads ${q.lcd}`);
+      const c0 = at(q, 'pw:L2'); await go(q.handle.black, { x: c0.x + q.handle.black.x - q.tip.black.x, y: c0.y + 46 }, 400); q = await Q(); need(q.black === 'pw:L2' && /^4(79|80) V AC$/.test(q.lcd), `L1 to L2 reads ${q.black} ${q.lcd}`);
+      await S3(() => { const m = PLCF.game.byId('c3'); PLCF.meter.handle(m, { dataset: { mt: 'mode:A' } }); const b = PLCF.power.brs(m, 1); b.I = [2, 2.1, 2.2]; b.run = true; PLCF.__outs = PLCF.power.outputs; PLCF.power.outputs = (mm, o, dt) => mm === m ? o.slice() : PLCF.__outs(mm, o, dt); PLCF.cabinet.set3d(true); }); await p.waitForTimeout(300);
+      q = await Q(); need(q.clamp && q.red == null, 'on A the red lead is the clamp');
+      const cw = q.wires.find(w => w.id === 'cab:1.2'), sc = await p.evaluate(() => PLCF.panel3d.probe().points.find(x => x.node === 'pw:O1.2'));
+      d = await go(q.handle.red, { x: sc.x + q.handle.red.x - q.tip.red.x, y: sc.y + 6 + 46 }, 450); q = await Q(); need(/^pw:O1\./.test(q.red || '') && /^[\d.]+ A$/.test(q.lcd) && parseFloat(q.lcd) > 1.8, `the clamp around ${cw.id}: ${q.red} ${q.lcd}`); await p.screenshot({ path: path.join(OUT, 'panel3d-clamp.png') });
+      await S3(() => { PLCF.power.outputs = PLCF.__outs; PLCF.meter.handle(PLCF.game.byId('c3'), { dataset: { mt: 'mode:VAC' } }); PLCF.cabinet.set3d(true); }); q = await Q(); need(!q.clamp && q.red == null, 'back to probes');
+      const loto = await S3(async () => { const m = PLCF.game.byId('c3'), was = m.loto.power; m.loto.power = false; PLCF.power.st(m).memo = null; const v = n => PLCF.wiring.measure(m, n, 'pw:PE', 'VAC').value; const r = [v('pw:L1'), v('pw:D1')]; m.loto.power = was; PLCF.power.st(m).memo = null; return r; }); need(loto[0] > 270 && loto[1] < 1, 'DS1 off: only its line side is live');
+      const ppe = await S3(async () => { const m = PLCF.game.byId('c3'), S = PLCF.meter.S(m), sh = PLCF.shift, was = sh.active, lv = Object.getOwnPropertyDescriptor(PLCF.shiftUI, 'level'); S.red = null; S.ppe = false; sh.active = true; Object.defineProperty(PLCF.shiftUI, 'level', { value: 1, writable: true, configurable: true }); PLCF.meter.place(m, 'pw:B1'); const no = S.red; document.querySelector('[data-p3=ppe]').click(); PLCF.meter.place(m, 'pw:B1'); const yes = S.red; sh.active = was; if (lv) Object.defineProperty(PLCF.shiftUI, 'level', lv); S.ppe = false; return [no, yes]; }); need(ppe[0] == null && ppe[1] === 'pw:B1', 'PPE first: ' + JSON.stringify(ppe));
+      await p.click('[data-a="view:ctl"]'); await p.waitForTimeout(300); q = await Q(); need(q.side === 'ctl' && q.red == null && q.black === '0V', 'the 24 V side again, the leads lifted');
+      await S3(() => PLCF.meter.handle(PLCF.game.byId('c3'), { dataset: { mt: 'mode:V' } }));
       // a loose wire shows at Apprentice, and its two sides read differently
       const l = await p.evaluate(async () => { const m = PLCF.game.byId('c3'), W = PLCF.wiring, cur = PLCF.profiles.current; const c = cur(); PLCF.profiles.current = () => Object.assign({}, c, { diff: 'apprentice' }); PLCF.cabinet.set3d(true); const seat = PLCF.panel3d.probe().points.find(x => x.node === 'X2:f'); W.setFault(m, 'scr:X2', 'open'); PLCF.cabinet.set3d(true); const hang = PLCF.panel3d.probe().points.find(x => x.node === 'X2:f'); const a = W.measure(m, 'X2:f', '0V', 'V').value, b = W.measure(m, 'X2', '0V', 'V').value; W.setFault(m, 'scr:X2', null); PLCF.profiles.current = cur; PLCF.cabinet.close(); return { seat: seat.loose, hang: hang.loose, a, b }; });
       need(!l.seat && l.hang && l.a > 20 && l.b < 1, 'a loose wire: ' + JSON.stringify(l));

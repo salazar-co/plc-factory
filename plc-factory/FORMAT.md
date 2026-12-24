@@ -1598,10 +1598,10 @@ Input loop `i` uses wire number `201+i`, output loop `i` uses `301+i`; X1 termin
 
 **Hints and repairs**: `nextHint(m, addr)` says where to measure next from the readings taken so far (supply, fuse, then half-splitting the loop), never the answer. `repairs(m, point)` lists the work you can do at a point (re-terminate a screw, replace a wire, cable, connector, device, fuse, card or the power supply); `repair(m, id)` does it and reports what it fixed. On a shift, repairs need a lockout and a wrong one costs points.
 
-### The 24 V side in 3D (js/panel3d.js)
+### The panel in 3D: 24 V side and 480 V side (js/panel3d.js)
 
-- `cabinet.js` opens the 24 V side in 3D when the device can draw it; `localStorage plcfactory.panel3d = 'off'` keeps the flat
-  drawing (its button, or `P.cabinet.set3d(false)`). The other sides are still drawings. While it shows, main.js doesn't draw the hall.
+- `cabinet.js` opens the 24 V and 480 V sides in 3D when the device can draw it; `localStorage plcfactory.panel3d = 'off'` keeps the flat
+  drawing (its button, or `P.cabinet.set3d(false)`). The Safety and Network sides are still drawings. While it shows, main.js doesn't draw the hall.
 - Nothing about the circuit lives in panel3d.js: points and wires come from `P.wiring.net(m)` (or panel.js for your own panel),
   readings and lead positions from meter.js. A lead on a node shows on the nearest of that node's screws (200 and 0V have several).
   A lead on a field point (`201:p`) shows where that device's cable leaves the panel.
@@ -1610,6 +1610,11 @@ Input loop `i` uses wire number `201+i`, output loop `i` uses `301+i`; X1 termin
   `ctx3`) is all it knows about the game. It has its own WebGL renderer, kept between panels, and draws only when something changed.
 - Units are cm on the plate. Wires leave a screw, follow ducts T, A, B, C (across) and VD (down), one lane each.
 - A dragged probe touches a point after resting on it 110 ms, so passing over screws takes no reading. Lifting it clears that lead.
+- 480 V side (`buildPower`): parts, points and wires come from `P.power.net(m)`, one column per branch: fuses or a breaker, the
+  contactor, the overload or drive, then the load's terminal box below the enclosure. Brown, orange and yellow are L1, L2 and L3.
+- With the dial on A the red lead becomes the clamp. It closes around the nearest wire that carries a `node`, and that node is what
+  meter.js measures. A lead whose point isn't on the side being shown is lifted when you change sides.
+- On a shift a live 480 V point without PPE only counts when you let go of the probe, so the warning comes once, not while passing by.
 - Loose wires hang at Apprentice only; tracing a wire works at every level but Controls engineer.
 
 ## The 480 V side (step 5, part 2b)

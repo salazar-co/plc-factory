@@ -2,7 +2,7 @@
  * Opening a cell's cabinet shows the inside full size. Two views: the 24 V control side (breaker, 24 V supply,
  * PLC with its input and output cards, the terminal strip where the field wires land) and the 480 V power side
  * (disconnect DS1, breaker Q1, branch fuses, contactors, overloads, control transformer, and each motor's terminal box).
- * The 24 V side opens in 3D (panel3d.js), with the flat drawing one button away.
+ * The 24 V and 480 V sides open in 3D (panel3d.js), with the flat drawing one button away.
  * Tap the test points (small rings on the supply, fuses, cards and terminal strip) to put the meter's leads on them.
  * Works in Free play and on a shift (repairs go through the shift rules). */
 (function (root) {
@@ -36,10 +36,12 @@
     if (document.pointerLockElement) document.exitPointerLock();
     G.clearKeys(); box.hidden = false; document.body.classList.add('cabopen'); render();
   }
-  // The 24 V side in 3D (panel3d.js): on unless the player picked the flat drawing, or this device can't draw it
+  // The 24 V and 480 V sides in 3D (panel3d.js): on unless the player picked the flat drawing, or this device can't draw it
   const T3 = () => P.panel3d;
   let want3 = (() => { try { return localStorage.getItem('plcfactory.panel3d') !== 'off'; } catch (e) { return true; } })(), shown3 = false, for3 = null;
-  const ctlView = () => !(nview && hasNet(m)) && !(sview && hasSafety(m)) && !(pview && hasPower(m));
+  // which side is in 3D: the 24 V side ('ctl') or the 480 V side ('pw'); the Safety and Network sides are drawings
+  const side3 = () => (nview && hasNet(m)) || (sview && hasSafety(m)) ? null : pview && hasPower(m) ? 'pw' : 'ctl';
+  const ctlView = () => !!side3();
   const can3 = () => !!(T3() && T3().ok() && MT() && WR);
   function set3(on) { want3 = on; try { localStorage.setItem('plcfactory.panel3d', on ? 'on' : 'off'); } catch (e) { /* fine */ } lastArt = ''; if (!on) box.classList.remove('cv-wide'); if (m) render(); }
   const branchOf = k => { const V = hasPower(m) ? PW().view(m) : [], v = V.find(x => x.b && x.b.k === k); return v || null; };
@@ -49,7 +51,10 @@
     const keep = probe; probe = 'aout:' + ch; const r = probeReading(); probe = keep; return r ? r.main : '---';
   };
   const ctx3 = mm => ({
-    m: mm, powered, level: () => { const c = P.profiles && P.profiles.current && P.profiles.current(); return P.shift && P.shift.active && P.shiftUI ? P.shiftUI.level : (c && { apprentice: 1, technician: 2, engineer: 3 }[c.diff]) || 1; },
+    m: mm, side: side3(), powered, ks: i => powered() && !!SFm().ks(mm)[i], fuse: f => !!PW().st(mm).cx['fu:' + f], viewOf: n => PW().view(mm).find(v => v.b.n === n),
+    powKey: () => PW().view(mm).map(v => [powered(), v.trip, v.dial, v.run, v.hum].join()).join('|'), ppe: () => { MT().handle(mm, { dataset: { mt: 'ppe' } }); render(); },
+    // on a shift, a live 480 V point without PPE costs points: a probe passing over it isn't a test, only letting go on it is
+    unsafe: node => !!(P.shift && P.shift.active) && PW().isP(mm, node) && !MT().S(mm).ppe && PW().liveAt(mm, node), level: () => { const c = P.profiles && P.profiles.current && P.profiles.current(); return P.shift && P.shift.active && P.shiftUI ? P.shiftUI.level : (c && { apprentice: 1, technician: 2, engineer: 3 }[c.diff]) || 1; },
     blown: f => !!E()[f.toLowerCase()], inOn: k => inputSides(k).plc, outOn, branch: branchOf,
     kin: (n, k) => { const v = branchOf(n); return powered() && (v ? !!v.kin : n === 'K1' && m.sim.contactor !== undefined ? !!m.sim.contactor : outOn(k)); },
     mA: anaMA, anaKey: () => Object.keys(m.io).filter(a => /^[IO]:1\.\d+$/.test(a)).map(a => anaMA(a[0], +a.split('.')[1])).join(),
@@ -569,7 +574,7 @@
   function render() {
     if (!m) return;
     const on3 = want3 && can3() && ctlView();
-    if (on3 && (!shown3 || for3 !== m)) { const el = T3().show(ctx3(m)); if (el) { art3.appendChild(el); shown3 = true; for3 = m; } } else if (!on3 && shown3) { T3().hide(); shown3 = false; }
+    if (on3 && (!shown3 || for3 !== m.id + side3())) { const el = T3().show(ctx3(m)); if (el) { art3.appendChild(el); shown3 = true; for3 = m.id + side3(); } } else if (!on3 && shown3) { T3().hide(); shown3 = false; }
     art.hidden = shown3; art3.hidden = !shown3; to3.hidden = shown3 || !ctlView() || !can3();
     if (shown3) T3().sync(); else box.classList.remove('cv-wide');
     const a = shown3 ? lastArt : draw(), i = sideInfo(), c = sideActs();
