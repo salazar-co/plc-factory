@@ -44,14 +44,16 @@
   const inc = (s, key, msg) => { if (!s._ev[key]) { s._ev[key] = true; s.incidents = (s.incidents || 0) + 1; s.events.push(msg); } };
   const DEFS = {
     coil: { first: true,
-      init(s) { s.loop = 0.5; s.n = 0; s.incidents = 0; s.gap = A.GAP; s.blankPrev = false; s.coil = 1; },
+      init(s) { s.loop = 0.5; s.n = 0; s.cutT = 0; s.incidents = 0; s.gap = A.GAP; s.blankPrev = false; s.coil = 1; },
       inputs(s, I) { I[2] = s.loop < 0.3; I[3] = s.loop > 0.8 && !s.flt.loopSw; },
       step(s, dt, O, air, L) {
         if (O[1]) s.loop += 0.18 * dt;
         if (s.loop > 1.15) { inc(s, 'floor', 'The strip loop has overfilled: steel strip is piling onto the floor.'); s.loop = 1.15; } else if (s.loop < 1) s._ev.floor = false;
-        const bl = !!O[2];
+        const bl = !!O[2]; s.cutT = Math.max(0, s.cutT - dt); if (!s.weakAir()) s._ev.die = false;
         if (bl && !s.blankPrev) {
+          s.cutT = 0.5; // the die's cylinder fills (air.js USE)
           if (s.loop < 0.1) s.once('tight', true, 'The strip is pulled tight: the loop is empty. Blank not cut.');
+          else if (s.weakAir()) s.once('die', true, `Only ${s.airBar().toFixed(1)} bar at the machine: the blanking die didn't go through the strip. Blank not cut.`);
           else if (s.v > 0 && !s.line.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(0.8)) < A.L + A.GAP)) { s.loop -= 0.12; s.n++; s.coil = Math.max(0, s.coil - 0.0015); L.newItem(s.lx(0.8), { kind: 'part', L: A.L, pressed: false, split: false, welded: false, badWeld: false, paint: 0, flaw: s.n % 9 === 0, rejected: false }); }
         }
         s.blankPrev = bl;
@@ -61,9 +63,11 @@
       init(s) { s.ram = 0; s.person = false; s.incidents = 0; s.gap = A.GAP; s.strokes = 0; s.toggleCurtain = () => { s.person = !s.person; s.events.push(s.person ? 'You reach into the light curtain.' : 'You step back out of the light curtain.'); }; },
       inputs(s, I) { const clear = !s.person && !s.flt.lcAlign; I[2] = s.pe(2.6); I[3] = (clear || !!s.flt.chAon) && !s.flt.chA; I[4] = clear; I[5] = !!s.resetHeld; I[6] = s.ram < 0.03 || s.ram > 0.97; },
       step(s, dt, O, air, L) {
-        if (O[1]) { const was = s.ram; s.ram += dt / 1.0; if (was < 0.5 && s.ram >= 0.5) { const b = at(s, 2.4, 0.15); if (b && !b.pressed) b.pressed = true; else if (!b) s.events.push('The press stroked with no part in the die.'); s.strokes++; } if (s.ram >= 1) s.ram = 0; }
-        if (O[1] && s.person) inc(s, 'hurt', 'DANGER: the press ram moved with someone inside the light curtain.'); else if (!s.person) s._ev.hurt = false;
-        if (O[1] && s.v > 0) { const b = at(s, 2.4, 0.3); if (b && !b.split) { b.split = true; s.events.push('The press stroked while the part was still moving: it split in the die.'); } }
+        const go = O[1] && !s.weakAir(); // the clutch needs air
+        if (O[1] && !go) s.once('clutch', true, `Only ${s.airBar().toFixed(1)} bar at the machine: the clutch can't hold, so the ram stays where it is.`); else if (go) s._ev.clutch = false;
+        if (go) { const was = s.ram; s.ram += dt / 1.0; if (was < 0.5 && s.ram >= 0.5) { const b = at(s, 2.4, 0.15); if (b && !b.pressed) b.pressed = true; else if (!b) s.events.push('The press stroked with no part in the die.'); s.strokes++; } if (s.ram >= 1) s.ram = 0; }
+        if (go && s.person) inc(s, 'hurt', 'DANGER: the press ram moved with someone inside the light curtain.'); else if (!s.person) s._ev.hurt = false;
+        if (go && s.v > 0) { const b = at(s, 2.4, 0.3); if (b && !b.split) { b.split = true; s.events.push('The press stroked while the part was still moving: it split in the die.'); } }
       },
       hold: (s, b) => false,
       sound: s => ({ motor: s.v > 0 ? 0.15 : 0, freq: 90, rattle: 0.03, whine: s.out[1] ? 0.2 : 0, wfreq: 70 }) },
@@ -72,14 +76,14 @@
       inputs(s, I) { I[2] = s.pe(2.6); I[3] = s.clamp > 0.95 && !s.flt.clampSw; I[4] = s.robot === 'ready'; I[5] = s.done > 0; },
       step(s, dt, O, air, L) {
         const b = at(s, 2.4, 0.15);
-        s.clamp = Math.max(0, Math.min(1, s.clamp + (O[1] && air && b ? 1 : -1) * dt / 0.4));
+        s.clamp = Math.max(0, Math.min(1, s.clamp + (O[1] && air && b ? s.airK() : -1) * dt / 0.4));
         const st = !!O[2]; s.done = Math.max(0, s.done - dt);
         if (st && !s.startPrev && s.robot === 'ready') { s.robot = 'busy'; s.rT = 0; s.part = b || null; if (!b) s.events.push('The robot was started with no part in the fixture. It welded thin air.'); }
         s.startPrev = st;
         if (s.robot === 'busy') {
           s.rT += dt; s.arm = Math.min(1, s.rT / 0.5);
           if (s.clamp < 0.9 && s.part) { inc(s, 'crash', 'CRASH: the robot torch hit a part that was not clamped. The robot has stopped.'); s.part.badWeld = true; s.part.welded = true; s.robot = 'fault'; s.rT = 0; }
-          else if (s.rT >= A.WELD_S) { if (s.part) { s.part.welded = true; if (s.flt.tip) s.part.badWeld = true; } s.robot = 'ready'; s.done = 0.3; s.part = null; s._ev.crash = false; }
+          else if (s.rT >= A.WELD_S) { if (s.part) { s.part.welded = true; if (s.flt.tip) s.part.badWeld = true; if (s.weakAir()) { s.part.badWeld = true; s.events.push(`Only ${s.airBar().toFixed(1)} bar at the machine: the clamps let the part move, so the weld is bad.`); } } s.robot = 'ready'; s.done = 0.3; s.part = null; s._ev.crash = false; }
         } else s.arm = Math.max(0, s.arm - dt * 2);
         if (s.robot === 'fault') { s.rT += dt; if (s.rT > 6) { s.robot = 'ready'; s.events.push('The robot has been reset by the robot technician after the crash.'); } }
         if (s.clamp > 0.95 && s.v > 0 && b) s.once('drag', true, 'The belt ran with the clamps closed: the part was dragged out of the fixture.'); else s._ev.drag = false;
@@ -92,7 +96,7 @@
         s.ex = O[2] ? Math.min(1, s.ex + dt / 2) : Math.max(0, s.ex - dt / 3);
         if (O[0]) s.runT += dt; if (O[1]) s.gunT += dt;
         if (O[1] && (s.ex < 0.9 || s.flt.filter)) inc(s, 'solvent', 'DANGER: spraying paint with no booth exhaust. Solvent vapour is building up.'); else if (!O[1]) s._ev.solvent = false;
-        if (O[1] && air) for (const b of inSec(s, 2.2, 2.8)) b.paint = Math.min(1.2, (b.paint || 0) + dt / 0.5 * (s.flt.nozzle ? 0.4 : 1));
+        if (O[1] && air) for (const b of inSec(s, 2.2, 2.8)) b.paint = Math.min(1.2, (b.paint || 0) + dt / 0.5 * (s.flt.nozzle || s.weakAir() ? 0.4 : 1));
         for (const b of inSec(s, 3.0, 99)) if (!b.pchk) { b.pchk = true; if ((b.paint || 0) < 0.9) s.events.push('A part left the booth with thin paint.'); }
       },
       sound: s => ({ motor: s.v > 0 ? 0.15 : 0, freq: 90, rattle: 0.03, whine: s.ex * 0.15, wfreq: 200, hiss: s.out[1] ? 0.2 : 0 }) },
@@ -100,7 +104,7 @@
       init(s) { s.flap = 0; s.rejBad = 0; s.rejGood = 0; s.gap = A.GAP; s.encN = 0; },
       inputs(s, I) { const b = at(s, 1.0, 0.2); I[2] = !!b; I[3] = !!b && !!partBad(b); const ph = Math.floor(s.beltPos / (A.ENC / 2)); I[4] = ph % 2 === 0 && !(s.flt.enc && Math.floor(ph / 2) % 3 === 0); },
       step(s, dt, O, air, L) {
-        s.flap = Math.max(0, Math.min(1, s.flap + (O[1] && air ? 1 : -1) * dt / 0.1));
+        s.flap = Math.max(0, Math.min(1, s.flap + (O[1] && air ? s.airK() : -1) * dt / 0.1));
         if (s.flap > 0.8) { const b = at(s, 3.0, 0.12); if (b) { b.state = 'rej'; b.t = 0; b.rejected = true; L.stats.rejected++; if (partBad(b)) s.rejBad++; else { s.rejGood++; L.stats.falseRej++; } } }
       },
       sound: s => ({ motor: s.v > 0 ? 0.15 : 0, freq: 90, rattle: 0.03, hiss: s.out[1] ? 0.1 : 0 }) }
@@ -248,7 +252,7 @@
   const fl = (id, cell, level, title, call, hint, part, action, key, print, extra) => Object.assign({ id, print, cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('a2-align', 'a2', 1, 'Light curtain knocked out of line', 'The press has stopped with its red light on. Nobody is near it, and RESET does nothing.',
-      'LC_A and LC_B (the safety card\'s In2 and In3) are both off with nobody in the curtain, so DCS_LC is off. A forklift clipped the receiver column. Lock out, realign the curtain until all beams are green. Then, after the power is back: press and pull out the E-stop (the safety task wants it tested after power-up), press RESET, then START.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
+      'LC_A and LC_B (the safety card\'s In2 and In3) are both off with nobody in the curtain, so DCS_LC is off. A forklift clipped the receiver column. Lock out, dump the air, realign the curtain until all beams are green. Then, after the power is back: press and pull out the E-stop (the safety task wants it tested after power-up), press RESET, then START.', 'curtain', 'realign', 'lcAlign', 'I:0/3'),
     fl('a3-clampsw', 'a3', 1, 'Clamp prox out of adjustment', 'The weld cell is stuck: the clamps are shut on a part but the robot never starts.',
       'CLAMP (O:0/1) is on and the clamps are visibly closed, but CLAMPED (I:0/3) is off, so R_START never comes on. The prox has backed out of its bracket. Lock out, dump the air, set it 2 mm from the clamp arm.', 'clampsw', 'adjust', 'clampSw', 'I:0/3'),
     fl('a4-filter', 'a4', 1, 'Booth exhaust filter clogged', 'The paint booth has stopped spraying. Unpainted parts are coming out.',
@@ -256,9 +260,9 @@
     fl('a6-paleye', 'a6', 1, 'Rack eye knocked out of line', 'The rack loader stopped picking. Parts are backing up into inspection.',
       'There is an empty rack in place, but RACK_PRESENT (I:0/4) is off. A forklift bumped the photo-eye bracket. Realign it.', 'paleye', 'realign', 'palEye', 'I:0/4'),
     fl('a1-loopsw', 'a1', 2, 'Loop high sensor dirty', 'Steel strip is piling up out of the loop pit at the coil feeder.',
-      'LOOP_HIGH (I:0/3) never comes on, so the uncoiler never stops. The sensor lens is covered in mill oil and dust. Lock out, clean it.', 'loopsw', 'clean', 'loopSw', 'I:0/3'),
+      'LOOP_HIGH (I:0/3) never comes on, so the uncoiler never stops. The sensor lens is covered in mill oil and dust. Lock out, dump the air, clean it.', 'loopsw', 'clean', 'loopSw', 'I:0/3'),
     fl('a2-chA', 'a2', 2, 'Light curtain channel A failed', 'The press has stopped with a red light. Pressing RESET does nothing.',
-      'LC_A (the safety card\'s In2) stays off with the curtain clear, while LC_B (In3) is on. DCS_LC shows fault 16#4001 (channel B active, channel A safe) and will not reset while the channels disagree. The receiver\'s OSSD1 output has failed. Lock out, replace the receiver. With the power back: press and pull out the E-stop, press RESET, then START.', 'curtain', 'replace', 'chA', 'I:0/3'),
+      'LC_A (the safety card\'s In2) stays off with the curtain clear, while LC_B (In3) is on. DCS_LC shows fault 16#4001 (channel B active, channel A safe) and will not reset while the channels disagree. The receiver\'s OSSD1 output has failed. Lock out, dump the air, replace the receiver. With the power back: press and pull out the E-stop, press RESET, then START.', 'curtain', 'replace', 'chA', 'I:0/3'),
     fl('a4-nozzle', 'a4', 2, 'Spray gun nozzle partly blocked', 'Inspection is rejecting a lot of parts for thin paint.',
       'GUN (O:0/1) fires on every part, but the spray pattern is narrow and spitting. Dried paint in the nozzle. Lock out, dump the air, clean the nozzle.', 'gun', 'clean', 'nozzle', 'O:0/1'),
     fl('a3-tip', 'a3', 3, 'Worn weld tip', 'Inspection is rejecting welded parts. The weld cell looks like it is working normally.',
@@ -266,7 +270,7 @@
     fl('a5-enc', 'a5', 3, 'Encoder coupling slipping', 'Inspection is letting bad parts through and throwing good ones in the reject bin.',
       'ENCODER (I:0/4) misses pulses (count them against a tape measure on the belt): the coupling set screw is loose, so the shift register falls behind the parts. Lock out, tighten the coupling.', 'encoder', 'tighten', 'enc', 'I:0/4'),
     fl('a1-dswire', 'a1', 3, 'Broken handshake wire', 'The coil feeder will not run. The press is running and ready.',
-      'The press turns its READY output (Local:2:O.Pt04.Data) on, but at the coil feeder DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7')
+      'The press turns its READY output (Local:2:O.Pt04.Data) on, but at the coil feeder DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, dump the air, reconnect it.', 'panel', 'rewire', 'dsWire', 'I:0/7')
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
@@ -299,7 +303,7 @@
   function machines() {
     const line = new PK.Line(TYPES, Object.assign({ ext: PLAN.ext }, LINE));
     return TYPES.map((t, i) => ({ id: 'a' + (i + 1), kind: 'station', st: t, mod: 'carparts', name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [PLAN.place[i][0], PLAN.place[i][1]], rot: PLAN.place[i][2], turn: PLAN.turns[i] || null, link: PLAN.turns[i] ? 0 : (PLAN.ext[i] || 0),
-      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: ['weld', 'paint', 'inspect'].includes(t) }));
+      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t !== 'palletizer' }));
   }
   const counters = m => { const c = PK.counters(m); const inc = m.line.stations.reduce((a, s) => a + (s.incidents || 0), 0); return { a: c.a, bad: c.bad + inc }; };
   const runningOK = (m, b) => { const c = counters(m); return c.bad <= b.bad && c.a >= b.a + 2; };

@@ -82,7 +82,9 @@
       analog(s) { return [Math.round(s.hl * 100) / 100, Math.round((s.meas + (s.flt.turbLens ? 0.4 : 0)) * 100) / 100]; },
       step(s, dt, O, air, L) {
         const up = s.prev(); s.qIn = up ? up.qOut : L.feed(L.t); const tin = up ? up.turb : L.feedTurb(L.t);
-        const inlet = O[1] && !s.flt.valve;
+        const low = !!L.air && s.weakAir(); // its spring shuts the valve when the air is too low to hold it open
+        if (low && O[1]) s.once('spring', true, `Only ${s.airBar().toFixed(1)} bar at the filter: the inlet valve's spring has shut it. No water gets through.`); else if (!low) s._ev.spring = false;
+        const inlet = O[1] && !s.flt.valve && !low;
         s.accepting = inlet;
         s.qOut = inlet ? s.qIn : 0;
         if (inlet) s.hl += s.qIn * 0.00045 * dt;
@@ -167,7 +169,7 @@
     feedDose(t) { return this.opts.feedDose ? this.opts.feedDose(t) : 20; }
     feedTurb(t) { return this.opts.feedTurb ? this.opts.feedTurb(t) : 2; }
     sink(t) { return this.opts.sink ? this.opts.sink(t) : demand(t); }
-    move(dt) { this.t += dt; }
+    move(dt) { this.t += dt; if (this.air) this.air.step(dt, this); } // (the plant's own compressed air, site.js)
     goodCase() { return false; }
     oee() { const st = this.stats, run = st.start === null ? 0 : this.t - st.start; return { run, good: Math.round(st.good), ideal: st.demand, oee: st.demand > 1 ? Math.min(1, st.good / st.demand) : 0 }; }
   }
@@ -344,7 +346,7 @@
     fl('w2-airlock', 'w2', 2, 'Coagulant pump air-locked', 'The settled water is getting cloudy. The coagulant pump is running at full speed.',
       'DOSE_SPEED (O:1.0) has gone to 100% but DOSE stays near 0. The dosing pump has an air lock in its suction line. Lock out, bleed the air from the pump head.', 'dosepump', 'bleed', 'airlock', 'O:1.0'),
     fl('w4-valve', 'w4', 2, 'Filter inlet valve stuck shut', 'The settling tank is full and the intake pumps keep stopping.',
-      'INLET (O:0/1) is on, but the valve stays shut: its actuator air line has split. Lock out, replace the air line.', 'valve', 'replace', 'valve', 'O:0/1'),
+      'INLET (O:0/1) is on, but the valve stays shut: its actuator air line has split. Lock out, dump the air, replace the air line.', 'valve', 'replace', 'valve', 'O:0/1'),
     fl('w4-turb', 'w4', 2, 'Dirty turbidimeter', 'The filter keeps backwashing over and over. It barely gets a minute of filtering in.',
       'TURB (I:1.1) reads about 0.45 NTU all the time, so the program starts a backwash every time it finishes one. The turbidimeter lens is coated. Clean it.', 'turbmeter', 'clean', 'turbLens', 'I:1.1', { noLockout: true }),
     fl('w1-level', 'w1', 3, 'Wet well level transmitter fouled', 'Raw water is flooding the intake building floor.',
@@ -399,7 +401,7 @@
   function machines() {
     const line = new Process(TYPES, { ext: PLAN.ext, ideal: 1, labels: { good: 'Good water (m³)', ideal: 'Town demand (m³)', note: 'OEE here is good water delivered against what the town asked for since the plant started. Low pressure, cloudy water and bad chlorine all pull it down.' } });
     return TYPES.map((t, i) => ({ id: 'w' + (i + 1), kind: 'station', st: t, mod: 'water', name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [PLAN.place[i][0], PLAN.place[i][1]], rot: PLAN.place[i][2], turn: PLAN.turns[i] || null, link: PLAN.turns[i] ? 0 : (PLAN.ext[i] || 0),
-      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: false, unit: true }));
+      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t === 'filter', unit: true }));
   }
   const counters = m => { const L = m.line, inc = L.stations.reduce((a, s) => a + (s.incidents || 0), 0); return { a: Math.floor(L.stats.good), bad: inc + Math.floor(L.stats.badWater) }; };
   const runningOK = (m, b) => { const c = counters(m); return c.bad <= b.bad && c.a >= b.a + 2; };
@@ -408,7 +410,7 @@
   const TREND_LABEL = { intake: ['Wet well', '%', 0, 100], coag: ['Dose', 'mg/L', 0, 40], settle: ['Blanket', 'm', 0, 3], filter: ['Head loss', 'm', 0, 3.5], clearwell: ['Free chlorine', 'mg/L', 0, 3], highlift: ['Pressure', 'bar', 0, 7] };
   function trendTick(M) {
     const L = M[0].line; if (L._trT !== undefined && L.t - L._trT < 1) return; L._trT = L.t;
-    for (const m of M) { const s = m.sim; s.trend = s.trend || []; s.trend.push(TREND[m.st](s)); if (s.trend.length > 240) s.trend.shift(); }
+    for (const m of M) { if (!TREND[m.st]) continue; const s = m.sim; s.trend = s.trend || []; s.trend.push(TREND[m.st](s)); if (s.trend.length > 240) s.trend.shift(); }
   }
   function readout(m) {
     const s = m.sim, rows = [];

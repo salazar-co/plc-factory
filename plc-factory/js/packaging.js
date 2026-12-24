@@ -120,6 +120,10 @@
     hasAir() { return !this.dumped && !this.sfDump && (!this.line.air || this.line.air.bar(this.idx) >= 3); } // sfDump: the safety dump valve YS1 has vented the air (safety circuit open)
     // the air pressure at the machine, bar: from your compressed air system (step 6 Part 3b), else the plant's steady 6 bar
     airBar() { return this.dumped || this.sfDump ? 0 : this.line.air ? this.line.air.bar(this.idx) : 6; }
+    // On a plant's own compressed air (site.js): weak is under 4 bar, and a cylinder's speed falls off below 4.5 bar. With
+    // the steady 6 bar (a bench) neither shows.
+    weakAir() { return !!this.line.air && this.airBar() < 4; }
+    airK() { return this.line.air ? Math.max(0.3, Math.min(1, this.airBar() / 4.5)) : 1; }
     next() { return this.line.stations[this.idx + 1] || null; }
     prev() { return this.line.stations[this.idx - 1] || null; }
     // (step 6 Part 6a) your line links: the machine before reads the next one's READY through your cable (link.js)
@@ -173,10 +177,11 @@
       if (this.idx === 0 && L.stats.start === null && this.v > 0) L.stats.start = L.t;
       if (this.def && this.def.step) this.def.step(this, dt, O, air, L);
       if (T === 'erector') {
-        const was = this.arm; this.arm = Math.max(0, Math.min(1, this.arm + (O[1] && air ? 1 : -1) * dt / 0.6));
+        const was = this.arm; this.arm = Math.max(0, Math.min(1, this.arm + (O[1] && air ? this.airK() : -1) * dt / 0.6));
         if (was < 0.95 && this.arm >= 0.95) {
           if (this.blanks <= 0) this.once('noblank', true, 'The forming arm cycled with an empty magazine.');
           else if (this.flt.cups) { this.blanks--; this.once('cups', true, 'The forming arm came back without opening the blank. It dropped inside the machine.'); }
+          else if (this.weakAir()) { this.blanks--; this.events.push(`Only ${this.airBar().toFixed(1)} bar at the machine: the vacuum cups let go of the blank and it dropped inside.`); }
           else {
             this.blanks--;
             const there = L.items.find(b => b.state === 'belt' && Math.abs(b.x - this.lx(0.8)) < K.L);
@@ -188,8 +193,8 @@
       }
       if (T === 'loader') {
         const sol = O[1] && air;
-        if (sol && !this.dropPrev && L.t - this.lastDrop >= 0.4) { this.lastDrop = L.t; if (this.supply && !this.flt.chute) this.parts.push({ x: this.lx(2.5), t: 0, miss: (this.counts.done++ * 7919) % 67 === 0 }); }
-        this.dropPrev = sol;
+        if (sol && !this.dropPrev && L.t - this.lastDrop >= 0.4) { this.lastDrop = L.t; if (this.weakAir()) this.once('gate', true, `Only ${this.airBar().toFixed(1)} bar at the machine: the loader gate moved, but not far enough to drop a product.`); else if (this.supply && !this.flt.chute) this.parts.push({ x: this.lx(2.5), t: 0, miss: (this.counts.done++ * 7919) % 67 === 0 }); }
+        this.dropPrev = sol; if (!this.weakAir()) this._ev.gate = false;
         for (const q of this.parts) {
           q.t += dt;
           if (q.t >= 0.3 && !q.done) {
@@ -202,7 +207,7 @@
         this.parts = this.parts.filter(q => q.t < 0.7);
       }
       if (T === 'weigher') {
-        const was = this.pusher; this.pusher = Math.max(0, Math.min(1, this.pusher + (O[1] && air ? 1 : -1) * dt / 0.25));
+        const was = this.pusher; this.pusher = Math.max(0, Math.min(1, this.pusher + (O[1] && air ? this.airK() : -1) * dt / 0.25));
         if (was < 0.5 && this.pusher >= 0.5) {
           const b = L.items.find(b => b.state === 'belt' && Math.abs(b.x - this.lx(3.0)) < b.L / 2 + 0.15);
           if (b && Math.abs(b.x - this.lx(3.0)) <= 0.15) { b.state = 'rej'; b.t = 0; L.stats.rejected++; if (b.products === K.PRODUCTS) { L.stats.falseRej++; this.events.push('A full case was rejected.'); } }
@@ -213,27 +218,27 @@
         for (const b of L.items) {
           if (b.state !== 'belt') continue;
           const lx = b.x - this.x0;
-          if (lx > 1.2 && lx < 1.5 && O[1] && air) b.folded = true;
+          if (lx > 1.2 && lx < 1.5 && O[1] && air && !this.weakAir()) b.folded = true;
           if (lx >= 1.9 && lx < 2.0 && !b.folded && !b.sealCheck) { b.sealCheck = true; this.jamNow('Flaps were not folded: a flap caught in the taping head. Machine jammed.', b); }
           if (lx >= 2.6 && !b.sealed && b.folded && !b.taped) { b.taped = true; if (this.tape > 0) { this.tape--; b.sealed = true; } }
         }
       }
       if (T === 'labeler') {
-        const was = this.pad; this.pad = Math.max(0, Math.min(1, this.pad + (O[1] && air && !this.flt.coil ? 1 : -1) * dt / 0.2));
+        const was = this.pad; this.pad = Math.max(0, Math.min(1, this.pad + (O[1] && air && !this.flt.coil ? this.airK() : -1) * dt / 0.2));
         if (was < 0.5 && this.pad >= 0.5 && this.labels > 0) {
           this.labels--;
           const b = L.items.find(b => b.state === 'belt' && Math.abs(b.x - this.lx(2.6)) <= 0.12);
-          if (b) b.labeled = true; else this.events.push('A label went on the belt instead of a case.');
+          if (this.weakAir()) this.events.push(`Only ${this.airBar().toFixed(1)} bar at the machine: the label fell off the pad.`); else if (b) b.labeled = true; else this.events.push('A label went on the belt instead of a case.');
         }
       }
       if (T === 'wrapper') {
         if (O[2]) this.temp += K.HEAT * (this.heatFrac == null ? 1 : this.heatFrac) * dt;
         this.temp -= (this.temp - K.AMB) * K.LOSS * dt; this.maxTemp = Math.max(this.maxTemp, this.temp);
-        const down = O[1] && air; this.bar = Math.max(0, Math.min(1, this.bar + (down ? 1 : -1) * dt / 0.3));
+        const down = O[1] && air; this.bar = Math.max(0, Math.min(1, this.bar + (down ? this.airK() : -1) * dt / 0.3));
         for (const b of L.items) {
           if (b.state !== 'belt') continue;
           const lx = b.x - this.x0;
-          if (this.bar > 0.9 && Math.abs(lx - 1.6) < 0.3) { if (this.v > 0) { this.jamNow('The seal bar came down on a moving case. Machine jammed.', b); continue; } b.seal = (b.seal || 0) + dt; }
+          if (this.bar > 0.9 && Math.abs(lx - 1.6) < 0.3) { if (this.v > 0) { this.jamNow('The seal bar came down on a moving case. Machine jammed.', b); continue; } b.seal = (b.seal || 0) + dt * (this.weakAir() ? 0.4 : 1); }
           if (lx > 2.6 && lx < 4.4) { b.heat = (b.heat || 0) + this.temp * dt; b.hot = (b.hot || 0) + dt; }
           if (lx >= 4.4 && b.wrap === null) {
             const avg = b.hot ? b.heat / b.hot : K.AMB;

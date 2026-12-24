@@ -50,14 +50,18 @@
       inputs(s, I) { I[2] = s.pe(4.5); },
       analog(s) { return [Math.round((s.flour + s.water + (s.flt.cell ? 3 : 0)) * 10) / 10]; },
       step(s, dt, O, air, L) {
-        if (O[1] && !s.flt.bridge) s.flour += 10 * dt;
-        if (O[2]) s.water += 5 * dt;
+        // the plant's own air (site.js) works the valves and the divider: at 3 to 4 bar they open part way, under 3 not at all
+        const bar = s.airBar(), va = !L.air || bar >= 4 ? 1 : bar >= 3 ? 0.4 : 0;
+        if (O[1] && !s.flt.bridge) s.flour += 10 * va * dt;
+        if (O[2]) s.water += 5 * va * dt;
+        if (va < 1 && (O[1] || O[2])) s.once('valve', true, `Only ${bar.toFixed(1)} bar at the machine: the flour and water valves don't open all the way.`); else if (va === 1) s._ev.valve = false;
+        if (va < 1 && O[4]) s.once('divide', true, `Only ${bar.toFixed(1)} bar at the machine: the divider can't cut the dough.`); else if (va === 1) s._ev.divide = false;
         const kg = s.flour + s.water;
         s.once('over', kg > 40, 'The mixing bowl overflowed. Dough on the floor.'); if (kg > 40) { s.overflow++; s.flour *= 40 / kg; s.water *= 40 / kg; }
         if (O[3] && kg > 1) s.mixT += dt;
         s.mixOn = O[3] ? Math.min(1, s.mixOn + dt * 2) : Math.max(0, s.mixOn - dt);
         s.divT += dt;
-        if (O[4] && kg >= D.PIECE * 0.5 && s.v > 0 && s.divT >= 0.5) {
+        if (O[4] && va === 1 && kg >= D.PIECE * 0.5 && s.v > 0 && s.divT >= 0.5) {
           const clear = !L.items.some(b => b.state === 'belt' && Math.abs(b.x - s.lx(0.6)) < D.L + D.GAP);
           if (clear) {
             s.divT = 0;
@@ -147,10 +151,10 @@
       inputs(s, I) { I[2] = s.pe(2.55); I[3] = s.bagOpenT > 0.4 && !s.dud; I[4] = s.bags > 0 && !s.flt.mag; },
       step(s, dt, O, air, L) {
         const open = O[1] && air;
-        if (open && !s.openPrev) { if (s.bags > 0 && !s.flt.mag) { s.bags--; s.n++; s.dud = s.n % 9 === 0 || !!s.flt.jet; } else s.dud = true; s.bagOpenT = 0; }
+        if (open && !s.openPrev) { if (s.bags > 0 && !s.flt.mag) { s.bags--; s.n++; s.dud = s.n % 9 === 0 || !!s.flt.jet || s.weakAir(); if (s.weakAir()) s.once('jet', true, `Only ${s.airBar().toFixed(1)} bar at the machine: the air jet can't blow the bag open.`); else s._ev.jet = false; } else s.dud = true; s.bagOpenT = 0; }
         s.openPrev = open;
         if (open) s.bagOpenT += dt; else if (s.pusher < 0.05) s.bagOpenT = 0;
-        const was = s.pusher; s.pusher = Math.max(0, Math.min(1, s.pusher + (O[2] && air ? 1 : -1) * dt / 0.5));
+        const was = s.pusher; s.pusher = Math.max(0, Math.min(1, s.pusher + (O[2] && air ? s.airK() : -1) * dt / 0.5));
         if (was < 0.95 && s.pusher >= 0.95) {
           const b = atX(s, 2.4, 0.12);
           if (b && !b.bagged) { if (s.bagOpenT > 0.4 && !s.dud) b.bagged = true; else { b.squashed = true; b.bagged = true; s.events.push('The pusher rammed a loaf into a bag that was not open. Squashed loaf.'); } }
@@ -338,7 +342,7 @@
   const fl = (id, cell, level, title, call, hint, part, action, key, extra) => Object.assign({ id, print: extra && extra.print || 'I:0/2', cell, level, title, call, hint, fix: { part, action }, inject(m) { m.sim.flt[key] = true; }, repair(m) { m.sim.flt[key] = false; } }, key === 'dsWire' ? { fixed(m) { return !m.sim.flt.dsWire; } } : {}, extra || {});
   const FAULTS = [
     fl('d1-bridge', 'd1', 1, 'Flour bridged in the silo', 'The mixer has stopped making dough. The flour valve is open but the bowl is not filling.',
-      'FLOUR (O:0/1) is on, WEIGHT is not rising. Damp flour has bridged over the silo outlet. Lock out, then use the silo air pad / rap the cone to break the bridge.', 'silo', 'clear', 'bridge', { print: 'O:0/1' }),
+      'FLOUR (O:0/1) is on, WEIGHT is not rising. Damp flour has bridged over the silo outlet. Lock out, dump the air, then use the silo air pad / rap the cone to break the bridge.', 'silo', 'clear', 'bridge', { print: 'O:0/1' }),
     fl('d6-mag', 'd6', 1, 'Bag magazine misfeed', 'The bagger stopped with its amber light on. Bread is backing up into the slicer.',
       'BAGS_OK (I:0/4) is off, but the magazine has bags. The bag stack has slipped sideways off its guide pins. Lock out, dump the air, reseat the stack.', 'bagmag', 'clear', 'mag', { print: 'I:0/4' }),
     fl('d7-paleye', 'd7', 1, 'Tray eye knocked out of line', 'The tray stacker stopped picking. Bagged loaves are backing up.',
@@ -362,7 +366,7 @@
       hint: 'A hand-held probe in the oven reads about 270 °C, but TEMP (I:1.0) shows about 215 °C. TEMP_RAW is right for the real heat (14.8 mA is 270 °C on the 0 to 400 °C transmitter), so the scaling rung is wrong: the CPT divides by 20.0 where it should divide by (20.0 - 4.0), the 16 mA span. Fix the CPT and download.',
       wrong: (ch, lo, hi) => `(IR:${ch} - 4.0) * (${P.lx.f1(hi)} - ${P.lx.f1(lo)}) / 20.0 + ${P.lx.f1(lo)}` }),
     fl('d1-dswire', 'd1', 3, 'Broken handshake wire', 'The mixer will not divide. The proofer is running and ready, but the mixer sits there with its amber light on.',
-      'The proofer turns its READY output (Local:2:O.Pt04.Data) on, but at the mixer DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, reconnect it.', 'panel', 'rewire', 'dsWire', { print: 'I:0/7' })
+      'The proofer turns its READY output (Local:2:O.Pt04.Data) on, but at the mixer DS_READY (I:0/7) is 0 V. The handshake wire has come out of its terminal. Measure both ends, lock out, dump the air, reconnect it.', 'panel', 'rewire', 'dsWire', { print: 'I:0/7' })
   ];
   const panelPart = names => ({ name: 'Control panel wiring', actions: [['rewire', 'Reconnect a loose wire']],
     look: s => s.flt.dsWire ? 'The DS_READY wire from the next machine (terminal I:0/7) has pulled out of its terminal.' : 'All the terminal screws are tight.',
@@ -413,7 +417,7 @@
   function machines() {
     const line = new PK.Line(TYPES, Object.assign({ ext: PLAN.ext }, LINE));
     return TYPES.map((t, i) => ({ id: 'd' + (i + 1), kind: 'station', st: t, mod: 'bakery', name: `${i + 1}: ${NAMES[t]}`, short: NAMES[t], origin: [PLAN.place[i][0], PLAN.place[i][1]], rot: PLAN.place[i][2], turn: PLAN.turns[i] || null, link: PLAN.turns[i] ? 0 : (PLAN.ext[i] || 0),
-      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t === 'bagger' }));
+      io: ioFor(t), wos: WO[t], init: [], good: program(t), loads: LOADS(t), sim: line.stations[i], Sim: WO[t][0].test.Sim, line, air: t === 'bagger' || t === 'mixer' }));
   }
   const counters = m => { const c = PK.counters(m); const inc = m.line.stations.reduce((a, s) => a + (s.incidents || 0), 0); return { a: c.a, bad: c.bad + inc }; };
   const runningOK = (m, b) => { const c = counters(m); return c.bad <= b.bad && c.a >= b.a + 2; };

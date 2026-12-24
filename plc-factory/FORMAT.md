@@ -1362,23 +1362,36 @@ Tests: run-all group `skills7d` (`plc-factory-tests/skills7d-checks.js`), the br
 ## The ready-made plants' own switchboard and air (js/site.js)
 
 Your factory has you plan its 480 V side, its air and UCP-1; a ready-made plant comes with them installed and running.
-`js/site.js` (`PLCF.SITE`, DOM-free) keeps what each such plant has. Part 1: the bottling plant (`SITES.bottling`).
+`js/site.js` (`PLCF.SITE`, DOM-free) keeps what each such plant has: one entry in `SITES` for each of the five.
+They all share packaging.js's floor plan, so they share one hall.
 
 - `SITES[id]`: `hall` (the shape of `FACTORY.HALL`: walls, `msb`, `comp`; `comp.east` adds an east wall to the compressor
-  room), `rate` and `sizes` for the air's demand, `pads` (compressors and dryer over what `AIR.suggest` picks).
+  room, `air` is the header's height, 3.4 m if left out), `ucp` and `wo` (UCP-1's machine id and work order: its own in each
+  plant, so each keeps its own program in the save), `rate` (900 over the seconds an item takes) and `sizes` for the air's demand, `pads` (compressors and dryer over what `AIR.suggest` picks).
 - `use(id)` picks the plant (in the browser when the file loads, from the menu's choice; `null` for none). `hall()` is the
   active plant's hall, else `FACTORY.HALL`: air.js, factoryhall.js, airhall.js and utilhall.js build in whichever it is.
 - `attach(MACHINES)` (main.js, before the saves are read): `line.air` (air.js `runtime`), `SITE.list` (the feeders),
-  each machine's `mccFeed` for its prints, and UCP-1 as machine `bu1` (not `u1`, which main.js clears without a factory).
-- Feeders `{ n, id, name, amps, awg, len, load, on, lock, who }`: a machine's breaker is its panel's Q1 (`power.mainA`), a
+  each machine's `mccFeed` for its prints, and UCP-1 as machine `bu1`, `ku1`, `au1`, `du1` or `wu1` (not `u1`, which main.js clears without a factory).
+- Feeders `{ n, id, name, amps, awg, len, load, on, trip, short, lock, who }`: a machine's breaker is its panel's Q1 (`power.mainA`), a
   packaged unit's its MOP (`PWR.pkgPlate`), the cable by NEC 240.4(D) and 2% drop. `feederDo(n, 'off'|'on'|'lock'|'unlock', who)`.
 - Lockout in two places: `wire(MACHINES)` turns `m.loto.power`, `lock` and `who` (and the compressors' `m.lotoPts`) into the
   sum of the machine's own disconnect (`m.loto.own`) and its feeder (`m.loto.fd`). With the feeder off, power.js has no
   voltage on the line side of DS1 either.
+- Air each machine uses: `AIR.USE` by machine type; `low` is what the low-air message says goes wrong there, `act(st)` is air
+  not tied to an output. What low air does: `Station.weakAir()` (under 4 bar) and `airK()` (cylinder speed) in packaging.js,
+  used there and in the other plants' modules; without `line.air` (a bench) neither shows.
 - UCP-1 (`UTIL.planAir`): each compressor's run and alarm contacts, the header's PT, the amber beacon BCN-1. Low air (under
-  5.8 bar for 3 s) latches until RESET; a compressor fault lights it at once. WO-7901 tests it.
+  5.8 bar for 3 s) latches until RESET; a compressor fault lights it at once. WO-7901 to WO-7905 test it.
 - In 3D: `buildSite()` in factoryhall.js; presses go through `cb.press('factory', ...)` as in your factory.
-- Breakdowns on a shift don't touch any of this yet. Tests: `run-all.js --only=site`, browser part `site`.
+- Breakdowns on a shift (`faults(MACHINES)`, `parts(m)`; shift.js adds them to the plant's own, at most one of each kind a
+  shift): the lead compressor's cooler and the header transmitter drifting low (util.js), a cracked fitting at a machine's
+  valve manifold (air.js, `LEAK_ON`: the machines where it shows), a machine's feeder tripped on a chafed cable, and
+  UCP-1's own wiring (wiring.js `utilitySymptom` words those calls).
+- A tripped feeder: `trip` (the handle halfway; `off` resets it) and `short` (a cable fault past it: closing it trips it
+  again). Its cable is locked out at the breaker itself: `breakerPt('F3')`, the call's `loto`. Its part is `feed:F3`,
+  opened from MSB-1's feeder table on a shift ("Look at it"). The transmitter's part is `pt:PT-201`.
+- A fault's `healthy(m)`, when it has one, must hold before its call closes (the controller reset, the alarm cleared).
+- Tests: `run-all.js --only=site` and `--only=site4` (breakdowns), browser parts `site` and `shift`.
 
 ## Game loop
 

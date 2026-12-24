@@ -38,7 +38,7 @@
     else if (action === 'pipe' && P.pipePlan) P.pipePlan.open();
     else if (action === 'air' && P.airPlan) P.airPlan.open();
     else if (/^(pv|hoa|tank|tv|pd|pi|ti|vi):/.test(action) && P.pipeHall) P.pipeHall.press(action);
-    else if (/^(av|cm|cd|ci|ai):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
+    else if (/^(av|cm|cd|ci|ai|ap):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
     else if (/^sh:/.test(action) && P.sumpHall) P.sumpHall.press(action);
     else if (/^nc:/.test(action) && P.netHall) P.netHall.press(action);
     else if (action === 'sump' && P.sumpPlan) P.sumpPlan.open();
@@ -124,7 +124,7 @@
     if (f.spare) return '<td></td>';
     if (f.fixed) return `<td><small>Stays on: ${esc(f.fixed)}</small></td>`;
     const b = (act, t) => `<button data-fd="${f.n}:${act}">${t}</button>`;
-    return `<td class="fc-fd">${f.lock ? `<b>OFF, locked by ${esc(f.who)}</b> ${b('unlock', 'Remove my lock')}` : f.on ? `ON ${b('off', 'Turn OFF')}` : `<b>OFF</b> ${b('lock', 'Put my lock on')} ${b('on', 'Turn ON')}`}</td>`;
+    return `<td class="fc-fd">${f.lock ? `<b>OFF, locked by ${esc(f.who)}</b> ${b('unlock', 'Remove my lock')}` : f.trip ? `<b class="trip">TRIPPED</b> ${b('off', 'Reset it to OFF')}` : f.on ? `ON ${b('off', 'Turn OFF')}` : `<b>OFF</b> ${b('lock', 'Put my lock on')} ${b('on', 'Turn ON')}`}${f.m && P.shift && P.shift.active ? ` <button data-fl="${f.n}">Look at it</button>` : ''}</td>`;
   }
   function meterHTML() {
     const g = G(), load = site() ? site().liveLoad(g.MACHINES, g.LINE) : P.PWR && g && g.save.factory ? P.PWR.liveLoad(g.MACHINES, g.save.factory, g.LINE) : null;
@@ -150,7 +150,7 @@
   }
   // Single-line drawing: utility, transformer T-1, the main, the meter, the bus and the twelve feeders
   function sld(job) {
-    const W = 780, Hs = 372, cx = 110, bx0 = 50, bx1 = 760, by = 228, X = (x, y, t, c, a) => `<text x="${x}" y="${y}"${c ? ` class="${c}"` : ''}${a ? ` text-anchor="${a}"` : ''}>${esc(t)}</text>`;
+    const W = 780, Hs = site() ? 420 : 372, cx = 110, bx0 = 50, bx1 = 760, by = 228, X = (x, y, t, c, a) => `<text x="${x}" y="${y}"${c ? ` class="${c}"` : ''}${a ? ` text-anchor="${a}"` : ''}>${esc(t)}</text>`;
     const L = (x1, y1, x2, y2, col, w) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col || '#e9eef2'}" stroke-width="${w || 2.5}"/>`;
     const o = [`<svg viewBox="0 0 ${W} ${Hs}" role="img" aria-label="Single-line drawing of ${esc(M.id)}">`];
     o.push(L(cx, 8, cx, 52), X(cx + 16, 24, 'Utility, ' + M.xfmr.pri + ', 3 phase'), X(cx + 16, 42, 'overhead line from the street', 'm'));
@@ -167,7 +167,8 @@
       const x = bx0 + 30 + i * ((bx1 - bx0 - 60) / (M.feeders - 1));
       o.push(L(x, by, x, by + 30), `<rect x="${x - 9}" y="${by + 30}" width="18" height="18" fill="#1b232a" stroke="${f.spare ? '#6d7b86' : '#ffd23f'}" stroke-width="2"/>`, L(x, by + 48, x, by + 84, f.spare ? '#6d7b86' : '#e9eef2'));
       o.push(`<path d="M${x - 5} ${by + 78} L${x} ${by + 88} L${x + 5} ${by + 78}" fill="none" stroke="${f.spare ? '#6d7b86' : '#e9eef2'}" stroke-width="2"/>`);
-      o.push(X(x, by + 106, 'F' + f.n, 's', 'middle'), X(x, by + 122 + (i % 2) * 14, f.spare ? 'SPARE' : f.name, 'm', 'middle')); // every other name a line lower: 18 feeders are close together
+      o.push(X(x, by + 106, 'F' + f.n, 's', 'middle'), site() ? `<text x="${x - 4}" y="${by + 120}" class="m" transform="rotate(38 ${x - 4} ${by + 120})">${esc(f.spare ? 'SPARE' : f.name.replace(/ (panel|compressor|dryer)$|, by .*$/, ''))}</text>`
+        : X(x, by + 122 + (i % 2) * 14, f.spare ? 'SPARE' : f.name, 'm', 'middle')); // slanted, or every other name a line lower: 18 feeders are close together
     });
     o.push('</svg>');
     return o.join('');
@@ -221,11 +222,14 @@
     $('#fc-close').onclick = close;
     if (view === 'job') bindJob();
     if (view === 'msb') el.querySelectorAll('[data-fd]').forEach(x => x.onclick = () => {
-      const g = G(), [n, act] = x.dataset.fd.split(':'), pr = P.profiles && P.profiles.current(), msg = site().feederDo(+n, act, (pr && pr.name) || 'you'); if (!msg) return;
+      const g = G(), [n, act] = x.dataset.fd.split(':'), pr = P.profiles && P.profiles.current(), fd = site().list[n - 1], msg = site().feederDo(+n, act, (pr && pr.name) || 'you'); if (!msg) return;
       if (P.sound) P.sound.play(/lock/.test(act) ? 'lock' : 'clunk', g.MACHINES[0]);
-      g.toast(msg, act === 'lock' ? 'ok' : ''); if (g.scene.refreshMSB) g.scene.refreshMSB();
+      g.toast(msg, act === 'lock' ? 'ok' : fd.trip ? 'warn' : '');
+      if (fd.trip && P.shiftUI) P.shiftUI.charge(100, `MSB-1 F${n}: you closed the breaker onto a shorted cable.`); if (g.scene.refreshMSB) g.scene.refreshMSB();
       const b = el.querySelector('.fc-body'), y = b.scrollTop; render(); el.querySelector('.fc-body').scrollTop = y;
     });
+    // on a shift: the breaker and its cable, to test and repair
+    if (view === 'msb') el.querySelectorAll('[data-fl]').forEach(x => x.onclick = () => { const f = site().list[x.dataset.fl - 1], m = G().MACHINES.find(q => q.id === f.m); close(); if (m && P.shiftUI) P.shiftUI.inspect(m, 'feed:F' + f.n); });
     if (view === 'air') {
       const b = $('#fc-airplan'); if (b) b.onclick = () => { close(); P.airPlan.open(); };
       el.querySelectorAll('[data-cm]').forEach(x => x.onclick = () => { if (P.airHall) P.airHall.press('cm:' + x.dataset.cm); render(); });

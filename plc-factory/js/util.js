@@ -240,7 +240,7 @@
     outs.push({ addr: 'O:0/0', tag: 'AIR_BEACON', desc: 'Amber beacon over the compressor room door: ON for low air or a compressor fault', cls: { kind: 'lt', pre: 'LT', fixed: 'BCN-1', color: 'A', what: 'Amber beacon BCN-1 over the compressor room door (24 V DC)' }, src: { k: 'beacon' } });
     for (const r of c.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt' && ai.length < N_AI) ai.push(Object.assign({ addr: 'I:1.' + ai.length }, airPT(p)));
     const low = { bit: 'B3:0/0', tmr: 'T4:0', pt: ai[0].addr, dev: ai[0].dev };
-    const pl = { site: true, ins, outs, ai, ao: [], tic: null, left: [], pumps: [], xvs: [], svs: [], tanks: [], sws: [], comps, cp: null, bits: {}, tmrs: {}, reset: 'I:0/' + RESET_PT, filler: null, low, beacon: outs[0].addr,
+    const pl = { site: true, wo: c.wo || null, ins, outs, ai, ao: [], tic: null, left: [], pumps: [], xvs: [], svs: [], tanks: [], sws: [], comps, cp: null, bits: {}, tmrs: {}, reset: 'I:0/' + RESET_PT, filler: null, low, beacon: outs[0].addr,
       extra: { [low.bit]: { tag: 'AIR_LOW', desc: `Low air alarm: ${low.dev} under ${AL.air.toFixed(1)} bar for 3 s (latched until RESET)` }, [low.tmr]: { tag: 'AIR_LOW_TMR', desc: `Times ${low.dev} under ${AL.air.toFixed(1)} bar, 3 s` } } };
     pl.key = 'site|' + JSON.stringify([ins, outs, ai].map(a => a.map(x => x.tag + x.addr)));
     return pl;
@@ -277,7 +277,7 @@
   function airWO(pl, good) {
     const L = pl.low, cs = list(pl.comps.map(x => x.id));
     return {
-      id: 'WO-U1', num: 'WO-7901', from: 'The utilities integrator', title: 'UCP-1: the compressed air watch',
+      id: (pl.wo || ['WO-U1'])[0], num: (pl.wo || [0, 'WO-7901'])[1], from: 'The utilities integrator', title: 'UCP-1: the compressed air watch',
       brief: `UCP-1 watches the plant's compressed air: ${cs} in the compressor room and the header's pressure at ${L.dev}. The compressors run themselves on their own pressure settings. UCP-1 tells people when something is wrong: an amber beacon over the compressor room door, and the alarms on its own HMI. Download and test runs its program on the integrator's bench: a short dip, low air, and a fault on each compressor. The program works as it is: read it, change it, and see what the test says.`,
       req: [`The beacon comes on when ${L.dev} reads under ${AL.air.toFixed(1)} bar for 3 s, and not for a short dip`, 'The low-air alarm latches: it stays on until RESET on the HMI', 'A compressor fault turns the beacon on at once'],
       learn: ['Every machine\'s regulator is set at 5.5 bar and needs about 0.3 bar more coming in. So 5.8 bar at the header is the last moment to act, not the first moment the line stops.',
@@ -722,7 +722,7 @@
         cp: () => { const S = C.line && C.line.sump, T = SUMP() && SUMP().TAGS; if (!S || !T) return { ok: false, run: false }; const pit = S.read(T.pit); return { ok: !(pit && pit.alarm), run: T.pumps.some(id => { const x = S.read(id); return !!(x && x.run); }) }; },
         reset: () => C.resetHeld,
         val: s => {
-          if (s.k === 'ap') { const A = C.line && C.line.air, x = A && A.read(s.id); return x ? Math.max(0, x.p) : 0; }
+          if (s.k === 'ap') { const A = C.line && C.line.air, x = A && A.read(s.id); return x ? Math.max(0, x.p + ((C.flt.tOff || {})[s.id] || 0)) : 0; }
           const r = C.pipe(), x = r && r.read(s.id); if (!x) return 0;
           // (Part 7b) flt.tOff: a transmitter reading off (moisture in TT-101's head shunts its RTD: it reads low)
           return s.k === 'lt' ? x.level * 100 : s.k === 'p' ? Math.max(0, x.p) : s.k === 'dp' ? x.p : s.k === 't' ? x.t + ((C.flt.tOff || {})[s.id] || 0) : s.k === 'q' ? Math.abs(x.q) * 1000 : 0;
@@ -738,6 +738,8 @@
     setAO(a) { this.ao = a ? a.slice(0, 4) : [0, 0, 0, 0]; }
     step(dt) {
       this.t += dt;
+      // (Part 7b) a transmitter drifting (flt.tTo): its error creeps toward the target, 0.04 °C (or bar) a second
+      if (this.flt.tTo) for (const id in this.flt.tTo) { const o = this.flt.tOff || (this.flt.tOff = {}), now = o[id] || 0, to = this.flt.tTo[id]; o[id] = now + Math.sign(to - now) * Math.min(Math.abs(to - now), dt * 0.04); }
       const rt = this.pipe();
       if (!rt) { // no product piping (a ready-made plant's UCP-1): the compressors' disconnects and the alarms
         const LP = this.m && this.m.lotoPts, A = this.line && this.line.air;
@@ -765,8 +767,6 @@
       const air = this.airP();
       rt.ctl = rt.ctl || { run: {} };
       // (Part 7b) the lockout points of the pumps and the compressors: a disconnect off means that motor has no power
-      // (Part 7b) a transmitter drifting (flt.tTo): its error creeps toward the target, 0.04 °C a second
-      if (this.flt.tTo) for (const id in this.flt.tTo) { const o = this.flt.tOff || (this.flt.tOff = {}), now = o[id] || 0, to = this.flt.tTo[id]; o[id] = now + Math.sign(to - now) * Math.min(Math.abs(to - now), dt * 0.04); }
       const LP = this.m && this.m.lotoPts, A = this.line && this.line.air;
       if (LP) {
         rt.ctl.off = rt.ctl.off || {};
@@ -1006,7 +1006,7 @@
   // the pumps a breakdown can turn loose: on UCP-1 (not air-operated), not a submersible (its motor is sealed on it)
   const slipPumps = (m, pl) => pl.pumps.filter(p => !p.aodd && p.start && (pumpDef(m, p.id) || {}).wet !== true);
   function faults(m) {
-    const pl = m.util, out = []; if (!pl) return out;
+    const pl = m.util, out = [], ID = m.id; if (!pl) return out; // (a ready-made plant's UCP-1 has its own id)
     const A = m.line && m.line.air, tic = pl.tic;
     for (const p of slipPumps(m, pl)) {
       const d = pumpDef(m, p.id), cf = d && d.fam === 'cf', dry = p.dryT ? p.dry : null;
@@ -1019,17 +1019,35 @@
         after: `turn ${p.id}'s disconnect back ON, then RESET on UCP-1's HMI (the trips latch) and start the line if it stopped`,
         inject(m) { const rt = m.sim.pipe(); if (rt) rt.flt.slip[p.id] = true; }, repair(m) { const rt = m.sim.pipe(); if (rt) delete rt.flt.slip[p.id]; } });
     }
-    if (A && A.pl) for (const c of A.pl.cs) {
-      const mon = pl.comps.find(x => x.id === c.id), one = A.pl.cs.length === 1;
+    // (a ready-made plant: the lead compressor, C-1. C-2 stands by, so nothing would show on it)
+    if (A && A.pl) for (const c of pl.site ? A.pl.cs.slice(0, 1) : A.pl.cs) {
+      const screw = /^(screw|vsd)$/.test(c.d.kind), mon = pl.comps.find(x => x.id === c.id), one = A.pl.cs.length === 1;
       out.push({ id: `${ID}-cooler-${c.id}`, print: mon ? mon.ok : undefined, cell: ID, level: 2, loto: c.id,
         title: `${c.id}'s cooler packed with dust`,
         call: one ? `${mon ? `UCP-1's screen shows a ${c.id} fault` : `${c.id} has stopped`}, and the plant air is falling. Under about 4 bar the machines stop.` : `${mon ? `UCP-1's screen shows a ${c.id} fault` : `${c.id} has stopped`}. The other compressor is carrying the line, with nothing spare.`,
         ready(m) { const x = m.line.air.read(c.id); return !!(x && x.trip); },
-        hint: `${c.id}'s controller shut it down on high discharge temperature. The oil carries the compressor's heat to its cooler, and a cooler that can't breathe can't get rid of it. Read its display, lock it out at its disconnect, open it up and look at the cooler. After the fix its switch goes OFF and back to AUTO to reset the controller.`,
+        hint: `${c.id}'s controller shut it down on high discharge temperature. ${screw ? 'The oil carries the compressor\'s heat to its cooler' : 'A compressor gets rid of its heat through its cooler'}, and a cooler that can't breathe can't get rid of it. Read its display, lock it out at its disconnect, open it up and look at the cooler. After the fix its switch goes OFF and back to AUTO to reset the controller.`,
         fix: { part: 'comp:' + c.id, action: 'cooler' }, repairNote: 'The cooler is blown out from the inside with low-pressure air: the fins are clean.',
         after: `turn ${c.id}'s disconnect back ON, its switch OFF and back to AUTO to reset its controller${one ? ', then start the line from the central HMI' : ''}`,
-        inject(m) { const x = m.line.air.pl.cs.find(o => o.id === c.id); if (x) { x.hot = true; x.heat = Math.max(x.heat || 0, 110); } },
+        // back in service only once its controller is reset, with its switch in AUTO
+        healthy(m) { const x = m.line.air.read(c.id); return !!(x && !x.trip && !x.lock && x.mode === 'auto'); },
+        inject(m) { const x = m.line.air.pl.cs.find(o => o.id === c.id); if (!x) return; x.hot = true; x.heat = Math.max(x.heat || 0, 110);
+          // one that starts and stops may stand still for the whole shift: it shut down at the end of its last run
+          if (pl.site && x.d.ctl === 'ss') { x.heat = 120; x.trip = x.latch = true; x.state = 'trip'; x.q = 0; m.line.air.pl.events.push({ k: 'hot', id: x.id }); } },
         repair(m) { const x = m.line.air.pl.cs.find(o => o.id === c.id); if (x) { x.hot = false; x.heat = 0; } } });
+    }
+    // a ready-made plant's header transmitter drifting low: a low air alarm with plenty of air in the pipe
+    if (pl.site && pl.low) {
+      const d = pl.low.dev;
+      out.push({ id: `${ID}-ptdrift-${d}`, print: pl.low.pt, cell: ID, level: 2, noLockout: true,
+        title: `${d} reading low: its zero has drifted`,
+        call: `The amber beacon over the compressor room door is on, and UCP-1's screen says the air is low. The machines all run fine.`,
+        ready(m) { return (m.sim.active || []).some(a => /^airlow$|:low$/.test(a.id)); },
+        hint: `Don't trust one reading. Compare ${d} with a gauge on the same air: receiver R-1's, or the gauge on any machine's regulator. If they agree with each other and not with ${d}, the air is fine and the transmitter is wrong. Shut its isolation valve, vent it to zero pressure, and it should read 0.0 bar at 4.00 mA.`,
+        fix: { part: 'pt:' + d, action: 'cal', alt: ['replace'] }, repairNote: `Vented, ${d} reads 0.0 bar at 4.00 mA again, and back on the header it reads what R-1's gauge reads.`,
+        after: 'then RESET on UCP-1\'s HMI (the low air alarm latches)',
+        healthy(m) { return !m.plc.read(pl.low.bit) && !(m.sim.active || []).some(a => /^airlow$|:low$/.test(a.id)); },
+        inject(m) { (m.sim.flt.tTo = m.sim.flt.tTo || {})[d] = -2.4; }, repair(m) { if (m.sim.flt.tTo) delete m.sim.flt.tTo[d]; if (m.sim.flt.tOff) delete m.sim.flt.tOff[d]; } });
     }
     if (tic) {
       out.push({ id: ID + '-ttwet', print: tic.pv, cell: ID, level: 3, noLockout: true,
@@ -1084,15 +1102,23 @@
         } };
     }
     if (A && A.pl) for (const c of A.pl.cs) {
+      const screw = /^(screw|vsd)$/.test(c.d.kind);
       out['comp:' + c.id] = { name: `${c.id} ${c.d.name.replace(/ [A-Z]+-\d+$/, '').toLowerCase()}`,
-        actions: [['cooler', 'Blow out the cooler'], ['filter', 'Change the air intake filter'], ['sep', 'Change the oil separator']],
+        actions: [['cooler', 'Blow out the cooler'], ['filter', 'Change the air intake filter'], screw ? ['sep', 'Change the oil separator'] : ['valves', c.d.kind === 'piston' ? 'Change the valve plates' : 'Change the tip seals']],
         look: () => {
           const x = A.read(c.id), T = Math.round(A.tDis(c.id));
           const disp = x.lock ? 'Its display is dark: locked out.' : x.trip ? (x.latch ? `Its display: SHUTDOWN, HIGH DISCHARGE TEMP, ${T} °C.` : 'Its display: THERMAL TRIP. It resets itself once it cools.') : `Its display: ${x.state === 'load' || x.state === 'run' ? 'LOADED' : x.state === 'unload' ? 'UNLOADED' : 'STANDBY'}, discharge ${T} °C, ${f1(x.p)} bar.`;
-          if (lockedOut(m, c.id)) return disp + (x.hot ? ' With its side panel off: the cooler\'s fins are packed solid with dust and lint. No air gets through them.' : ' With its side panel off: the cooler is clean, the intake filter and the separator look fine.');
+          if (lockedOut(m, c.id)) return disp + (x.hot ? ' With its side panel off: the cooler\'s fins are packed solid with dust and lint. No air gets through them.' : ' With its side panel off: the cooler is clean, the intake filter and the ' + (screw ? 'separator look' : 'belt look') + ' fine.');
           return disp + (x.hot ? ' The air blowing out of its cooler is weak and hot.' : '') + ' To open it up, lock it out at its disconnect.';
         },
         meter: () => { const x = A.read(c.id); return [['Discharge temperature (its display)', x.lock ? '--' : `${Math.round(A.tDis(c.id))} °C`], ['Receiver R-1', `${f1(x.p)} bar`]].concat(pl.comps.some(q => q.id === c.id) ? [[`${tagOf(c.id)}_FLT to UCP-1`, V(!x.trip && !x.lock)]] : []); } };
+    }
+    if (pl.site && pl.low && A) {
+      const d = pl.low.dev, rg = (pl.ai.find(x => x.dev === d) || {}).range || [0, 10], real = () => { const x = A.read(d); return x && Number.isFinite(x.p) ? Math.max(0, x.p) : A.read('R-1').p; };
+      const rd = () => Math.max(0, real() + ((m.sim.flt.tOff || {})[d] || 0)), mA = p => 4 + 16 * Math.max(0, Math.min(1, (p - rg[0]) / (rg[1] - rg[0])));
+      out['pt:' + d] = { name: `${d} pressure transmitter on the air header`, actions: [['cal', 'Vent it and set its zero again'], ['replace', 'Replace the transmitter']],
+        look: () => `${d}'s display reads ${f1(rd())} bar. Receiver R-1's gauge reads ${f1(A.read('R-1').p)} bar.` + (Math.abs(rd() - real()) > 0.3 ? ` The header can't lose that much on the way: one of the two is wrong.` : ' They agree, but for the little the dryer and the filters take.'),
+        meter: () => [[`${d} loop current`, `${mA(rd()).toFixed(2)} mA`], [`${d} reads`, `${f1(rd())} bar`], ['Test gauge on the header', `${f1(real())} bar`], ['Receiver R-1', `${f1(A.read('R-1').p)} bar`]] };
     }
     if (tic) {
       const ref = () => { const rt = m.sim.pipe(); return rt ? rt.drinkT() : NaN; }, rd = () => { const rt = m.sim.pipe(), x = rt && rt.read(tic.tt); return x ? x.t + ((m.sim.flt.tOff || {})[tic.tt] || 0) : NaN; };

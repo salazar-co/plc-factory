@@ -233,6 +233,7 @@
         if (!set.includes(p)) scene.label(root, name, '', p.pos[0], p.pos[1] + 0.32, p.pos[2]);
         if (mesh.live.needle) live.gauges.push({ id: p.id, needle: mesh.live.needle });
         if (p.def.hand) live.valves.push({ id: p.id, handle: mesh.live.handle, name, hit: scene.hit(root, ID, 'av:' + p.id, 0.3, p.pos[0], p.pos[1] + 0.04, p.pos[2], name) });
+        if (p.kind === 'pt') scene.hit(root, ID, 'ap:' + p.id, 0.3, p.pos[0], Math.min(p.pos[1] + 0.06, 4), p.pos[2], 'Look at ' + p.id); // (within reach under the car parts plant's high header)
         // (Part 7c) a machine's filter-regulator: a look at the machine's air (its gauge, and on a shift its valve manifold)
         if (p.def.reg && rt && rt.net) { const uid = Object.keys(rt.net.drops).find(u => rt.net.drops[u].fr === p.id), us = uid && rt.users.find(x => x.u.id === uid);
           if (us) scene.hit(root, ID, 'ai:' + uid, 0.22, p.pos[0], p.pos[1] - 0.06, p.pos[2], `Look at the ${us.u.name}'s air (${p.id})`); }
@@ -317,6 +318,11 @@
       const PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];
       if (SU && PT && PT['comp:' + id]) { SU.inspect(UM, 'comp:' + id); return; }
       g.toast(`${id}: ${rt.summary()}.`); return;
+    }
+    if (k === 'ap') { // the header's transmitter
+      const PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];
+      if (SU && PT && PT['pt:' + id]) { SU.inspect(UM, 'pt:' + id); return; }
+      const x = rt.read(id); g.toast(`${id}: ${x ? x.p.toFixed(1) : '--'} bar.`); return;
     }
     // (Part 7c) a machine's air: on a shift its valve manifold is a part to look at and work on; else what its gauge reads
     if (k === 'ai') {

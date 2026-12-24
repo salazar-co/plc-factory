@@ -37,11 +37,11 @@ module.exports = function airChecks(P, check) {
     if (!(d.price > 0 && d.teaches && /^[A-Z]+$/.test(d.tag) && ['valve', 'inline', 'instr'].includes(d.cat))) bad.push(k);
     if (d.cat !== 'instr' && !(d.dp > 0 && d.at > 0)) bad.push(k + ' loss');
   }
-  for (const [k, u] of Object.entries(A.USE)) if (!(u.bleed > 0 && u.what && u.pulses.length && u.pulses.every(([o, q]) => u.out[o] === q))) bad.push(k + ' air');
+  for (const [k, u] of Object.entries(A.USE)) if (!(u.bleed > 0 && u.what && u.pulses.length && u.pulses.every(([o, q]) => u.out[o] === q || (u.act && u.act({ cutT: 0.1 }) === q && u.act({ cutT: 0 }) === 0)))) bad.push(k + ' air'); // (the coil line's die: its air isn't tied to an output)
   const sizesUp = A.SIZE_IDS.every((s, i) => !i || (A.SIZES[s].id > A.SIZES[A.SIZE_IDS[i - 1]].id && A.SIZES[s].m > A.SIZES[A.SIZE_IDS[i - 1]].m));
   const oilFree = Object.keys(A.COMPS).filter(k => !A.COMPS[k].oil).join(), duty = Object.keys(A.COMPS).filter(k => A.COMPS[k].duty).map(k => k + ' ' + A.COMPS[k].duty).join();
   check(G, 'parts catalog', !bad.length && Object.keys(A.COMPS).length === 5 && RV.length === 4 && recvUp && Object.keys(A.DRAINS).length === 3 && Object.keys(A.DRYERS).length === 3
-    && Object.keys(A.RFILT).length === 2 && Object.keys(A.PARTS).length === 11 && Object.keys(A.USE).sort().join() === 'blabeler,capper,casepacker,checkw,fillcap,filler,rinser,unscrambler'
+    && Object.keys(A.RFILT).length === 2 && Object.keys(A.PARTS).length === 11 && Object.keys(A.USE).sort().join() === 'bagger,blabeler,capper,casepacker,checkw,coil,erector,fillcap,filler,filter,inspect,labeler,loader,mixer,paint,press,rinser,sealer,unscrambler,weigher,weld,wrapper'
     && sizesUp && oilFree === 'scroll' && duty === 'piston 0.5' && A.DRYERS.des30.purge > 0 && A.MIN_OK === 5 && A.SET_FR === 5.5,
   bad.length ? 'bad: ' + bad.join(', ') : `5 compressors (oil-free: ${oilFree}; ${duty} duty), 4 receivers, 3 drains, 3 dryers, 2 room filters, ${Object.keys(A.PARTS).length} parts, the air of ${Object.keys(A.USE).length} machine types (the monoblock and the checkweigher too), 4 pipe sizes`);
 

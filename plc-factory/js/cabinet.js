@@ -528,7 +528,7 @@
     // (Part 7c) on a shift: the parts of your systems at this panel, to look at and work on (the handshake cable and the
     // READY relay; in the network view, the patch cables and the drives)
     const PT = sh && P.shiftUI && F && F.PARTS[m.id];
-    if (PT) Object.keys(PT).filter(k => (nview ? /^(net|drv):/.test(k) : !pview && !sview && /^(hs|ready):/.test(k))).forEach(k => b.push(`<button data-a="look:${esc(k)}">Look at: ${esc(PT[k].name)}</button>`));
+    if (PT) Object.keys(PT).filter(k => (nview ? /^(net|drv):/.test(k) : !pview && !sview && /^(hs|ready|pt):/.test(k))).forEach(k => b.push(`<button data-a="look:${esc(k)}">Look at: ${esc(PT[k].name)}</button>`));
     if (pview && hasPower(m)) PW().net(m).B.filter(x => x.ol).forEach(x => b.push(`<button data-a="olreset:${x.n}">Reset overload ${esc(x.ol)}</button>`));
     else if (m.id === 'c1') b.push('<button data-a="olreset:1">Reset overload OL1</button>');
     if (m.sim.vfd) {

@@ -642,7 +642,23 @@
     return first;
   }
   // What the operator says on the radio. Every cause on one loop gives the same call: the tech has to find which.
+  // UCP-1, the utilities panel: what its screen and the line show with one of its signals lost (null: nobody would notice)
+  function utilitySymptom(m, lp) {
+    const d = lp.d, t = d.tag || '', from = String(d.fixed || '').split(' ')[0], nm = m.short || m.id;
+    if (/^(C\d+|CP\d+)_RUN$/.test(t)) return null; // only a running light on its screen
+    if (/^C\d+_FLT$/.test(t)) return `${nm}'s screen shows a ${from} fault, but nothing is wrong with ${from}: its own display shows no fault.`;
+    if (/^CP\d+_ALM$/.test(t)) return `${nm}'s screen has an alarm on ${from}, but the pit is nearly empty and ${from}'s own panel shows no alarm.`;
+    if (t === 'FILLER_RUN') return `The filler runs out of drink. ${nm} never starts the pump, and its screen shows no alarm.`;
+    if (/_AUTO$/.test(t)) return `The filler is waiting for drink. ${t.replace(/_AUTO$/, '').replace(/(\D)(\d)/, '$1-$2')} doesn't start, although its switch is in AUTO.`;
+    if (/_RUN$/.test(t)) return `The filler is waiting for drink. ${nm}'s screen says ${from} failed to start.`;
+    if (/_ZS[OC]$/.test(t)) return `The filler is waiting for drink. ${nm}'s screen has a valve fault.`;
+    if (/^LSL/.test(t)) return `The filler is waiting for drink. ${nm}'s screen says the tank is low, but its level is fine.`;
+    if (/^LSH/.test(t)) return `${nm}'s screen has a high level alarm on the tank, but the tank isn't full.`;
+    if (!lp.isIn) return `The filler is waiting for drink. ${nm} asks for it, but nothing happens at the ${d.kind === 'sol' ? 'valve' : 'pump'}.`;
+    return `${nm}'s screen has an alarm, but nothing looks wrong at the ${what(d)}.`;
+  }
   function symptom(m, lp, o) {
+    if (m.kind === 'utility') return utilitySymptom(m, lp);
     const d = lp.d, t = d.tag || '', nm = m.short || m.id, its = (o && o.items) || 'parts';
     if (lp.isIn) {
       if (d.kind === 'pb' && d.nc) return `${nm} will not start. The operator says START does nothing at all.`;
@@ -661,12 +677,12 @@
     return `${nm} is stuck: the ${what(d)} never does anything when it should.`;
   }
   // Calls for the two causes that take out a whole fuse: they look different from a single dead signal
-  const fuseCall = (m, F) => F === 'F2' ? `${m.short || m.id} stopped dead: every sensor and button looks dead. The electrician changed fuse F2 once already and it blew again.`
+  const fuseCall = (m, F) => m.kind === 'utility' && F === 'F2' ? `${m.short || m.id}'s screen is full of alarms at once, and nothing looks wrong at any of them. The electrician changed fuse F2 once already and it blew again.` : F === 'F2' ? `${m.short || m.id} stopped dead: every sensor and button looks dead. The electrician changed fuse F2 once already and it blew again.`
     : `${m.short || m.id} stopped dead: nothing moves and no lights are on. Fuse F3 has blown.`;
   function circuitFaults(m, opts) {
     const N = net(m), out = [];
     for (const lp of N.loops) {
-      if (!worthBreaking(lp)) continue;
+      if (!worthBreaking(lp) || (m.kind === 'utility' && !utilitySymptom(m, lp))) continue;
       for (const c of causes(m, lp)) {
         const d = lp.d, f = {
           id: `${m.id}-${d.addr}-${c.c}`, cell: m.id, level: c.level, circuit: true, print: d.addr, cause: c.c,

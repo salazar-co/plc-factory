@@ -94,12 +94,12 @@
           const y = 62 + k * 72, n = (i - 2) * 6 + k + 1, f = list && list[n - 1];
           g.fillStyle = '#353b40'; g.fillRect(x + 24, y, sw - 48, 62);
           g.fillStyle = '#1b1f23'; g.fillRect(x + sw / 2 - 14, y + 10, 28, 42);
-          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 8, y + (f && f.on ? 32 : 13), 16, 17); // its handle: OFF or ON
+          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 8, y + (f && f.on ? 32 : f && f.trip ? 22 : 13), 16, 17); // its handle: OFF, ON, or halfway when it tripped
           g.fillStyle = '#fff6c9'; g.fillRect(x + 30, y + 5, 54, 20); g.fillStyle = '#20262b'; g.font = '700 14px Barlow, sans-serif'; g.fillText('F' + n, x + 57, y + 20);
           if (f) {
             g.fillStyle = '#fff6c9'; g.fillRect(x + 120, y + 5, 72, 20); g.fillRect(x + 120, y + 37, 72, 20); g.fillStyle = '#20262b';
             fit(g, f.name.replace(/ (panel|compressor|dryer)$|,.*$/, ''), x + 156, y + 20, 68, 14, 700); fit(g, f.amps + ' A', x + 156, y + 52, 68, 14, 700);
-            g.fillStyle = f.on ? '#ff5a4d' : '#3d8f4f'; g.fillRect(x + 30, y + 37, 54, 20); g.fillStyle = '#fff'; g.font = '700 14px Barlow, sans-serif'; g.fillText(f.on ? 'ON' : 'OFF', x + 57, y + 52);
+            g.fillStyle = f.on ? '#ff5a4d' : '#3d8f4f'; g.fillRect(x + 30, y + 37, 54, 20); g.fillStyle = '#fff'; g.font = '700 14px Barlow, sans-serif'; g.fillText(f.on ? 'ON' : f.trip ? 'TRIP' : 'OFF', x + 57, y + 52);
             if (f.lock) { g.fillStyle = '#d42020'; g.fillRect(x + sw / 2 - 11, y + 32, 22, 20); g.fillStyle = '#fff'; g.fillRect(x + sw / 2 - 7, y + 38, 14, 8); }
           } else { g.fillStyle = '#fff6c9'; g.fillRect(x + sw - 90, y + 37, 60, 20); g.fillStyle = '#20262b'; g.fillText('SPARE', x + sw - 60, y + 52); }
         }

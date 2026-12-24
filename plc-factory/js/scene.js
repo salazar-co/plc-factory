@@ -1118,7 +1118,7 @@
       const btn = this.pushbuttons(g, m, 0.6, 1.3, 'START I:0/0, STOP I:0/1', false);
       const cab = this.cabinet(g, m, 4.6, 1.5, -Math.PI / 2, false, PLANT_CAB);
       this.laptop(g, m, 2.4, 2.35, m.short + ' PLC  online');
-      const lo = this.lotoGear(g, m, 1.35, 1.3, false);
+      const lo = this.lotoGear(g, m, 1.35, 1.3, !!m.air);
       this.zone(g, 0.05, 4.95, -2.4, 2.9);
       const pump = (x, z, hitName, text) => { const f = this.motor(g, x, z); if (hitName) this.hit(g, m.id, hitName, 0.45, x, 0.8, z, text); return f; };
       const pipe = (x1, z1, x2, z2, y, r) => { const L = Math.hypot(x2 - x1, z2 - z1), p = cyl(r || 0.1, r || 0.1, L, pipeM); p.rotation.z = Math.PI / 2; const h = new THREE.Group(); h.add(p); at(h, (x1 + x2) / 2, y, (z1 + z2) / 2); h.rotation.y = -Math.atan2(z2 - z1, x2 - x1); g.add(h); };

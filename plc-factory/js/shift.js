@@ -18,16 +18,20 @@
   // (Part 7b) and of your utilities, on UCP-1 (its call is about the whole line: it runs again when the line makes good cases)
   const UT = P.UTIL, UF = G.PLANT === 'factory' && UT && UT.faults ? G.MACHINES.filter(m => m.kind === 'utility').flatMap(m => UT.faults(m)) : [];
   // (Part 7c) and the systems you built on the line: handshake cables and READY relays, network patch cables and drives, the machines' air
-  const SYSF = G.PLANT === 'factory' ? [P.LINK, P.NET, P.AIR].flatMap(X => (X && X.faults ? X.faults(G.MACHINES) : [])) : [];
-  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES).concat(UF, SYSF) : PACKED ? MOD.FAULTS : F.FAULTS;
+  // A ready-made plant (site.js): the compressors and the header's transmitter, a machine's air, a feeder at MSB-1
+  const ST = P.SITE && P.SITE.cur ? P.SITE : null;
+  const SYSF = G.PLANT === 'factory' ? [P.LINK, P.NET, P.AIR].flatMap(X => (X && X.faults ? X.faults(G.MACHINES) : [])) : ST ? ST.faults(G.MACHINES) : [];
+  const FL = G.PLANT === 'factory' && MOD && MOD.factoryFaults ? MOD.factoryFaults(G.MACHINES).concat(UF, SYSF) : PACKED ? MOD.FAULTS.concat(SYSF) : F.FAULTS;
   const LINEWIDE = m => m.kind === 'station' || m.kind === 'utility';
   const CNT = m => LINEWIDE(m) ? MOD.counters(m) : F.counters(m);
   const RUNOK = (m, b) => LINEWIDE(m) ? MOD.runningOK(m, b) : F.runningOK(m, b);
   // (Part 7b) a lockout point of its own (a pump's starter disconnect, a compressor's), or the machine's main disconnect
-  const lotoOf = (m, pt) => (pt && UT && UT.lotoPt ? UT.lotoPt(m, pt) : m.loto);
-  const ptOfPart = part => { const x = /^(pump|comp):(.+)$/.exec(part || ''); return x ? x[2] : undefined; };
+  // or its feeder breaker at MSB-1 (F1 ...)
+  const isFeed = pt => !!ST && /^F\d+$/.test(pt || '');
+  const lotoOf = (m, pt) => (isFeed(pt) ? ST.breakerPt(pt) : pt && UT && UT.lotoPt ? UT.lotoPt(m, pt) : m.loto);
+  const ptOfPart = part => { const x = /^(pump|comp|feed):(.+)$/.exec(part || ''); return x ? x[2] : undefined; };
   const isPump = (m, pt) => !!(m.util && m.util.pumps.some(p => p.id === pt));
-  const ptName = (m, pt) => (isPump(m, pt) ? `${pt} starter disconnect` : `${pt} disconnect`);
+  const ptName = (m, pt) => (isFeed(pt) ? `MSB-1 ${pt} breaker` : isPump(m, pt) ? `${pt} starter disconnect` : `${pt} disconnect`);
   const AGAIN = (m, b) => CNT(m).bad > b.bad;
   const fmt = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
@@ -105,7 +109,7 @@
     return { info: `<div class="ih2"><b>${esc(part.name)}</b> <small>${esc(m.short)}</small><button class="x" data-x aria-label="Close">✕</button></div>
       <h4>You look closely</h4><p>${esc(XH(part.look(s, m), m))}</p>
       <h4>Meter</h4><table class="meter">${part.meter(s, m).map(([k, v]) => `<tr><td>${esc(XH(k, m))}</td><td><b>${esc(XH(v, m))}</b></td></tr>`).join('')}</table>
-      ${sh ? `<h4>Work on it</h4><p class="small">${/^tt:/.test(view.part) ? 'No lockout needed: an instrument on its 24 V loop.' : /^tv:/.test(view.part) ? 'No lockout needed: shut the positioner\'s instrument air valve while you change its tube.' : `${ptOfPart(view.part) ? esc(ptName(m, ptOfPart(view.part))) + ': ' : ''}${lotoLine(m, ptOfPart(view.part))}`}</p>` : ''}`,
+      ${sh ? `<h4>Work on it</h4><p class="small">${/^(tt|pt):/.test(view.part) ? 'No lockout needed: an instrument on its 24 V loop.' : /^tv:/.test(view.part) ? 'No lockout needed: shut the positioner\'s instrument air valve while you change its tube.' : `${ptOfPart(view.part) ? esc(ptName(m, ptOfPart(view.part))) + ': ' : ''}${lotoLine(m, ptOfPart(view.part))}`}</p>` : ''}`,
       acts: (part.ops ? `<div class="acts2">${part.ops.map(([id, label]) => `<button data-op="${id}">${esc(label)}</button>`).join('')}</div>` : '') + (sh && part.actions.length ? `<div class="acts2">${part.actions.map(([id, label]) => `<button data-fix="${id}">${esc(label)}</button>`).join('')}</div>`
         : sh ? '' : '<p class="help">In Free play nothing is broken. On a shift, this is where you repair parts.</p>') };
   }
@@ -218,7 +222,7 @@
   function doFix(m, part, action) {
     const call = SH.calls.find(c => c.state === 'open' && c.f.cell === m.id && c.f.fix.part === part && (c.f.fix.action === action || (c.f.fix.alt || []).includes(action)));
     // (Part 7b) a pump's or a compressor's parts lock out at its own disconnect; a transmitter or a positioner needs none
-    const pt = call ? call.f.loto : ptOfPart(part), needLoto = call ? !call.f.noLockout : !/^(tt|tv):/.test(part);
+    const pt = call ? call.f.loto : ptOfPart(part), needLoto = call ? !call.f.noLockout : !/^(tt|tv|pt):/.test(part);
     if (needLoto && !work(m, pt)) return;
     if (call) {
       call.f.repair(m);
@@ -316,7 +320,7 @@
       // Product already spoiled before the fix (a half-mixed batch, a box in flight) should not keep the call open forever
       if (c.state === 'repaired' && AGAIN(m, c.base)) c.base = CNT(m);
       const LP = c.f.loto ? lotoOf(m, c.f.loto) : m.loto;
-      if (c.state === 'repaired' && m.loto.power && !m.loto.lock && LP.power && !LP.lock && RUNOK(m, c.base)) closeCall(c, m);
+      if (c.state === 'repaired' && m.loto.power && !m.loto.lock && LP.power && !LP.lock && (!c.f.healthy || c.f.healthy(m)) && RUNOK(m, c.base)) closeCall(c, m);
     }
     if (SH.t >= SH.len) endShift();
   }

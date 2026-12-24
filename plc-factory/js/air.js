@@ -115,7 +115,24 @@
     blabeler: { out: { 1: 2.0 }, bleed: 0.3, what: 'the reject pusher', pulses: [[1, 2.0, 0.16, 25]] },
     // (Part 6f) the checkweigher's reject pusher (O:0/1) and the sorter's rework pusher (O:0/2); the maker counts on 1 reject in 25
     checkw: { out: { 1: 2.0, 2: 2.0 }, bleed: 0.2, what: 'the reject pusher (two on the sorter)', pulses: [[1, 2.0, 0.16, 25]] },
-    casepacker: { out: { 1: 12, 2: 1.0 }, bleed: 0.4, what: 'the vacuum gripper and the bottle gate', pulses: [[1, 12, 1.5, 6], [2, 1.0, 1.8, 6]] }
+    casepacker: { out: { 1: 12, 2: 1.0 }, bleed: 0.4, what: 'the vacuum gripper and the bottle gate', pulses: [[1, 12, 1.5, 6], [2, 1.0, 1.8, 6]] },
+    // The ready-made packaging and car parts plants (site.js). low: what too little air does there. act: air that isn't
+    // tied to an output's on time (the blanking die's valve is on for one scan, its cylinder takes half a second)
+    erector: { out: { 1: 8.0 }, bleed: 0.4, what: 'the forming arm and its vacuum cups', pulses: [[1, 8.0, 0.6, 1]], low: 'Below 4 bar the vacuum cups let go of the blank.' },
+    loader: { out: { 1: 2.0 }, bleed: 0.3, what: 'the loader gate', pulses: [[1, 2.0, 0.3, 1 / 6]], low: 'Below 4 bar the gate doesn\'t open far enough to drop a product.' },
+    weigher: { out: { 1: 2.0 }, bleed: 0.2, what: 'the reject pusher', pulses: [[1, 2.0, 0.16, 10]], low: 'The reject pusher is slow, so it hits late.' },
+    sealer: { out: { 1: 3.0 }, bleed: 0.3, what: 'the flap folder', pulses: [[1, 3.0, 2.75, 1]], low: 'Below 4 bar the flaps don\'t fold all the way.' },
+    labeler: { out: { 1: 4.0 }, bleed: 0.3, what: 'the label pad and its vacuum', pulses: [[1, 4.0, 0.3, 1]], low: 'Below 4 bar the label pad can\'t hold a label.' },
+    wrapper: { out: { 1: 5.0 }, bleed: 0.3, what: 'the seal bar', pulses: [[1, 5.0, 1.5, 1]], low: 'Below 4 bar the seal bar presses too lightly to seal the film.' },
+    coil: { out: {}, act: st => (st.cutT > 0 ? 6.0 : 0), bleed: 0.3, what: 'the blanking die', pulses: [[2, 6.0, 0.5, 1]], low: 'Below 4 bar the blanking die can\'t cut the strip.' },
+    press: { out: { 1: 5.0 }, bleed: 0.3, what: 'the clutch and brake', pulses: [[1, 5.0, 1.0, 1]], low: 'Below 4 bar the clutch can\'t hold, so the ram stays where it is.' },
+    weld: { out: { 1: 3.0 }, bleed: 0.3, what: 'the fixture clamps', pulses: [[1, 3.0, 2.35, 1]], low: 'Below 4 bar the clamps hold the part too loosely for a good weld.' },
+    paint: { out: { 1: 9.0 }, bleed: 0.3, clean: ['coal', 'carbon'], what: 'the spray gun', pulses: [[1, 9.0, 0.8, 1]], low: 'Below 4 bar the spray is thin.' },
+    inspect: { out: { 1: 2.0 }, bleed: 0.2, what: 'the reject diverter', pulses: [[1, 2.0, 0.7, 9]], low: 'The reject diverter is slow, so it moves late.' },
+    // the bakery and the water plant (clean: the fine filters its drop needs, for air that touches the product or carries the paint)
+    mixer: { out: { 1: 3.0, 2: 1.0, 4: 2.5 }, bleed: 0.3, what: 'the flour valve, the water valve and the divider', pulses: [[1, 3.0, 2, 32], [2, 1.0, 2.5, 32], [4, 2.5, 1.2, 1]], low: 'Below 4 bar the flour comes slowly and the divider can\'t cut the dough.' },
+    bagger: { out: { 1: 6.0, 2: 3.0 }, bleed: 0.3, clean: ['coal', 'carbon', 'sterile'], what: 'the bag jet and the pusher', pulses: [[1, 6.0, 1.05, 1], [2, 3.0, 0.6, 1]], low: 'Below 4 bar the jet can\'t blow a bag open.' },
+    filter: { out: { 1: 0.5 }, bleed: 0.2, what: 'the inlet valve\'s actuator', pulses: [[1, 0.5, 69, 12.5]], low: 'Below 4 bar its spring shuts the inlet valve, and no water gets through.' }
   };
   const aoddAir = set => 6 * Math.max(1, Math.min(7, set || 6)) / 7; // an air-operated pump uses about 6 L/s at 7 bar while it runs
   // Leaks with new push-fit fittings: a little at every joint, always on
@@ -263,14 +280,14 @@
       if (end.run) { const h = runs[end.run]; if (!h || !h.pts.length) return null; return PI.pointAt(h.pts, clamp(end.s, h.lo, h.hi)).p; }
       return ports[end.to] || null;
     };
-    const H = HALL();
+    const H = HALL(), yo = H.air || Y; // (a ready-made plant with a tall machine has its header higher)
     const wall = pts => { for (let i = 1; i < pts.length; i++) { const rr = segRect(pts[i - 1], pts[i], 0.05); if (rr[0] < H.x0 || rr[1] > H.x1 || rr[2] < H.z0 || rr[3] > H.z1) return 'the hall wall'; } return null; };
     for (const r of order) {
       const A = endPos(r.a), B = endPos(r.b);
       if (!A || !B) { runs[r.id] = { r, A, B, pts: A && B ? [A, B] : [], len: 0, opts: [], pick: 0, of: 0, parts: [], bends: [], lo: 0, hi: 0 }; continue; }
       const opts = PI.routes2([A[0], A[2]], [B[0], B[2]]).map(p2 => {
         const pts = [A.slice()]; const push = p => { const l = pts[pts.length - 1]; if (segLen(l, p) > 1e-6) pts.push(p); };
-        push([A[0], Y, A[2]]); for (const q of p2) push([q[0], Y, q[1]]); push(B.slice());
+        push([A[0], yo, A[2]]); for (const q of p2) push([q[0], yo, q[1]]); push(B.slice());
         return pts;
       });
       let pick = r.pick >= 0 && r.pick < opts.length ? r.pick : opts.findIndex(p => !wall(p));
@@ -455,7 +472,7 @@
             else if (p >= c.set) c.state = 'off';
             c.q = c.state === 'run' ? d.fad : 0;
             if (d.duty) {
-              c.heat = Math.max(0, c.heat + (c.state === 'run' ? 1 - d.duty : -d.duty) * dt);
+              c.heat = Math.max(0, c.heat + (c.state === 'run' ? 1 - d.duty : c.hot ? 0 : -d.duty) * dt); // a cooler packed with dust keeps its heat in
               if (c.heat > HEAT_TRIP) { c.trip = true; c.state = 'trip'; c.q = 0; pl.events.push({ k: 'trip', id: c.id, t: pl.t }); }
             }
           } else {
@@ -748,7 +765,8 @@
       const ps = [], at = h => r3(h - u.y); // d for a height on the drop: metres back up from the inlet
       if (u.kind === 'aodd') { ps.push({ kind: 'ball', d: at(Math.min(1.9, u.y + 0.6)), open: 1 }); return ps; }
       ps.push({ kind: 'ball', d: at(1.95), open: 1 }, { kind: 'fr', d: at(1.75), set: SET_FR });
-      if (u.id === 'rinser') ps.push({ kind: 'coal', d: at(1.6) }, { kind: 'carbon', d: at(1.45) }, { kind: 'sterile', d: at(1.3) });
+      const fine = u.id === 'rinser' ? ['coal', 'carbon', 'sterile'] : (USE[u.id] && USE[u.id].clean) || [];
+      fine.forEach((kind, i) => ps.push({ kind, d: at([1.6, 1.45, 1.3][i]) }));
       return ps;
     };
     const addParts = (r, ps) => { for (const p of ps) { p.id = nextTag(sys, PARTS[p.kind].tag); r.parts.push(p); } };
@@ -796,7 +814,7 @@
           let q = 0;
           if (s.u.kind === 'mach') {
             const st = line && line.stations[s.u.i];
-            if (st && !st.dumped && !st.sfDump) { const U = USE[s.u.id]; if (st.out[0] || st.v > 0) q += U.bleed; for (const o in U.out) if (st.out[o]) q += U.out[o]; q += rt.leak[s.u.id] || 0; }
+            if (st && !st.dumped && !st.sfDump) { const U = USE[s.u.id]; if (st.out[0] || st.v > 0) q += U.bleed; for (const o in U.out) if (st.out[o]) q += U.out[o]; if (U.act) q += U.act(st); q += rt.leak[s.u.id] || 0; }
           } else {
             const pr = line && line.product; q = pr && pr.st && pr.st.run[s.u.id] ? aoddAir(s.u.air) : 0;
           }
@@ -843,7 +861,7 @@
           if (wants && s.p < MIN_OK - 0.3 && !plantLow) { m.bad += dt; m.good = 0; } else { m.good += dt; if (m.good > 10) { m.said = false; m.bad = 0; } }
           if (m.bad >= 0.5 && !m.said) {
             m.said = true;
-            const fx = s.u.id === 'rinser' ? ' AIR_OK goes off below 4 bar.' : s.u.id === 'capper' || s.u.id === 'fillcap' ? ' Below 4.5 bar the chuck slips and the caps go on loose.' : s.u.id === 'casepacker' ? ' Below 4 bar the gripper\'s vacuum is too weak to hold the bottles.' : '';
+            const fx = s.u.id === 'rinser' ? ' AIR_OK goes off below 4 bar.' : s.u.id === 'capper' || s.u.id === 'fillcap' ? ' Below 4.5 bar the chuck slips and the caps go on loose.' : s.u.id === 'casepacker' ? ' Below 4 bar the gripper\'s vacuum is too weak to hold the bottles.' : USE[s.u.id].low ? ' ' + USE[s.u.id].low : '';
             if (s.p <= 0.01 && s.pin <= 0.01) rt.say(st, `No air at the ${s.u.name}: a valve on its drop is shut.${fx}`);
             else rt.say(st, `Low air: ${fbar(s.p)} at the ${s.u.name} (${s.pin < SET_FR ? `only ${fbar(s.pin)} reaches its regulator` : rt.leak[s.u.id] ? `${fbar(s.pin)} reaches its regulator, and a loud hiss comes from inside the machine` : 'its regulator is turned down'}).${fx}`);
           }
@@ -944,8 +962,12 @@
   // (AIR_OK on the checkweigher, the capper's chuck, the case packer's vacuum). Not the rinser: its program only keeps the air
   // knife shut without AIR_OK, so the unrinsed bottles show up as bad cases minutes later, after the table
   const LEAK_Q = 10; // L/s out of the crack: about 3.8 bar left at the machine
+  // what the operators see when a machine's air leaks away: only the machines where that shows
   const LEAK_ON = { checkw: 'The checkweigher keeps stopping by itself.',
-    capper: 'Loose caps are coming off the capper.', fillcap: 'Loose caps are coming off the monoblock.', casepacker: 'The case packer keeps dropping bottles.' };
+    capper: 'Loose caps are coming off the capper.', fillcap: 'Loose caps are coming off the monoblock.', casepacker: 'The case packer keeps dropping bottles.',
+    erector: 'The erector keeps dropping its cardboard blanks.', sealer: 'Boxes are coming out of the sealer with their flaps up.', labeler: 'Labels keep falling off the labeler\'s pad.', wrapper: 'The wrapper\'s seals are opening up.',
+    coil: 'The blanking die isn\'t cutting through the strip.', press: 'The press has stopped making parts. Its ram isn\'t coming down.', weld: 'QA is turning back welds: the parts moved in the fixture.', paint: 'Parts are leaving the paint booth with thin paint.',
+    mixer: 'The divider isn\'t cutting the dough, and the flour comes in slowly.', bagger: 'The bagger isn\'t opening its bags.', filter: 'No water is coming through the filter.' };
   const airOf = m => { const L = (m && (m.line || (m.sim && m.sim.line))) || null; return L && L.air && L.air.users ? L.air : null; };
   const leakUser = (rt, m) => rt && rt.users.find(s => s.u.id === m.st) || null;
   function faults(M) {
