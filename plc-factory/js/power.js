@@ -33,6 +33,7 @@
   const FUSE_A = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200];
   const PH = ['L1', 'L2', 'L3'], TT = ['T1', 'T2', 'T3'];
   const powered = m => !m.loto || m.loto.power !== false;
+  const fed = m => !(m.loto && m.loto.fd && !m.loto.fd.on); // its feeder breaker at MSB-1 (site.js): off, even the top of DS1 is dead
   const r2 = x => Math.round(x * 100) / 100;
   const amps = a => a < 10 ? a.toFixed(a < 1 ? 2 : 1) : String(Math.round(a));
 
@@ -296,13 +297,13 @@
     list.forEach((k, i) => { V[k] = [x[2 * i], x[2 * i + 1]]; });
     return V;
   }
-  function sig(m) { const S = st(m), N = net(m); return S.v + '|' + (powered(m) ? 1 : 0) + '|' + (N.safety ? P.safety.ks(m).map(x => x ? 1 : 0).join('') : '') + '|' + N.B.map(b => { const s = brs(m, b.n); return (s.kin ? 'k' : '') + (s.run ? 'r' : ''); }).join(','); }
+  function sig(m) { const S = st(m), N = net(m); return S.v + '|' + (powered(m) ? 1 : 0) + (fed(m) ? '' : 'x') + '|' + (N.safety ? P.safety.ks(m).map(x => x ? 1 : 0).join('') : '') + '|' + N.B.map(b => { const s = brs(m, b.n); return (s.kin ? 'k' : '') + (s.run ? 'r' : ''); }).join(','); }
   // Phasor voltages of every node right now (cached until something changes)
   function solveAC(m) {
     const S = st(m), key = sig(m);
     if (S.memo && S.memo.key === key) return S.memo.V;
     const N = net(m), fixed = { 'pw:PE': [0, 0] };
-    ANG.forEach((a, i) => { fixed['pw:L' + (i + 1)] = [VPH * Math.cos(a), VPH * Math.sin(a)]; });
+    ANG.forEach((a, i) => { fixed['pw:L' + (i + 1)] = fed(m) ? [VPH * Math.cos(a), VPH * Math.sin(a)] : [0, 0]; });
     const list = [];
     for (const e of N.els) { const z = zOf(m, e, false); if (z) list.push({ a: e.a, b: e.b, y: inv(z), e }); }
     const V = solve(list, fixed);
@@ -352,7 +353,7 @@
     }
     if (!pr && !pb) return mode === 'VAC' ? { text: '0.00 V AC', value: 0, note: 'This is the 24 V DC side: switch the meter to V DC.' } : null;
     if (mode === 'R') {
-      if ((pr && liveAt(m, red)) || (pb && liveAt(m, black)) || (pr && net(m).nodes[red].line) || (pb && net(m).nodes[black].line)) return { text: 'LIVE', warn: true, note: on ? 'Ohms only with the machine locked out. On a live 480 V circuit an ohmmeter reading means nothing and can blow the meter.' : 'The line side of DS1 is still live with DS1 off: the feed comes from the building. Never measure ohms there.' };
+      if ((pr && liveAt(m, red)) || (pb && liveAt(m, black)) || (fed(m) && ((pr && net(m).nodes[red].line) || (pb && net(m).nodes[black].line)))) return { text: 'LIVE', warn: true, note: on ? 'Ohms only with the machine locked out. On a live 480 V circuit an ohmmeter reading means nothing and can blow the meter.' : 'The line side of DS1 is still live with DS1 off: the feed comes from the building. Never measure ohms there.' };
       if (pr !== pb) return { text: 'OL', value: Infinity, note: 'The 480 V side and the 24 V side are only joined through T1, so there is no path between them.' };
       const r = ohms(m, red, black), t = r === Infinity ? 'OL' : WR().fmtR(r);
       return { text: t, value: r, beep: r < 10 };

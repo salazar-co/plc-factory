@@ -598,7 +598,7 @@
   }
 
   const PWR = { VLL, VLN, ISC_MSB, LRA, PEAK, STALL, NEC, PROT, PROT_IDS, FUSE_SIZES, MCB_SIZES, MPCB, KS, COILS, OLS, OL_PRICE, VFDS, VFD_IDS, START_SRC, SPEED_REF, PARAMS, EN_ACT, netRun, netNotes,
-    LEADS, BRK, AWG, AWG_IDS, SPACES, LINE, TABLE_M2, motorDef, loadsOf, egcOf, brkPrice, necRow, senseOf, ctxOf, motorOf, userOf, normSys, keyOf, empty, protMax, olMax, olRange, vfdOf, vfdDefault, devA,
+    TRAY, pkgPlate, LEADS, BRK, AWG, AWG_IDS, SPACES, LINE, TABLE_M2, motorDef, loadsOf, egcOf, brkPrice, necRow, senseOf, ctxOf, motorOf, userOf, normSys, keyOf, empty, protMax, olMax, olRange, vfdOf, vfdDefault, devA,
     sizeBranch, feederNeeds, suggest, makers, vdrop, iscAt, branchCheck, checks, bump, tripTime, runMotor, commission, bom,
     normSave, draft, hasDraft, setDraft, installed, testKey, testOf, saveTest, inService, install, uninstall, row, feedersOf, attach, liveLoad, money, fA, odd };
   P.PWR = PWR;

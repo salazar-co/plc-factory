@@ -9,7 +9,7 @@
   const P = root.PLCF, K = P.sceneKit, S3 = P.Scene3D;
   if (!K || !S3 || !P.FACTORY) return;
   const THREE = K.THREE, at = K.at, mat = K.mat, box = K.box, cyl = K.cyl, signTexture = K.signTexture;
-  const F = P.FACTORY, H = F.HALL, M = F.MSB;
+  const F = P.FACTORY, H = P.SITE ? P.SITE.hall() : F.HALL, M = F.MSB;
   const ID = 'factory';
 
   // ---------- Textures drawn on a canvas ----------
@@ -60,8 +60,9 @@
     return tex(c);
   }
   // The switchboard front: five sections with their doors, the main breaker, the feeder breakers and the nameplates
-  function msbTexture() {
-    const W = 1100, Hh = 540, c = canvas(W, Hh), g = c.getContext('2d'), sw = W / 5;
+  // (a ready-made plant's feeders, from site.js: each breaker's name, its handle where it is, and your lock on it)
+  function msbTexture(list, into) {
+    const W = 1100, Hh = 540, c = into || canvas(W, Hh), g = c.getContext('2d'), sw = W / 5;
     g.fillStyle = '#8c959b'; g.fillRect(0, 0, W, Hh);
     for (let i = 0; i < 5; i++) {
       const x = i * sw;
@@ -88,14 +89,19 @@
         g.fillStyle = '#3d8f4f'; g.fillRect(x + 50, 400, 44, 26); g.fillStyle = '#b5332b'; g.fillRect(x + sw - 94, 400, 44, 26);
         g.fillStyle = '#fff'; g.font = '700 12px sans-serif'; g.fillText('OFF', x + 72, 418); g.fillText('ON', x + sw - 72, 418);
       } else {
-        // six molded case feeder breakers per section, all spare
+        // six molded case feeder breakers per section, spare unless the plant's list has a feeder there
         for (let k = 0; k < 6; k++) {
-          const y = 62 + k * 72, n = (i - 2) * 6 + k + 1;
+          const y = 62 + k * 72, n = (i - 2) * 6 + k + 1, f = list && list[n - 1];
           g.fillStyle = '#353b40'; g.fillRect(x + 24, y, sw - 48, 62);
           g.fillStyle = '#1b1f23'; g.fillRect(x + sw / 2 - 14, y + 10, 28, 42);
-          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 8, y + 13, 16, 17); // handle in OFF
+          g.fillStyle = '#d7dbde'; g.fillRect(x + sw / 2 - 8, y + (f && f.on ? 32 : 13), 16, 17); // its handle: OFF or ON
           g.fillStyle = '#fff6c9'; g.fillRect(x + 30, y + 5, 54, 20); g.fillStyle = '#20262b'; g.font = '700 14px Barlow, sans-serif'; g.fillText('F' + n, x + 57, y + 20);
-          g.fillStyle = '#fff6c9'; g.fillRect(x + sw - 90, y + 37, 60, 20); g.fillStyle = '#20262b'; g.fillText('SPARE', x + sw - 60, y + 52);
+          if (f) {
+            g.fillStyle = '#fff6c9'; g.fillRect(x + 120, y + 5, 72, 20); g.fillRect(x + 120, y + 37, 72, 20); g.fillStyle = '#20262b';
+            fit(g, f.name.replace(/ (panel|compressor|dryer)$|,.*$/, ''), x + 156, y + 20, 68, 14, 700); fit(g, f.amps + ' A', x + 156, y + 52, 68, 14, 700);
+            g.fillStyle = f.on ? '#ff5a4d' : '#3d8f4f'; g.fillRect(x + 30, y + 37, 54, 20); g.fillStyle = '#fff'; g.font = '700 14px Barlow, sans-serif'; g.fillText(f.on ? 'ON' : 'OFF', x + 57, y + 52);
+            if (f.lock) { g.fillStyle = '#d42020'; g.fillRect(x + sw / 2 - 11, y + 32, 22, 20); g.fillStyle = '#fff'; g.fillRect(x + sw / 2 - 7, y + 38, 14, 8); }
+          } else { g.fillStyle = '#fff6c9'; g.fillRect(x + sw - 90, y + 37, 60, 20); g.fillStyle = '#20262b'; g.fillText('SPARE', x + sw - 60, y + 52); }
         }
       }
       // door handle
@@ -104,7 +110,7 @@
     g.fillStyle = '#20262b'; g.fillRect(0, Hh - 40, W, 40);
     g.fillStyle = '#e9eef2'; g.textAlign = 'center'; g.font = '700 20px Barlow, sans-serif';
     g.fillText('MSB-1   480Y/277 V   3 PH   4 W   60 Hz   1200 A BUS   ' + M.aic + ' kA RATED', W / 2, Hh - 13);
-    return tex(c);
+    return into ? null : tex(c);
   }
   // NFPA 70E arc flash label, readable up close
   function arcTexture() {
@@ -290,7 +296,8 @@
     u.add(at(box(mw, 0.1, m.d, dark), 0, 0.05, m.d / 2));
     u.add(at(box(mw, 2.2, m.d, gray), 0, 1.2, m.d / 2));
     u.add(at(box(mw + 0.04, 0.08, m.d + 0.04, gray), 0, 2.34, m.d / 2));
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(mw, 2.2), new THREE.MeshStandardMaterial({ map: msbTexture(), roughness: 0.6, metalness: 0.15 }));
+    const map = this.msbTex = msbTexture(this.site && this.site.list);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(mw, 2.2), new THREE.MeshStandardMaterial({ map, roughness: 0.6, metalness: 0.15 }));
     u.add(at(face, 0, 1.2, m.d + 0.003));
     const sw = mw / 5, sx = i => -mw / 2 + sw / 2 + i * sw;
     // the main breaker's handle and the bus duct that brings the service in over the wall from transformer T-1
@@ -306,11 +313,15 @@
     this.fadeRoots.push(g);
   };
 
+  // A feeder's handle or lock moved (factoryui.js): draw the front again
+  S3.prototype.refreshMSB = function () { if (this.msbTex && this.site) { msbTexture(this.site.list, this.msbTex.image); this.msbTex.needsUpdate = true; } };
+
   // The compressor room in the back right corner: empty pads, and the air header capped where it leaves the room
   S3.prototype.buildCompressorRoom = function () {
     const S = this.scene, C = H.comp, g = new THREE.Group(); S.add(g);
     const blockM = mat(0x69727a, { roughness: 0.95 }), padM = mat(0x9aa1a6, { roughness: 0.95 }), frameM = mat(0x22282d);
     g.add(at(box(0.2, C.h, C.z1 - C.z0, blockM), C.x0 + 0.1, C.h / 2, (C.z0 + C.z1) / 2));
+    if (C.east) g.add(at(box(0.2, C.h, C.z1 - C.z0, blockM), C.x1 - 0.1, C.h / 2, (C.z0 + C.z1) / 2)); // its own east wall, where the hall has none
     const wl = C.door[0] - C.x0, wr = C.x1 - C.door[1], dw = C.door[1] - C.door[0];
     g.add(at(box(wl, C.h, 0.2, blockM), C.x0 + wl / 2, C.h / 2, C.z1 - 0.1));
     g.add(at(box(wr, C.h, 0.2, blockM), C.door[1] + wr / 2, C.h / 2, C.z1 - 0.1));
@@ -348,6 +359,23 @@
     this.titleLabel(g, 'Compressor room', air ? 'your compressors, receiver and dryer' : 'empty pads, the air header is capped', C.door[0] + dw / 2, C.h + 0.6, C.z1 - 0.5);
     this.label(g, 'Air header', air ? 'in service, isolation valve open' : 'capped, isolation valve closed', x0 + 0.4, y + 0.45, zp);
     this.fadeRoots.push(g);
+  };
+
+  // ---------- A ready-made plant with its own switchboard and compressed air (site.js) ----------
+  // scene.js buildWorld() has put up the plant's hall; this adds MSB-1 and LP-1 on its back wall, the compressor room past
+  // the end of the line, the compressed air, roof steel to hang the header from, and the beacon UCP-1 lights
+  S3.prototype.buildSite = function () {
+    const S = this.scene, T = this.site, C = H.comp;
+    this.bounds = [H.x0, C.x1 - 0.35, H.z0 + 0.3, H.z1];
+    for (const o of T.obstacles()) this.obstacles.push(o);
+    this.buildMSB(); this.buildLP1(); this.buildCompressorRoom(); this.buildAir();
+    const beamM = mat(0x5b6670, { metalness: 0.4, roughness: 0.6 }), roof = this.roof = new THREE.Group(); S.add(roof);
+    for (let x = H.x0 + 5.5; x < H.x1 - 1; x += 5.5) { const b = box(0.22, 0.45, H.z1 - H.z0, beamM); b.castShadow = false; roof.add(at(b, x, H.h - 0.25, (H.z0 + H.z1) / 2)); }
+    const g = new THREE.Group(), bx = C.door[1] + 0.35; at(g, bx, 2.75, C.z1 + 0.07); S.add(g);
+    g.add(at(box(0.16, 0.05, 0.14, mat(0x22282d)), 0, 0, 0));
+    this.beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.15, 16), new THREE.MeshStandardMaterial({ color: 0x7a5200, emissive: 0x000000, roughness: 0.35 })); g.add(at(this.beacon, 0, 0.1, 0));
+    this.label(g, 'Beacon BCN-1', 'UCP-1 lights it: low air or a compressor fault', 0, 0.42, 0);
+    for (const u of T.uses()) this.hit(S, ID, u.action, u.size, u.at[0], u.at[1], u.at[2], u.name);
   };
 
   // The job board by the entrance
@@ -415,6 +443,10 @@
     if (this.airUpdate) this.airUpdate(dt || 0);
     if (this.sumpUpdate) this.sumpUpdate(dt || 0);
     if (this.netUpdate) this.netUpdate(dt || 0);
+    if (this.beacon) { // it blinks while UCP-1's output is on (and the panel has power)
+      const u = (this.machines || []).find(m => m.kind === 'utility'), on = !!(u && u.sim.out[0]) && Math.floor(performance.now() / 400) % 2 === 0;
+      this.beacon.material.emissive.setHex(on ? 0xffa000 : 0x000000);
+    }
     const orbit = this.mode === 'orbit', cam = this.camera.position;
     if (this.roof) this.roof.visible = !orbit;
     for (const w of this.hallWalls || []) {

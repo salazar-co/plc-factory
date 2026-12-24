@@ -98,7 +98,7 @@
     const ground = (x, y) => L(x, y, x, y + 8) + L(x - 9, y + 8, x + 9, y + 8) + L(x - 6, y + 12, x + 6, y + 12) + L(x - 3, y + 16, x + 3, y + 16);
     s += T(110, 62, '480 VAC  3 PH  60 HZ', { s: 12, w: 1 }) + T(110, 78, m.mccFeed ? `FROM MSB-1 F${m.mccFeed.sp} (${m.mccFeed.a} A), ${m.mccFeed.len} M OF ${m.mccFeed.awg} AWG` : 'FROM MCC BUCKET 4B', { s: 10.5 });
     ['L1', 'L2', 'L3'].forEach((n, i) => { s += T(px[i], 100, n, { s: 11, a: 'middle', w: 1 }) + L(px[i], 106, px[i], 140) + tp(px[i], 122, 'pw:L' + (i + 1), { mx: i === 0 ? -8 : 6, ma: i === 0 ? 'end' : 'start' }); });
-    if (B) s += T(200, 120, 'LINE SIDE: LIVE EVEN', { s: 10, c: RED, w: 1 }) + T(200, 133, 'WITH DS1 OFF', { s: 10, c: RED, w: 1 });
+    if (B) s += T(200, 120, 'LINE SIDE: LIVE EVEN', { s: 10, c: RED, w: 1 }) + T(200, 133, m.loto && m.loto.fd ? `WITH DS1 OFF (DEAD WITH MSB-1 F${m.loto.fd.n} OFF)` : 'WITH DS1 OFF', { s: 10, c: RED, w: 1 });
     // DS1 disconnect (ganged, dashed link) and Q1 breaker
     px.forEach((x, i) => { s += L(x, 140, x - 10, 164) + dot(x, 140) + L(x, 168, x, 200) + tp(x, 186, 'pw:D' + (i + 1), { mx: -8, ma: 'end', my: 4 }); });
     s += L(98, 154, 190, 154, { d: '4 3', w: 1.2 }) + T(200, 152, 'DS1', { w: 1 }) + T(200, 168, 'MAIN DISCONNECT', { s: 10.5 }) + T(200, 182, 'LOCKOUT POINT', { s: 10.5, c: RED, w: 1 });

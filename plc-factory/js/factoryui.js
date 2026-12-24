@@ -37,8 +37,8 @@
     else if (action === 'build' && P.machineBuilder) P.machineBuilder.open();
     else if (action === 'pipe' && P.pipePlan) P.pipePlan.open();
     else if (action === 'air' && P.airPlan) P.airPlan.open();
-    else if (/^(pv|hoa|tank|tv):/.test(action) && P.pipeHall) P.pipeHall.press(action);
-    else if (/^(av|cm):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
+    else if (/^(pv|hoa|tank|tv|pd|pi|ti|vi):/.test(action) && P.pipeHall) P.pipeHall.press(action);
+    else if (/^(av|cm|cd|ci|ai):/.test(action) && P.airHall) { P.airHall.press(action); if (view === 'air') render(); }
     else if (/^sh:/.test(action) && P.sumpHall) P.sumpHall.press(action);
     else if (/^nc:/.test(action) && P.netHall) P.netHall.press(action);
     else if (action === 'sump' && P.sumpPlan) P.sumpPlan.open();
@@ -117,8 +117,17 @@
   function changed() { const g = G(); if (g.scene && g.scene.refreshBoard) g.scene.refreshBoard(g.save.factory || null); }
 
   // ---------- MSB-1 ----------
+  // In a ready-made plant (site.js) the switchboard, the feeders and the air are the plant's own, not your job's
+  const site = () => (P.SITE && P.SITE.cur ? P.SITE : null);
+  const feedJob = () => (site() ? { feeders: site().list } : G().save.factory);
+  function feedActs(f) {
+    if (f.spare) return '<td></td>';
+    if (f.fixed) return `<td><small>Stays on: ${esc(f.fixed)}</small></td>`;
+    const b = (act, t) => `<button data-fd="${f.n}:${act}">${t}</button>`;
+    return `<td class="fc-fd">${f.lock ? `<b>OFF, locked by ${esc(f.who)}</b> ${b('unlock', 'Remove my lock')}` : f.on ? `ON ${b('off', 'Turn OFF')}` : `<b>OFF</b> ${b('lock', 'Put my lock on')} ${b('on', 'Turn ON')}`}</td>`;
+  }
   function meterHTML() {
-    const g = G(), load = P.PWR && g && g.save.factory ? P.PWR.liveLoad(g.MACHINES, g.save.factory, g.LINE) : null;
+    const g = G(), load = site() ? site().liveLoad(g.MACHINES, g.LINE) : P.PWR && g && g.save.factory ? P.PWR.liveLoad(g.MACHINES, g.save.factory, g.LINE) : null;
     const r = F.meter((performance.now() - t0) / 1000, null, load), v = x => x.toFixed(1), a = x => x < 10 ? x.toFixed(1) : x.toFixed(0);
     return `<div class="fc-meter">
       <span><small>V A-B</small> ${v(r.vab)}</span><span><small>V B-C</small> ${v(r.vbc)}</span><span><small>V C-A</small> ${v(r.vca)}</span>
@@ -164,17 +173,17 @@
     return o.join('');
   }
   function msbHTML() {
-    const job = G().save.factory;
+    const job = feedJob(), S = site();
     return bar(M.id, 'Main switchboard') + `<div class="fc-body"><div class="fc-in">
-      <p class="fc-lead">Everything in this factory gets its power from here. ${(() => { const n = F.feeders(job).filter(f => !f.spare).length; return n ? `${n} of its ${M.feeders} feeder spaces feed your factory.` : `${M.feeders} feeder spaces, all spare: until your own 480 V side is in service ("Power it" on the job panel), the machines run on the contractor's temporary feeds.`; })()}</p>
+      <p class="fc-lead">Everything in this ${S ? 'plant' : 'factory'} gets its power from here. ${(() => { const n = F.feeders(job).filter(f => !f.spare).length; return n ? `${n} of its ${M.feeders} feeder spaces ${S ? 'are used. Each breaker below is a lockout point: the machine it feeds is dead up to the top of its own disconnect.' : 'feed your factory.'}` : `${M.feeders} feeder spaces, all spare: until your own 480 V side is in service ("Power it" on the job panel), the machines run on the contractor's temporary feeds.`; })()}</p>
       <div class="fc-cols"><div><h3>Power meter PM-1</h3><div id="fc-meter">${meterHTML()}</div></div><div><h3>Arc flash label</h3>${arcHTML()}</div></div>
       <h3>Single-line drawing</h3><div class="fc-sld">${sld(job)}</div>
-      <h3>Feeders</h3><table class="fc-feed"><thead><tr><th>Feeder</th><th>Breaker</th><th>Cable</th><th>Feeds</th></tr></thead><tbody>${F.feeders(job).map(f => `<tr><td>F${f.n}</td><td>${f.spare ? 'Space, no breaker yet' : f.amps + ' A'}</td><td>${f.spare || !f.awg ? '' : `${f.len} m, ${f.awg} AWG`}</td><td>${esc(f.name)}</td></tr>`).join('')}</tbody></table>
+      <h3>Feeders</h3><table class="fc-feed"><thead><tr><th>Feeder</th><th>Breaker</th><th>Cable</th><th>Feeds</th>${S ? '<th>Breaker is</th>' : ''}</tr></thead><tbody>${F.feeders(job).map(f => `<tr><td>F${f.n}</td><td>${f.spare ? 'Space, no breaker yet' : f.amps + ' A'}</td><td>${f.spare || !f.awg ? '' : `${f.len} m, ${f.awg} AWG`}</td><td>${esc(f.name)}</td>${S ? feedActs(f) : ''}</tr>`).join('')}</tbody></table>
       <h3>On the real job</h3><ul class="fc-notes">
         <li>480 V, 3 phase runs the motors and drives. 277 V (one phase to neutral) runs the hall lights. The 120 V and 24 V for controls come from a transformer and a power supply in each machine's panel.</li>
         <li>Keep the floor in front clear: ${M.space} m of working space, so you can work on it and get away from it (NEC 110.26).</li>
         <li>An open door here means 480 V within reach. Inside the arc flash boundary (${esc(M.arc.boundary)}) you wear arc-rated PPE of at least ${Math.ceil(M.arc.energy)} cal/cm². Better: switch the feeder off, lock it out, and test before you touch.</li>
-        <li>Each feeder is a lockout point. When you wire a machine, you pick a spare feeder and size its breaker and cable for that machine's motors.</li>
+        <li>${S ? 'Lock out at the feeder when the work is on the machine\'s disconnect or its cable: turning DS1 off leaves its top terminals live. Turn the breaker OFF, put your lock on, then try to start the machine and measure at DS1.' : 'Each feeder is a lockout point. When you wire a machine, you pick a spare feeder and size its breaker and cable for that machine\'s motors.'}</li>
       </ul>
     </div></div>`;
   }
@@ -187,12 +196,12 @@
       <table class="fc-feed"><thead><tr><th>Machine</th><th>At the machine</th><th>Into its regulator</th></tr></thead><tbody>${rt.users.map(s => `<tr><td>${esc(s.u.kind === 'mach' ? s.u.name : s.u.id)}</td><td>${s.p.toFixed(2)} bar</td><td>${s.pin.toFixed(2)} bar</td></tr>`).join('')}</tbody></table>`;
   }
   function airHTML() {
-    const g = G(), f = g.save.factory, A = P.AIR, rt = g.LINE && g.LINE.air, row = A && f && f.layout ? A.row(f) : null, plan = f && f.layout && P.airPlan;
+    const g = G(), f = g.save.factory, A = P.AIR, rt = g.LINE && g.LINE.air, row = A && f && f.layout ? A.row(f) : null, plan = !site() && f && f.layout && P.airPlan;
     if (rt) return bar('AIR', 'Compressor room') + `<div class="fc-body"><div class="fc-in">
-      <p class="fc-lead">Your compressed air is in service: ${esc(rt.pl.cs.map(c => c.id + ', ' + c.d.name.toLowerCase() + ', ' + c.d.spec).join('; '))}.</p>
+      <p class="fc-lead">${site() ? 'The plant\'s compressed air' : 'Your compressed air is in service'}: ${esc(rt.pl.cs.map(c => c.id + ', ' + c.d.name.toLowerCase() + ', ' + c.d.spec).join('; '))}.</p>
       <div id="fc-airlive">${airLive(rt)}</div>
       <div class="fc-acts">${rt.pl.cs.map(c => `<button data-cm="${c.id}">${c.id}: switch to ${c.mode === 'auto' ? 'OFF' : 'AUTO'}</button>`).join('')}${plan ? '<span class="sp"></span><button id="fc-airplan">Change the air plan</button>' : ''}</div>
-      <h3>In the hall</h3><p>Each compressor's Auto/Off switch is on its panel. The ball valve at the top of each drop shuts that machine's air: lock it shut before you work on the drop, and the machine's dump valve vents what is left in it.</p>
+      <h3>In the hall</h3><p>Each compressor's Auto/Off switch is on its panel. The ball valve at the top of each drop shuts that machine's air: lock it shut before you work on the drop, and the machine's dump valve vents what is left in it.${site() ? ' UCP-1, by the switchboard, watches the compressors and the header: the amber beacon over this room\'s door means low air or a compressor fault.' : ''}</p>
     </div></div>`;
     return bar('AIR', 'Compressor room') + `<div class="fc-body"><div class="fc-in">
       <p class="fc-lead">${row && row[1] !== 'Not piped yet: a rented compressor outside feeds the line' ? 'Your air plan: ' + esc(row[1]).replace(/^./, c => c.toLowerCase()) + '. Until it is in service, a rented compressor outside feeds the line.' : 'Empty, for now. The pads are poured and the air header is capped. A rented compressor outside feeds the line until you put your own air in service.'}</p>
@@ -211,6 +220,12 @@
     el.innerHTML = view === 'job' ? jobHTML() : view === 'msb' ? msbHTML() : airHTML();
     $('#fc-close').onclick = close;
     if (view === 'job') bindJob();
+    if (view === 'msb') el.querySelectorAll('[data-fd]').forEach(x => x.onclick = () => {
+      const g = G(), [n, act] = x.dataset.fd.split(':'), pr = P.profiles && P.profiles.current(), msg = site().feederDo(+n, act, (pr && pr.name) || 'you'); if (!msg) return;
+      if (P.sound) P.sound.play(/lock/.test(act) ? 'lock' : 'clunk', g.MACHINES[0]);
+      g.toast(msg, act === 'lock' ? 'ok' : ''); if (g.scene.refreshMSB) g.scene.refreshMSB();
+      const b = el.querySelector('.fc-body'), y = b.scrollTop; render(); el.querySelector('.fc-body').scrollTop = y;
+    });
     if (view === 'air') {
       const b = $('#fc-airplan'); if (b) b.onclick = () => { close(); P.airPlan.open(); };
       el.querySelectorAll('[data-cm]').forEach(x => x.onclick = () => { if (P.airHall) P.airHall.press('cm:' + x.dataset.cm); render(); });

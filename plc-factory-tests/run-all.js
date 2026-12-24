@@ -4,7 +4,7 @@
 //   node run-all.js                 everything except the browser (about 10 minutes)
 //   node run-all.js --quick         work orders and build bay jobs only (seconds)
 //   node run-all.js --browser       everything, plus the game in a headless browser
-//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, piping, air, sump, panel, heads, power480, safety4d, network4e, utilities4f, programs5a, loop5b, programs5c, drives5d, links6a, links6b, accept6c, mono6d, accum6e, checkw6f, shift7a, utils7b, sys7c, skills7d, trace, wiring, power, safety, faults, lines, browser (comma-separated)
+//   node run-all.js --only=faults   one or more groups: wo, build, logix, factory, piping, air, sump, panel, heads, power480, safety4d, network4e, utilities4f, site, programs5a, loop5b, programs5c, drives5d, links6a, links6b, accept6c, mono6d, accum6e, checkw6f, shift7a, utils7b, sys7c, skills7d, trace, wiring, power, safety, faults, lines, browser (comma-separated)
 //   node run-all.js --plant=bakery  plant checks for one plant only (training, packaging, bottling, bakery, water, carparts, factory)
 //   node run-all.js --all-circuits  run every training circuit and 480 V breakdown, and 4 + 3 per plant machine, end to end (slow)
 //   node run-all.js --fault=k7-I:0/3-plc,c2-fuse   only these breakdowns (authored or circuit), with --only=faults
@@ -362,6 +362,7 @@ if (want('shift7a') && (!PLANT || PLANT === 'factory')) time('shifts in your fac
 if (want('utils7b') && (!PLANT || PLANT === 'factory')) time('breakdowns in your utilities', () => require('./utils7b-checks.js')(P, check));
 if (want('sys7c') && (!PLANT || PLANT === 'factory')) time('breakdowns in your cables, network, drives and air', () => require('./sys7c-checks.js')(P, check));
 if (want('skills7d') && (!PLANT || PLANT === 'factory')) time('your skills', () => require('./skills7d-checks.js')(P, check));
+if (want('site') && (!PLANT || PLANT === 'bottling')) time('the plants\' own switchboards and air', () => require('./site-checks.js')(P, check));
 if (want('trace')) time('test timeline', () => require('./trace-checks.js')(P, check, wantPlant));
 if (want('wiring')) time('wiring', () => require('./wiring-checks.js')(P, check, wantPlant));
 if (want('power')) time('power', () => require('./power-checks.js')(P, check, wantPlant));

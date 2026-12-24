@@ -1359,6 +1359,27 @@ drives on EtherNet/IP) and the browser part `shift7a`, which also runs `shift7c`
 Tests: run-all group `skills7d` (`plc-factory-tests/skills7d-checks.js`), the browser part `skills`, and the end of
 `shift7c` (the call closes into your skills, the report).
 
+## The ready-made plants' own switchboard and air (js/site.js)
+
+Your factory has you plan its 480 V side, its air and UCP-1; a ready-made plant comes with them installed and running.
+`js/site.js` (`PLCF.SITE`, DOM-free) keeps what each such plant has. Part 1: the bottling plant (`SITES.bottling`).
+
+- `SITES[id]`: `hall` (the shape of `FACTORY.HALL`: walls, `msb`, `comp`; `comp.east` adds an east wall to the compressor
+  room), `rate` and `sizes` for the air's demand, `pads` (compressors and dryer over what `AIR.suggest` picks).
+- `use(id)` picks the plant (in the browser when the file loads, from the menu's choice; `null` for none). `hall()` is the
+  active plant's hall, else `FACTORY.HALL`: air.js, factoryhall.js, airhall.js and utilhall.js build in whichever it is.
+- `attach(MACHINES)` (main.js, before the saves are read): `line.air` (air.js `runtime`), `SITE.list` (the feeders),
+  each machine's `mccFeed` for its prints, and UCP-1 as machine `bu1` (not `u1`, which main.js clears without a factory).
+- Feeders `{ n, id, name, amps, awg, len, load, on, lock, who }`: a machine's breaker is its panel's Q1 (`power.mainA`), a
+  packaged unit's its MOP (`PWR.pkgPlate`), the cable by NEC 240.4(D) and 2% drop. `feederDo(n, 'off'|'on'|'lock'|'unlock', who)`.
+- Lockout in two places: `wire(MACHINES)` turns `m.loto.power`, `lock` and `who` (and the compressors' `m.lotoPts`) into the
+  sum of the machine's own disconnect (`m.loto.own`) and its feeder (`m.loto.fd`). With the feeder off, power.js has no
+  voltage on the line side of DS1 either.
+- UCP-1 (`UTIL.planAir`): each compressor's run and alarm contacts, the header's PT, the amber beacon BCN-1. Low air (under
+  5.8 bar for 3 s) latches until RESET; a compressor fault lights it at once. WO-7901 tests it.
+- In 3D: `buildSite()` in factoryhall.js; presses go through `cb.press('factory', ...)` as in your factory.
+- Breakdowns on a shift don't touch any of this yet. Tests: `run-all.js --only=site`, browser part `site`.
+
 ## Game loop
 
 Each 10 ms tick, in this order:

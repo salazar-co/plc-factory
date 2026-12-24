@@ -9,7 +9,7 @@
   const P = root.PLCF, K = P.sceneKit, S3 = P.Scene3D;
   if (!K || !S3 || !P.FACTORY) return;
   const THREE = K.THREE, at = K.at, mat = K.mat, box = K.box, cyl = K.cyl;
-  const H = P.FACTORY.HALL;
+  const H = P.SITE ? P.SITE.hall() : P.FACTORY.HALL;
   // where the cabinet stands: its back 2 cm off the wall, its door facing the hall (+z)
   const CAB_Z = H.z0 + 0.42;
 

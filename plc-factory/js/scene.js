@@ -120,9 +120,11 @@
       if (this.plant) this.scene.fog = new THREE.Fog(0x1b232b, 28, 70);
       // Step 6: your own factory (an empty hall with a switchboard and a compressor room; factoryhall.js builds it)
       this.fac = (cb && cb.factory) || null;
+      this.site = root.PLCF.SITE && root.PLCF.SITE.cur ? root.PLCF.SITE : null; // a ready-made plant with its own switchboard and compressed air (factoryhall.js buildSite)
       this.bounds = null; // walk limits [x0, x1, z0, z1]; null = the training hall or the plant hall
       this.focus = null;
       if (this.fac && this.buildFactory) this.buildFactory(); else this.buildWorld();
+      if (this.site && this.buildSite) this.buildSite();
       this.third = (() => { try { return localStorage.getItem('plcfactory.view') !== 'first'; } catch (e) { return true; } })();
       this.tech = this.buildTech(); this.camDist = 3.0;
       // the control room with the central HMI (your own factory puts its control desk in the west aisle, once its line is built)
@@ -170,7 +172,8 @@
       if (this.plant) { Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 30, bottom: -30 }); sun.target.position.set(10, 0, 10); sun.position.set(16, 18, 22); }
       S.add(sun); S.add(sun.target);
       if (this.plant) [[2, 4, 10], [12, 4, 10], [22, 4, 10], [2, 4, 20], [12, 4, 20], [22, 4, 20], [22, 4, 0]].forEach(p => { const l = new THREE.PointLight(0xffe2b0, 0.4, 14); l.position.set(...p); S.add(l); });
-      [[-3, 4, 1], [10, 4, 1], [20, 4, 1], [31, 4, 1], [42, 4, 1], [51, 4, 1], [58, 4, 1]].forEach(p => { const l = new THREE.PointLight(0xffe2b0, 0.45, 14); l.position.set(...p); S.add(l); });
+      // (a plant with a compressor room: a light in the room, and none past it)
+      (this.site ? [[-3, 4, 1], [10, 4, 1], [20, 4, 1], [30.5, 2.8, -1.6], [27, 4, 5]] : [[-3, 4, 1], [10, 4, 1], [20, 4, 1], [31, 4, 1], [42, 4, 1], [51, 4, 1], [58, 4, 1]]).forEach(p => { const l = new THREE.PointLight(0xffe2b0, 0.45, 14); l.position.set(...p); S.add(l); });
       const floor = new THREE.Mesh(new THREE.PlaneGeometry(110, 80), mat(0x4a5157, { roughness: 0.95 }));
       floor.rotation.x = -Math.PI / 2; floor.position.x = 20; floor.receiveShadow = true; S.add(floor);
       const grid = new THREE.GridHelper(110, 55, 0x5b636a, 0x535a61); grid.position.set(20, 0.002, 0); S.add(grid);
@@ -323,7 +326,7 @@
       }
       return {
         update: () => {
-          const L = m.loto || {};
+          const L = (m.loto && m.loto.own) || m.loto || {}; // (own: the handle here, whatever its feeder at MSB-1 is)
           handle.rotation.z = L.power === false ? -Math.PI / 2 : 0;
           lock.visible = !!L.lock;
           disc.userData.name = 'Main disconnect: ' + (L.lock ? 'OFF, locked by ' + (L.who || 'you') : L.power === false ? 'OFF' : 'ON');
@@ -2103,7 +2106,7 @@
       for (const p of this.pbs) { const c = p.m.sim || {}; p.btn.reset.position.z = p.z + (c.resetHeld ? 0.075 : 0.1); p.btn.estop.position.z = p.z + (c.estop ? 0.05 : 0.075); }
       this.updateDoors(dt);
       this.updateLabels(dt);
-      if (this.fac && this.facUpdate) this.facUpdate(dt, t);
+      if ((this.fac || this.site) && this.facUpdate) this.facUpdate(dt, t);
       this.renderer.render(this.scene, this.camera);
     }
 

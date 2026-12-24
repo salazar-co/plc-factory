@@ -12,7 +12,7 @@
   const P = root.PLCF, K = P.sceneKit, S3 = P.Scene3D, A = P.AIR, PH = P.pipeHall;
   if (!K || !S3 || !A || !P.FACTORY || !PH || !PH.kit) return;
   const THREE = K.THREE, at = K.at, mat = K.mat, box = K.box, cyl = K.cyl, tube = PH.kit.tube, alongPipe = PH.kit.alongPipe;
-  const F = P.FACTORY, H = F.HALL, RM = H.comp, ID = 'factory';
+  const F = P.FACTORY, H = P.SITE ? P.SITE.hall() : F.HALL, RM = H.comp, ID = 'factory';
   const G = () => P.game;
   const OD = s => +s / 1000; // aluminium air pipe is sized by its outside diameter
 
@@ -283,7 +283,7 @@
     }
     for (const gz of L.gauges) { const r = rt.read(gz.id), p = r ? Math.max(0, Math.min(10.5, r.p)) : 0; gz.needle.rotation.z = -(-135 + 27 * p) * Math.PI / 180; }
     // (Part 7b) the compressors' disconnects (UCP-1 keeps the lockout points)
-    const UM = P.game && P.game.byId ? P.game.byId(P.UTIL ? P.UTIL.ID : 'u1') : null;
+    const UM = P.game ? (P.game.MACHINES || []).find(x => x.kind === 'utility') : null;
     for (const d of L.discs || []) {
       const LP = UM && UM.lotoPts && UM.lotoPts[d.id], off = !!(LP && LP.power === false);
       d.handle.rotation.z = off ? -Math.PI / 2 : 0; d.lock.visible = !!(LP && LP.lock);
@@ -311,7 +311,7 @@
       return;
     }
     // (Part 7b) its disconnect (a lockout point) and a look at it (on a shift: where you repair it)
-    const UM = g.byId ? g.byId(P.UTIL ? P.UTIL.ID : 'u1') : null, SU = P.shiftUI;
+    const UM = (g.MACHINES || []).find(x => x.kind === 'utility'), SU = P.shiftUI;
     if (k === 'cd') { if (UM && SU) { SU.loto(UM, id); return; } g.toast(`${id}'s disconnect: a lockout point. Lock it out here before you open it up.`); return; }
     if (k === 'ci') {
       const PT = P.faults && P.faults.PARTS && UM && P.faults.PARTS[UM.id];

@@ -3,7 +3,8 @@
 // For each plant: free play, start the line from the central HMI, run it for 2 game minutes, then open a
 // machine HMI, the cabinet (its 24 V, Safety and 480 V views), the prints (with the safety sheet), the test timeline and live trend
 // (a failing starter program), and the programming terminal; press the
-// E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. Then your own factory
+// E-stop, pull it out and RESET; in the bakery and car parts plants, fill in and validate the safety setup jobs. The bottling plant's
+// own switchboard, compressor room and UCP-1 (part 'site'). Then your own factory
 // (step 6): the job panel, the switchboard and compressor room, aiming at each, phone size, a reload; the layout planner (plan,
 // drag, keys, a route, the 3D look, Build it, the line in the hall from the central HMI, a changed plan, clearing); the machine builder
 // (build the filler from parts, a failed test and its replay, a passed one, Install it, the line runs with it, take it off); the product
@@ -20,7 +21,7 @@
 // a reload, back to the maker's program and your last program loaded again); TIC-101, UCP-1's drink temperature loop (the
 // OF4 in the planner, the start-up engineer's loop lets the drink go warm, the faceplate, QA's work order failing then
 // passing with its timeline, the PID's Action row, the live trend, the OF4 in the panel and on the prints). Then the player's technician
-// (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant.
+// (walk, stand, turn, the laptop pose at the terminal, a wave). Ends with a shift in the packaging plant and one in the bottling plant.
 // Screenshots go to $PLCF_SHOTS (default: plcf-shots in the temp folder). Exit code 0 = no page errors, 1 = errors, 2 = playwright is not installed.
 //
 // Needs playwright with chromium:  npm i playwright && npx playwright install chromium
@@ -32,7 +33,7 @@ let chromium = null;
 for (const p of ['playwright', '/opt/node-tools/node_modules/playwright']) { try { ({ chromium } = require(p)); break; } catch (e) { /* try the next place */ } }
 if (!chromium) { console.log('browser: playwright is not installed (npm i playwright && npx playwright install chromium)'); process.exit(2); }
 const OUT = process.env.PLCF_SHOTS || path.join(require('os').tmpdir(), 'plcf-shots');
-// PLCF_ONLY=factory,shift runs only those parts (plant ids, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), skills, tech, shift); all of them when it is not set
+// PLCF_ONLY=factory,shift runs only those parts (plant ids, site, factory, plan, build, heads, pipe, air, sump, panel, power, safe, net, util, own, tic, net5c, vfd5d, link, link6b, accept, mono, accum, checkw, shift7a (with shift7b, shift7c), skills, tech, shift); all of them when it is not set
 const ONLY = (process.env.PLCF_ONLY || '').split(',').filter(Boolean), part = k => !ONLY.length || ONLY.includes(k);
 fs.mkdirSync(OUT, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.md': 'text/plain' };
@@ -185,6 +186,69 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  ${plant.padEnd(10)} ${info.ids.length} machines${made ? ', ' + made : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // your own factory (step 6): the empty hall, the job, the switchboard and the compressor room
+  // A ready-made plant's own switchboard and compressed air (site.js): walking up to everything, MSB-1's feeder lockout, the
+  // prints, the compressor's disconnect, a valve, UCP-1's screens, terminal and test
+  if (part('site')) {
+    const e0 = errs.length, notes = [];
+    await goPlant('bottling');
+    await p.click('[data-act=free]'); await p.waitForTimeout(1500);
+    await step('reach', async () => {
+      const r = await p.evaluate(() => {
+        const s = PLCF.game.scene, S = 0.25, key = (i, k) => i + ',' + k, seen = new Set(), q = [];
+        const free = (x, z) => !s.collides(x, z);
+        const st = [Math.round(s.player.x / S), Math.round(s.player.z / S)]; q.push(st); seen.add(key(...st));
+        while (q.length) { const [i, k] = q.pop(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const n = [i + a, k + b], id = key(...n); if (seen.has(id) || Math.abs(n[0]) > 200 || Math.abs(n[1]) > 200 || !free(n[0] * S, n[1] * S)) continue; seen.add(id); q.push(n); } }
+        const pts = [...seen].map(t => t.split(',').map(v => v * S)), far = [];
+        s.scene.updateMatrixWorld(true);
+        s.scene.traverse(o => { const u = o.userData; if (!u || !u.action || !(u.machine === 'factory' || u.machine === 'bu1')) return; const v = o.getWorldPosition(o.position.clone()); let d = 99; for (const [x, z] of pts) d = Math.min(d, Math.hypot(x - v.x, z - v.z, 1.62 - v.y)); if (d > 2.5) far.push(u.action + ' ' + d.toFixed(1)); });
+        return { n: seen.size, far };
+      });
+      notes.push(r.n + ' spots to stand'); if (r.n < 2000 || r.far.length) throw new Error('out of reach: ' + JSON.stringify(r));
+    });
+    await step('MSB-1', async () => {
+      await p.evaluate(() => PLCF.game.press('factory', 'msb', true)); await p.waitForTimeout(700);
+      await p.screenshot({ path: path.join(OUT, 'site-msb.png') });
+      await p.click('[data-fd="1:off"]'); await p.waitForTimeout(150); await p.click('[data-fd="1:lock"]'); await p.waitForTimeout(150);
+      await p.evaluate(() => document.querySelector('.fc-feed').scrollIntoView()); await p.waitForTimeout(150); await p.screenshot({ path: path.join(OUT, 'site-feeders.png') });
+      const r = await p.evaluate(() => { const g = PLCF.game, m = g.MACHINES[0], t = document.querySelector('#fac').textContent; PLCF.factoryUI.close(); PLCF.shiftUI.loto(m); const lt = document.querySelector('#inspect').textContent; PLCF.shiftUI.close(); return { st: PLCF.hmi.state(m).t, who: /locked by Tester/.test(t), rows: document.querySelectorAll('.fc-feed tbody tr').length, lt: /MSB-1 F1/.test(lt) && /Turn OFF/.test(lt), v: PLCF.power.measure(m, 'pw:L1', 'pw:L2', 'VAC').value }; });
+      if (r.st !== 'Locked out' || !r.who || !r.lt || r.v > 1) throw new Error('lockout at the feeder: ' + JSON.stringify(r));
+      await p.evaluate(() => PLCF.game.press('factory', 'msb', true)); await p.click('[data-fd="1:unlock"]'); await p.click('[data-fd="1:on"]'); await p.evaluate(() => PLCF.factoryUI.close());
+      const pr = await p.evaluate(() => { PLCF.prints.open(PLCF.game.MACHINES[0]); const b = document.querySelector('#prints [data-sh="1"]'); if (b) b.click(); const t = document.querySelector('#prints').textContent; PLCF.prints.close(); return /FROM MSB-1 F1 \(15 A\)/.test(t); });
+      if (!pr) throw new Error('the prints don\'t name the feeder');
+    });
+    await step('compressors', async () => {
+      const r = await p.evaluate(() => {
+        const g = PLCF.game, q = a => document.querySelector(a); g.press('factory', 'cd:C-1', true); const open = !q('#inspect').hidden && /C-1 disconnect/.test(q('#inspect').textContent);
+        q('[data-loto=off]').click(); q('[data-loto=lock]').click(); g.press('factory', 'cm:C-1', true); const tried = PLCF.UTIL.lotoPt(g.byId('bu1'), 'C-1').tried;
+        q('[data-loto=unlock]').click(); q('[data-loto=on]').click(); PLCF.shiftUI.close(); g.press('factory', 'ci:C-2', true); const look = /Discharge temperature/.test(q('#inspect').textContent); PLCF.shiftUI.close();
+        g.press('factory', 'av:HV-204', true); const cut = g.LINE.air.cutOff().map(u => u.id).join(); g.press('factory', 'av:HV-204', true); g.press('factory', 'ai:rinser', true); g.press('factory', 'compressor', true);
+        const live = /R-1 receiver/.test(q('#fac').textContent) && !q('#fc-airplan'); return { open, tried, look, cut, live };
+      });
+      await p.waitForTimeout(300); await p.screenshot({ path: path.join(OUT, 'site-air.png') }); await p.evaluate(() => PLCF.factoryUI.close());
+      if (!r.open || !r.tried || !r.look || r.cut !== 'rinser' || !r.live) throw new Error('the compressor room: ' + JSON.stringify(r));
+    });
+    await step('UCP-1', async () => {
+      await p.evaluate(() => { const g = PLCF.game, u = g.byId('bu1'), F = PLCF.faults, A = g.LINE.air; A.compMode('C-1', 'off'); A.compMode('C-2', 'off'); A.pl.p = 5; for (let i = 0; i < 800; i++) { A.step(0.01, g.LINE); u.plc.setInputs(F.elecIn(u, u.sim.inputs(), 0.01)); u.plc.setAnalog(PLCF.lx.ai(u.sim)); u.plc.scan(10); u.sim.applyOutputs(F.elecOut(u, u.plc.out(), 0.01)); u.sim.step(0.01); } PLCF.hmi.open(u); });
+      await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, 'site-ucp-hmi.png') });
+      const h = await p.evaluate(() => { const t = document.querySelector('#hmi').textContent; PLCF.hmi.open(null); return { low: /Low air/.test(t), beacon: PLCF.game.byId('bu1').sim.out[0] }; });
+      await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, 'site-central.png') });
+      const tile = await p.evaluate(() => { const t = !!document.querySelector('[data-mach=bu1]'); PLCF.hmi.close(); const A = PLCF.game.LINE.air; A.compMode('C-1', 'auto'); A.compMode('C-2', 'auto'); return t; });
+      if (!h.low || !h.beacon || !tile) throw new Error('its alarm: ' + JSON.stringify([h, tile]));
+      await p.evaluate(() => PLCF.cabinet.open(PLCF.game.byId('bu1'))); await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, 'site-ucp-cabinet.png') }); await p.evaluate(() => PLCF.cabinet.close());
+      await p.evaluate(() => PLCF.prints.open(PLCF.game.byId('bu1'))); await p.waitForTimeout(400); await p.screenshot({ path: path.join(OUT, 'site-ucp-prints.png') }); await p.evaluate(() => PLCF.prints.close());
+      await p.evaluate(() => PLCF.game.openTerm(PLCF.game.byId('bu1'))); await p.waitForTimeout(500); await p.click('.tab[data-tab=wo]'); await p.click('#wo-test'); await p.waitForTimeout(500);
+      const ok = await p.evaluate(() => !!document.querySelector('#wo-result .result.pass')); await p.screenshot({ path: path.join(OUT, 'site-ucp-wo.png') }); await p.click('.tab[data-tab=ladder]'); await p.waitForTimeout(300); await p.screenshot({ path: path.join(OUT, 'site-ucp-ladder.png') }); await p.evaluate(() => PLCF.game.closeTerm());
+      if (!ok) throw new Error('its work order did not pass');
+    });
+    await step('phone', async () => {
+      await p.setViewportSize({ width: 390, height: 800 }); await p.evaluate(() => PLCF.game.press('factory', 'msb', true)); await p.waitForTimeout(400);
+      const w = await p.evaluate(() => { const b = document.querySelector('.fc-body'); document.querySelector('.fc-feed').scrollIntoView(); return b.scrollWidth - b.clientWidth; });
+      await p.screenshot({ path: path.join(OUT, 'site-phone.png') }); await p.evaluate(() => PLCF.factoryUI.close()); await p.setViewportSize({ width: 1280, height: 800 });
+      if (w > 2) throw new Error('MSB-1 is ' + w + ' px too wide on a phone');
+    });
+    const ok = errs.length === e0; if (!ok) fails++;
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  ${'site'.padEnd(10)} bottling plant: MSB-1, UCP-1, the compressor room and the air, ${notes.join(', ')}${ok ? '' : '  ERRORS: ' + errs.slice(e0).join(' | ')}`);
+  }
   if (part('factory')) {
     const e0 = errs.length, notes = [];
     await goPlant('factory');
@@ -3037,19 +3101,19 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       b7.open = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 9); return c ? c.state : null; });
     });
     await step('shift7b: lock out P-101 at its starter, try it', async () => {
-      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.game.press('factory', 'pd:P-101', true)); await p.waitForTimeout(300);
       b7.lotoT = await p.evaluate(() => (document.querySelector('#inspect .ih2') || {}).textContent || '');
       await p.click('#inspect [data-loto=off]'); await p.waitForTimeout(250);
       await p.click('#inspect [data-loto=lock]'); await p.waitForTimeout(250);
       await p.evaluate(() => PLCF.shiftUI.close());
       await p.evaluate(() => PLCF.pipeHall.press('hoa:P-101')); await p.waitForTimeout(400);
       b7.L = await p.evaluate(() => JSON.stringify(PLCF.game.byId('u1').lotoPts['P-101']));
-      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.game.press('factory', 'pd:P-101', true)); await p.waitForTimeout(300);
       await p.screenshot({ path: path.join(OUT, 'shift7b-loto.png') });
       await p.evaluate(() => PLCF.shiftUI.close());
     });
     await step('shift7b: open the pump up and fix it', async () => {
-      await p.evaluate(() => PLCF.pipeHall.press('pi:P-101')); await p.waitForTimeout(400);
+      await p.evaluate(() => PLCF.game.press('factory', 'pi:P-101', true)); await p.waitForTimeout(400);
       b7.look = await p.evaluate(() => (document.querySelector('#inspect .ip-info') || {}).textContent || '');
       await p.screenshot({ path: path.join(OUT, 'shift7b-pump.png') });
       await p.click('#inspect [data-fix=impeller]'); await p.waitForTimeout(300);
@@ -3057,7 +3121,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       b7.rep = await p.evaluate(() => { const c = PLCF.shift.calls.find(x => x.n === 9); return c ? c.state : null; });
     });
     await step('shift7b: back on, RESET on UCP-1, start the line', async () => {
-      await p.evaluate(() => PLCF.pipeHall.press('pd:P-101')); await p.waitForTimeout(300);
+      await p.evaluate(() => PLCF.game.press('factory', 'pd:P-101', true)); await p.waitForTimeout(300);
       await p.click('#inspect [data-loto=unlock]'); await p.waitForTimeout(250);
       await p.click('#inspect [data-loto=on]'); await p.waitForTimeout(250);
       await p.evaluate(() => PLCF.shiftUI.close());
@@ -3068,7 +3132,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await p.evaluate(() => PLCF.hmi.close && PLCF.hmi.close());
       for (let k = 0; k < 60; k++) { await p.waitForTimeout(500); if (await p.evaluate(() => { const rt = PLCF.game.LINE.product; return !!rt.st.run['P-101']; })) break; }
       b7.after = await p.evaluate(() => { const rt = PLCF.game.LINE.product, u = PLCF.game.byId('u1'); return { run: !!rt.st.run['P-101'], slip: !!rt.flt.slip['P-101'], lock: !!u.lotoPts['P-101'].lock, power: u.lotoPts['P-101'].power, alarms: (u.sim.active || []).map(a => a.id) }; });
-      b7.cd = await p.evaluate(() => { PLCF.airHall.press('cd:C-1'); const t = (document.querySelector('#inspect .ih2') || {}).textContent || ''; PLCF.shiftUI.close(); return t; });
+      b7.cd = await p.evaluate(() => { PLCF.game.press('factory', 'cd:C-1', true); const t = (document.querySelector('#inspect .ih2') || {}).textContent || ''; PLCF.shiftUI.close(); return t; });
     });
     if (!b7.pool || !['u1-impeller-P-101', 'u1-cooler-C-1', 'u1-ttwet', 'u1-tvair'].every(id => b7.pool.includes(id))) n7.push('pool ' + JSON.stringify(b7.pool));
     if (b7.open !== 'open') n7.push('the call: ' + b7.open);
@@ -3158,12 +3222,12 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     await step('shift7c: the capper\'s air leak, from its regulator in the air hall', async () => {
       b8.air = await p.evaluate(() => {
         const m = PLCF.game.byId('f4'), f = PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak'); f.inject(m);
-        PLCF.airHall.press('ai:capper');
+        PLCF.game.press('factory', 'ai:capper', true);
         const r = { title: (document.querySelector('#inspect .ih2') || {}).textContent || '', look: (document.querySelector('#inspect .ip-info') || {}).textContent || '', fix: !!document.querySelector('#inspect [data-fix=fitting]') };
         return r;
       });
       await p.waitForTimeout(1500);
-      b8.air.look2 = await p.evaluate(() => { PLCF.shiftUI.close(); PLCF.airHall.press('ai:capper'); return (document.querySelector('#inspect .ip-info') || {}).textContent || ''; });
+      b8.air.look2 = await p.evaluate(() => { PLCF.shiftUI.close(); PLCF.game.press('factory', 'ai:capper', true); return (document.querySelector('#inspect .ip-info') || {}).textContent || ''; });
       await p.screenshot({ path: path.join(OUT, 'shift7c-air.png') });
       await p.evaluate(() => { PLCF.shiftUI.close(); const m = PLCF.game.byId('f4'); PLCF.AIR.faults(PLCF.game.MACHINES).find(x => x.id === 'f4-airleak').repair(m); });
     });
@@ -3247,18 +3311,27 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  tech       walks (${walking.mode}), stands (${standing.mode}), terminal (${busy && busy.mode}), WO closed (${waving && waving.mode})${notes.length ? '  ' + notes.join('; ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // a maintenance shift
-  if (part('shift')) {
-    const e0 = errs.length;
-    await goPlant('packaging');
-    await step('shift', async () => {
+  if (part('shift')) for (const plant of ['packaging', 'bottling']) {
+    const e0 = errs.length, notes = [];
+    await goPlant(plant);
+    await step('shift ' + plant, async () => {
       await p.click('[data-act=shift]'); await p.waitForTimeout(3000);
       if (!(await p.evaluate(() => PLCF.shift.started))) await p.evaluate(() => PLCF.shiftUI.start());
       await p.waitForTimeout(1000);
     });
     const calls = await p.evaluate(() => PLCF.shift && PLCF.shift.calls ? PLCF.shift.calls.length : 0);
-    const ok = calls > 0 && errs.length === e0;
+    if (!calls) notes.push('no calls');
+    // a ready-made plant with its own switchboard: no calls on UCP-1 yet, and its feeders lock a machine out on a shift
+    if (plant === 'bottling') {
+      const r = await p.evaluate(() => { const S = PLCF.SITE, m = PLCF.game.MACHINES[0], n = S.feederOf(m).n, on = m.loto.power;
+        S.feederDo(n, 'off', 'Test'); S.feederDo(n, 'lock', 'Test'); const off = m.loto.power, lock = m.loto.lock;
+        S.feederDo(n, 'unlock', 'Test'); S.feederDo(n, 'on', 'Test');
+        return { on, off, lock: !!lock, back: m.loto.power, ucp: PLCF.shift.pool.concat(PLCF.shift.calls.map(c => c.f && c.f.id)).filter(x => /^bu1/.test(x || '')).length }; });
+      if (!r.on || r.off || !r.lock || !r.back || r.ucp) notes.push(JSON.stringify(r));
+    }
+    const ok = !notes.length && errs.length === e0;
     if (!ok) fails++;
-    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  shift      ${calls} breakdown calls planned${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
+    console.log(`${ok ? 'ok  ' : 'FAIL'}  browser  shift      ${plant}: ${calls} breakdown calls planned${notes.length ? '  NOTES: ' + notes.join(' | ') : ''}${errs.length > e0 ? '  ERRORS: ' + errs.slice(e0).join(' | ') : ''}`);
   }
   // (step 6 Part 7d) your skills: the menu's screen, what it shows before and after a fix, and the pause menu's button
   if (part('skills')) {

@@ -19,13 +19,13 @@
   // (step 6 Part 4f) UCP-1, the utilities panel, is not on the line: Start line / Stop line don't press anything on it.
   // (Part 6c) Once it is on your network the central HMI shows it in its own tile after the line, over the line network
   const onLine = m => m.kind !== 'utility';
-  const utilOn = m => m.kind === 'utility' && !!m.net; // UCP-1 on your network: the central HMI reaches it
+  const utilOn = m => m.kind === 'utility' && !!(m.net || (m.util && m.util.site)); // UCP-1 on your network (or in a ready-made plant): the central HMI reaches it
   function state(m) {
     const s = m.sim, plc = m.plc;
     if (!m.loto.power) return { k: 'off', t: m.loto.lock ? 'Locked out' : 'Power off' };
     if (plc.mode === 'FAULT') return { k: 'fault', t: 'PLC faulted' };
     if (plc.mode !== 'RUN') return { k: 'prog', t: 'PLC in PROG' };
-    if (!onLine(m)) { const n = (s.active || []).length; return n ? { k: 'fault', t: n > 1 ? n + ' alarms' : 'Alarm' } : plc.out().some(Boolean) ? { k: 'run', t: 'Running' } : { k: 'idle', t: 'Standing by' }; }
+    if (!onLine(m)) { const n = (s.active || []).length; return n ? { k: 'fault', t: n > 1 ? n + ' alarms' : 'Alarm' } : m.util && m.util.site ? { k: 'run', t: 'Watching' } : plc.out().some(Boolean) ? { k: 'run', t: 'Running' } : { k: 'idle', t: 'Standing by' }; }
     const call = P.shift && P.shift.calls && P.shift.calls.find(c => c.state === 'open' && c.f.cell === m.id);
     const red = s.lights && s.lights.length > 1 && s.lights[s.lights.length - 1];
     if (call) return { k: 'fault', t: 'Breakdown' };
@@ -75,7 +75,7 @@
         <div class="hm-body"><div id="hm-live"></div>
         <div class="hm-soft"><button class="hm-reset" data-soft="reset">RESET</button>
           <span class="sp"></span><button id="hm-ackm">Acknowledge</button><button id="hm-term">Terminal</button><button id="hm-panel">Control panel</button><button id="hm-prints">Prints</button></div>
-        <p class="hm-note">UCP-1 has no START or STOP: the filler's run signal (CR-F1) starts the utilities. RESET clears a latched trip (failed to start, dry run, valve fault) once its cause is gone. A pump's Hand-Off-Auto switch is at its starter.</p></div>`;
+        <p class="hm-note">${m.util && m.util.site ? "UCP-1 has no START or STOP: it is always watching, and the compressors run themselves on their own pressure settings. RESET clears the low-air alarm once the air is back." : `UCP-1 has no START or STOP: the filler's run signal (CR-F1) starts the utilities. RESET clears a latched trip (failed to start, dry run, valve fault) once its cause is gone. A pump's Hand-Off-Auto switch is at its starter.`}</p></div>`;
     } else {
       const m = view;
       el.innerHTML = `<div class="hm-bar"><b>HMI</b><span>${esc(m.name)}</span><span class="sp"></span>${fromCentral ? '<button id="hm-back">← Plant overview</button>' : ''}<button id="hm-close" class="primary">Close</button></div>

@@ -43,11 +43,14 @@
   function close() { view = null; panel.hidden = true; panel.innerHTML = ''; }
 
   function lotoLine(m, pt) {
-    const L = lotoOf(m, pt), air = !pt && hasAirLoto(m);
+    const L = lotoOf(m, pt), air = !pt && hasAirLoto(m), F0 = L.fd, D = L.own || L;
+    if (F0 && !F0.on && !D.lock) return F0.lock ? `<span class="lk ok">Locked out at MSB-1 F${F0.n} by ${esc(F0.who)}${air ? (L.dumped ? ', air dumped' : ', <b>air NOT dumped</b>') : ''}${L.tried ? ', try-out done' : ''}</span>` : `<span class="lk warn">Its feeder F${F0.n} at MSB-1 is off, but no lock on it</span>`;
     return L.lock ? `<span class="lk ok">Locked out by ${esc(L.who)}${air ? (L.dumped ? ', air dumped' : ', <b>air NOT dumped</b>') : ''}${L.tried ? ', try-out done' : ''}</span>`
       : L.power ? '<span class="lk bad">Live: not locked out</span>' : '<span class="lk warn">Power off, but no lock on it</span>';
   }
 
+  // A ready-made plant: the feeder at MSB-1 that brings this disconnect its 480 V, the other place to lock it out
+  const feederLine = L => (L.fd ? `<p class="help">Fed from MSB-1 F${L.fd.n} (${L.fd.amps} A), ${L.fd.on ? 'ON' : L.fd.lock ? `OFF and locked by ${esc(L.fd.who)}` : 'OFF, no lock on it'}. You can lock it out there too: the switchboard is on the back wall.</p>` : '');
   let lastActs = '', lastInfo = '';
   function render() {
     if (!view) return;
@@ -60,42 +63,42 @@
     const m = view.m;
     if (view.kind === 'loto' && view.pt) {
       // (Part 7b) a pump's or a compressor's own disconnect: the try-out is its own switch
-      const pt = view.pt, L = lotoOf(m, pt), pump = isPump(m, pt), x = pump ? null : m.line && m.line.air && m.line.air.read(pt);
+      const pt = view.pt, L = lotoOf(m, pt), D = L.own || L, pump = isPump(m, pt), x = pump ? null : m.line && m.line.air && m.line.air.read(pt);
       const rt = pump && m.sim.pipe ? m.sim.pipe() : null, runs = pump ? !!(rt && rt.motor[pt]) : !!(x && ['load', 'unload', 'run'].includes(x.state));
       const step = (done, txt) => `<li class="${done ? 'y' : ''}">${done ? '✓' : '○'} ${txt}</li>`;
       return { info: `<div class="ih2"><b>${esc(ptName(m, pt))}</b><button class="x" data-x aria-label="Close">✕</button></div>
         <p>${lotoLine(m, pt)}</p>
         <ol class="loto">
           ${step(!runs || !L.power, pump ? `Stop it: its Hand-Off-Auto switch to OFF (UCP-1 trips it if the filler asks for it).` : 'Stop it: its switch to OFF.')}
-          ${step(!L.power, 'Turn the disconnect OFF.')}
+          ${step(!D.power, 'Turn the disconnect OFF.')}
           ${step(L.lock, 'Put your own lock and tag on the handle.')}
           ${step(L.tried, pump ? 'Try-out: turn its switch to HAND and check it doesn\'t start.' : 'Try-out: switch it to AUTO and check it doesn\'t start.')}
         </ol>`, acts: `
         <div class="acts2">
-          ${L.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
-            : L.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
+          ${D.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
+            : D.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
             : `<button class="primary" data-loto="lock">Put my lock and tag on</button><button data-loto="on">Turn back ON</button>`}
         </div>
-        <p class="help">${pump ? `The pump's 480 V comes from MSB-1 through this starter: UCP-1's own disconnect only takes away its control power, so it is no lockout for the pump.` : 'Its 480 V comes from MSB-1 to this disconnect.'} Only the person who put a lock on takes it off.</p>` };
+        <p class="help">${pump ? `The pump's 480 V comes from MSB-1 through this starter: UCP-1's own disconnect only takes away its control power, so it is no lockout for the pump.` : 'Its 480 V comes from MSB-1 to this disconnect.'} Only the person who put a lock on takes it off.</p>${feederLine(L)}` };
     }
     if (view.kind === 'loto') {
-      const L = m.loto, air = hasAirLoto(m);
+      const L = m.loto, D = L.own || L, air = hasAirLoto(m);
       const step = (done, txt) => `<li class="${done ? 'y' : ''}">${done ? '✓' : '○'} ${txt}</li>`;
       return { info: `<div class="ih2"><b>${esc(m.short)} main disconnect</b><button class="x" data-x aria-label="Close">✕</button></div>
         <p>${lotoLine(m)}</p>
         <ol class="loto">
           ${step(!m.plc.out().slice(0, 9).some(Boolean) || !L.power, 'Stop the machine (STOP button).')}
-          ${step(!L.power, 'Turn the main disconnect OFF.')}
+          ${step(!D.power, 'Turn the main disconnect OFF.')}
           ${air ? step(L.dumped, 'Open the air dump valve next to it, to vent the air.') : ''}
           ${step(L.lock, 'Put your own lock and tag on the handle.')}
           ${step(L.tried, 'Try-out: press START and check nothing moves.')}
         </ol>`, acts: `
         <div class="acts2">
-          ${L.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
-            : L.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
+          ${D.lock ? `<button class="primary" data-loto="unlock">Remove my lock and tag</button>`
+            : D.power ? `<button class="primary" data-loto="off">Turn OFF</button>`
             : `<button class="primary" data-loto="lock">Put my lock and tag on</button><button data-loto="on">Turn back ON</button>`}
         </div>
-        <p class="help">Only the person who put a lock on takes it off. When the work is done: remove your lock, close the air dump valve, turn the power on, then restart with START.</p>` };
+        <p class="help">Only the person who put a lock on takes it off. When the work is done: remove your lock, close the air dump valve, turn the power on, then restart with START.</p>${feederLine(L)}` };
     }
     const part = F.PARTS[m.id][view.part], s = m.sim;
     const sh = SH.active;
@@ -115,13 +118,13 @@
       // (Part 7b) a pump's or a compressor's own disconnect
       const pt = view.pt, nm = ptName(m, pt), k = b.dataset.loto;
       if (k === 'off') { L.power = false; toast(`${nm} OFF.`); }
-      if (k === 'on') { L.power = true; L.tried = false; toast(`${nm} ON. ${isPump(m, pt) ? `If UCP-1 tripped ${pt} while it was off, RESET on UCP-1's HMI.` : `If its controller shut it down, its switch goes OFF and back to AUTO.`}`); }
+      if (k === 'on') { L.power = true; L.tried = false; toast(`${nm} ON. ${L.fd && !L.fd.on ? `Its feeder F${L.fd.n} at MSB-1 is still OFF. ` : ''}${isPump(m, pt) ? `If UCP-1 tripped ${pt} while it was off, RESET on UCP-1's HMI.` : `If its controller shut it down, its switch goes OFF and back to AUTO.`}`); }
       if (k === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${nm}: your lock and a tag saying "${prof.name}, do not operate" are on it.`, 'ok'); }
       if (k === 'unlock') { L.lock = false; L.tried = false; toast(`${nm}: your lock is off. The disconnect is still OFF.`); }
       render(); return;
     }
     if (b.dataset.loto === 'off') { L.power = false; toast(m.short + ': main disconnect OFF.'); }
-    if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. ' + (P.safety && P.safety.has(m) ? (P.safety.layout(m).glx ? 'The safety controller has just started: test the E-stop, press the blue RESET, then START.' : 'Press the blue RESET, then START.') : 'Press START to run.')); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
+    if (b.dataset.loto === 'on') { L.power = true; L.tried = false; toast(m.short + ': main disconnect ON. ' + (L.fd && !L.fd.on ? `Its feeder F${L.fd.n} at MSB-1 is still OFF: no power yet.` : m.kind === 'utility' ? 'Its controller starts by itself.' : P.safety && P.safety.has(m) ? (P.safety.layout(m).glx ? 'The safety controller has just started: test the E-stop, press the blue RESET, then START.' : 'Press the blue RESET, then START.') : 'Press START to run.')); if (SH.active && L.dumped) note(m, 'air', 'You turned the power on with the air still dumped.'); }
     if (b.dataset.loto === 'lock') { L.lock = true; L.who = prof.name; L.tried = false; toast(`${m.short}: your lock and a tag saying "${prof.name}, do not operate" are on the disconnect.`, 'ok'); }
     if (b.dataset.loto === 'unlock') { L.lock = false; L.tried = false; toast(m.short + ': your lock is off. The disconnect is still OFF.'); }
     if (b.dataset.fix) doFix(m, view.part, b.dataset.fix);

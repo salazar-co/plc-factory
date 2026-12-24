@@ -12,6 +12,7 @@
   'use strict';
   const P = root.PLCF || {};
   const FAC = () => P.FACTORY, PIPE = () => P.PIPE;
+  const HALL = () => (P.SITE ? P.SITE.hall() : P.FACTORY.HALL); // your factory's hall, or a ready-made plant's (site.js)
 
   // ---------- Units and the numbers that matter ----------
   // Pressures in bar gauge (bar absolute where it says so), air flows in litres a second of free air (FAD, at 1 atm)
@@ -223,11 +224,11 @@
   // Where things stand in the compressor room (factoryhall.js pours the pads and runs the capped stub): each pad's centre
   // and size, and the stub that carries the air from the dryer out to the header outlet
   function padsAt() {
-    const C = FAC().HALL.comp;
+    const C = HALL().comp;
     return { 'C-1': { x: C.x0 + 1.4, z: C.z0 + 1.0, w: 1.6, d: 1.1 }, 'C-2': { x: C.x0 + 3.4, z: C.z0 + 1.0, w: 1.6, d: 1.1 },
       'R-1': { x: C.x1 - 1.3, z: C.z0 + 1.0, w: 1.3, d: 1.3, round: true }, 'D-1': { x: C.x1 - 1.1, z: C.z0 + 3.2, w: 1.0, d: 0.8 } };
   }
-  function stub() { const C = FAC().HALL.comp; return { y: C.h - 0.45, z: C.z1 - 0.6, x0: C.x0 - 1.4, x1: C.x1 - 0.8, vx: C.x0 + 0.9, flange: 1.3 }; }
+  function stub() { const C = HALL().comp; return { y: C.h - 0.45, z: C.z1 - 0.6, x0: C.x0 - 1.4, x1: C.x1 - 0.8, vx: C.x0 + 0.9, flange: 1.3 }; }
   const comps = sys => ['C-1', 'C-2'].filter(id => sys.pads[id]).map(id => Object.assign({ id }, sys.pads[id], { d: COMPS[sys.pads[id].model] }));
   const capacity = sys => comps(sys).reduce((s, c) => s + c.d.fad, 0);
 
@@ -252,7 +253,7 @@
 
   // ---------- Geometry: every run's path (up to 3.4 m, along, and down at its far end) ----------
   function geom(sys, ctx) {
-    const PI = PIPE(), F = FAC(), runs = {}, order = [], byId = {}, ports = {};
+    const PI = PIPE(), runs = {}, order = [], byId = {}, ports = {};
     sys.runs.forEach(r => { byId[r.id] = r; });
     if (ctx) { ports.room = [ctx.outlet.x, ctx.outlet.y, ctx.outlet.z]; for (const u of ctx.users) ports[u.id] = [u.x, u.y, u.z]; }
     const visit = (r, depth) => { if (!r || order.includes(r) || depth > 30) return; for (const k of ['a', 'b']) if (r[k] && r[k].run) visit(byId[r[k].run], depth + 1); order.push(r); };
@@ -262,7 +263,7 @@
       if (end.run) { const h = runs[end.run]; if (!h || !h.pts.length) return null; return PI.pointAt(h.pts, clamp(end.s, h.lo, h.hi)).p; }
       return ports[end.to] || null;
     };
-    const H = F.HALL;
+    const H = HALL();
     const wall = pts => { for (let i = 1; i < pts.length; i++) { const rr = segRect(pts[i - 1], pts[i], 0.05); if (rr[0] < H.x0 || rr[1] > H.x1 || rr[2] < H.z0 || rr[3] > H.z1) return 'the hall wall'; } return null; };
     for (const r of order) {
       const A = endPos(r.a), B = endPos(r.b);

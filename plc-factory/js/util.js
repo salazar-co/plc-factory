@@ -70,6 +70,15 @@
     const c = ctxOf(f), v = c ? planFrom(c) : null;
     memo = { k, v }; return v;
   }
+  // a compressor's two contacts, the HMI's RESET and the air header's transmitter, the same in every UCP-1
+  function compIns(id, addIn) {
+    const t = tagOf(id);
+    return { id, tag: t,
+      run: addIn(t + '_RUN', `${id} running: its controller's run relay`, { kind: 'rly', pre: 'CR', fixed: id + ' RUN', ext: `${id} controller`, wires: 2, what: `Run relay contact in ${id}'s controller`, op: `${id} running` }, { k: 'crun', id }),
+      ok: addIn(t + '_FLT', `${id} healthy: its controller's alarm relay, NC (opens on a fault)`, { kind: 'rly', pre: 'CR', fixed: id + ' ALM', ext: `${id} controller`, wires: 2, nc: true, rest: true, what: `Alarm relay contact in ${id}'s controller, closed while it is healthy`, op: `${id} faulted (the contact opens)` }, { k: 'cok', id }) };
+  }
+  const resetIn = () => ({ addr: 'I:0/' + RESET_PT, tag: 'UTIL_RESET', desc: 'Reset from the HMI: clears the trips', cls: { kind: 'hmi', pre: 'HMI', wires: 0 }, src: { k: 'reset' } });
+  const airPT = p => ({ tag: tagOf(p.id), desc: `Air header pressure transmitter ${p.id}, bar`, dev: p.id, what: 'Pressure transmitter, 2-wire 4-20 mA loop', range: RANGE.apt, src: { k: 'ap', id: p.id } });
   function planFrom(c) {
     const PI = PIPE(), sys = c.pipe.sys, g = PI.geom(sys, c.pipe.ctx), net = PI.network(sys, g, c.pipe.ctx);
     const ins = [], outs = [], ai = [], left = [];
@@ -155,10 +164,7 @@
     if (c.air) for (const id of ['C-1', 'C-2']) {
       if (!c.air.sys.pads[id]) continue;
       if (!fits(2, 0)) { left.push(id); continue; }
-      const t = tagOf(id);
-      comps.push({ id, tag: t,
-        run: addIn(t + '_RUN', `${id} running: its controller's run relay`, { kind: 'rly', pre: 'CR', fixed: id + ' RUN', ext: `${id} controller`, wires: 2, what: `Run relay contact in ${id}'s controller`, op: `${id} running` }, { k: 'crun', id }),
-        ok: addIn(t + '_FLT', `${id} healthy: its controller's alarm relay, NC (opens on a fault)`, { kind: 'rly', pre: 'CR', fixed: id + ' ALM', ext: `${id} controller`, wires: 2, nc: true, rest: true, what: `Alarm relay contact in ${id}'s controller, closed while it is healthy`, op: `${id} faulted (the contact opens)` }, { k: 'cok', id }) });
+      comps.push(compIns(id, addIn));
     }
     let cp = null;
     if (c.sump) {
@@ -167,7 +173,7 @@
         run: addIn('CP301_RUN', 'CP-301: a sump pump running', { kind: 'rly', pre: 'CR', fixed: 'CP-301 RUN', ext: 'CP-301 pump panel', wires: 2, what: 'Pump-running contact in CP-301 (either pump)', op: 'A sump pump running' }, { k: 'cprun' }) };
       else left.push('CP-301');
     }
-    ins.push({ addr: 'I:0/' + RESET_PT, tag: 'UTIL_RESET', desc: 'Reset from the HMI: clears the trips', cls: { kind: 'hmi', pre: 'HMI', wires: 0 }, src: { k: 'reset' } });
+    ins.push(resetIn());
 
     // analog: the tank's level transmitter, the product transmitters along the runs, then the air header's
     const addAI = (tag, desc, dev, what, range, src) => { if (ai.length >= N_AI) { left.push(dev); return null; } const x = { addr: 'I:1.' + ai.length, tag, desc, dev, what, range, src }; ai.push(x); return x.addr; };
@@ -180,7 +186,7 @@
       else if (p.kind === 'tt') addAI(t, `Temperature transmitter ${p.id} (RTD) on ${at}, °C`, p.id, 'Temperature transmitter (RTD head), 2-wire 4-20 mA loop', RANGE.tt, { k: 't', id: p.id });
       else if (p.kind === 'mag' || p.kind === 'coriolis') { const a = addAI(t, `Flow meter ${p.id} on ${at}, L/s`, p.id, (p.kind === 'mag' ? 'Magnetic' : 'Coriolis') + ' flow meter, passive 4-20 mA output', RANGE.ft, { k: 'q', id: p.id }); if (a) fts[p.id] = a; }
     }
-    if (c.air) for (const r of c.air.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt') addAI(tagOf(p.id), `Air header pressure transmitter ${p.id}, bar`, p.id, 'Pressure transmitter, 2-wire 4-20 mA loop', RANGE.apt, { k: 'ap', id: p.id });
+    if (c.air) for (const r of c.air.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt') { const x = airPT(p); addAI(x.tag, x.desc, x.dev, x.what, x.range, x.src); }
     // (Part 5b) the heat exchanger's ice-water valve: a positioner on a 4-20 mA output (a 5069-OF4 in slot 4), and the
     // loop TIC on the drink's temperature transmitter (the first one there is)
     const ao = []; let tic = null;
@@ -222,6 +228,67 @@
     return pl;
   }
 
+  // ---------- A ready-made plant's UCP-1 (site.js): the compressed air only ----------
+  // Its compressors' run and alarm contacts, the header's pressure transmitter, and an amber beacon over the compressor
+  // room's door. c: { sys } the installed air system. The same shape as planFrom(), with no filler, pumps or valves.
+  const LOW_MS = 3000;
+  function planAir(c) {
+    const ins = [], outs = [], ai = [], comps = [];
+    const addIn = (tag, desc, cls, src) => { const x = { addr: 'I:0/' + ins.length, tag, desc, cls, src }; ins.push(x); return x.addr; };
+    for (const id of ['C-1', 'C-2']) if (c.sys.pads[id]) comps.push(compIns(id, addIn));
+    ins.push(resetIn());
+    outs.push({ addr: 'O:0/0', tag: 'AIR_BEACON', desc: 'Amber beacon over the compressor room door: ON for low air or a compressor fault', cls: { kind: 'lt', pre: 'LT', fixed: 'BCN-1', color: 'A', what: 'Amber beacon BCN-1 over the compressor room door (24 V DC)' }, src: { k: 'beacon' } });
+    for (const r of c.sys.runs || []) for (const p of r.parts || []) if (p.kind === 'pt' && ai.length < N_AI) ai.push(Object.assign({ addr: 'I:1.' + ai.length }, airPT(p)));
+    const low = { bit: 'B3:0/0', tmr: 'T4:0', pt: ai[0].addr, dev: ai[0].dev };
+    const pl = { site: true, ins, outs, ai, ao: [], tic: null, left: [], pumps: [], xvs: [], svs: [], tanks: [], sws: [], comps, cp: null, bits: {}, tmrs: {}, reset: 'I:0/' + RESET_PT, filler: null, low, beacon: outs[0].addr,
+      extra: { [low.bit]: { tag: 'AIR_LOW', desc: `Low air alarm: ${low.dev} under ${AL.air.toFixed(1)} bar for 3 s (latched until RESET)` }, [low.tmr]: { tag: 'AIR_LOW_TMR', desc: `Times ${low.dev} under ${AL.air.toFixed(1)} bar, 3 s` } } };
+    pl.key = 'site|' + JSON.stringify([ins, outs, ai].map(a => a.map(x => x.tag + x.addr)));
+    return pl;
+  }
+  // the integrator's program for it
+  function airRungs(pl, k) {
+    const { c, cmp, ote, ton, otl, otu } = k, L = pl.low, rows = [[c('XIC', L.bit)]].concat(pl.comps.map(x => [c('XIO', x.ok)]));
+    return [ton(`Low air: ${L.dev} under ${AL.air.toFixed(1)} bar. 3 s, so one big puff doesn't set it off`, [[cmp('LES', L.pt, AL.air)]], L.tmr, LOW_MS),
+      otl('Low air for 3 s: latch the alarm', [[c('XIC', L.tmr + '/DN')]], L.bit),
+      otu('RESET on the HMI clears it (it comes back if the air is still low)', [[c('XIC', pl.reset)]], L.bit),
+      ote(`The amber beacon: low air, or a compressor's alarm contact open (${list(pl.comps.map(x => x.tag + '_FLT'))}: closed is healthy)`, rows, pl.beacon, rows.slice(1).flatMap((_, i) => [[i, 0], [i, 1]]))];
+  }
+  function airTest(pl) {
+    const B = pt(pl.beacon), C = pl.comps[0], two = pl.comps[1] || null;
+    const watch = (sim, t, O, log) => { log.on = log.on || []; const v = !!O[B]; if (log.last !== v) log.on.push([t, v]); log.last = v; };
+    const at = (log, t) => { let v = false; for (const [x, s] of log.on || []) if (x <= t + 1e-9) v = s; return v; };
+    const first = (log, a) => (log.on || []).find(([x, s]) => s && x >= a);
+    const A = (t, v) => ({ t, prop: { airP: v } }), R = t => [{ t, set: { 10: true } }, { t: t + 0.4, set: { 10: false } }];
+    const checks = (sim, log) => {
+      const f = first(log, 6), dt = f ? f[0] - 6 : null, out = [];
+      out.push([!at(log, 1.5), 'Good air, healthy compressors: the beacon is off', 'The beacon is on with good air and healthy compressors']);
+      out.push([!at(log, 3.2) && !at(log, 5), 'A dip of 1.5 s didn\'t set it off', 'A dip of 1.5 s set the beacon off: big valves do that all day. Wait 3 s first']);
+      out.push([dt !== null && dt >= 2.9 && dt <= 3.4, `Air down to 5.2 bar: the beacon came on ${dt !== null ? dt.toFixed(1) : '3'} s later`, dt === null ? 'The air fell to 5.2 bar and the beacon never came on' : `The beacon came on ${dt.toFixed(1)} s after the air fell, not 3 s`]);
+      out.push([at(log, 12), 'The air came back, and the alarm stayed on until someone looked', 'The air came back and the beacon went off by itself: nobody would know it happened']);
+      out.push([!at(log, 13.5), 'RESET on the HMI turned it off', 'RESET didn\'t turn the beacon off']);
+      out.push([at(log, 15), `${C.id} faulted: the beacon came on at once`, `${C.id}'s alarm contact opened and the beacon stayed off`]);
+      out.push([!at(log, 17), `${C.id} healthy again: the beacon went off`, `${C.id} is healthy again and the beacon is still on`]);
+      if (two) out.push([at(log, 19), `${two.id} faulted: the beacon came on`, `${two.id}'s alarm contact opened and the beacon stayed off`]);
+      return out;
+    };
+    const script = [A(2, 5.2), A(3.5, 7), A(6, 5.2), A(11, 7)].concat(R(12.5), [{ t: 14.5, prop: { cflt: C.id } }, { t: 16, prop: { cflt: null } }], two ? [{ t: 18, prop: { cflt: two.id } }] : []);
+    return { kind: 'run', runs: [{ name: 'The integrator\'s bench run', seconds: 20, script, watch, checks, at: [1.5, 5, 9.5, 12, 13.5, 15, 17].concat(two ? [19] : []) }] };
+  }
+  function airWO(pl, good) {
+    const L = pl.low, cs = list(pl.comps.map(x => x.id));
+    return {
+      id: 'WO-U1', num: 'WO-7901', from: 'The utilities integrator', title: 'UCP-1: the compressed air watch',
+      brief: `UCP-1 watches the plant's compressed air: ${cs} in the compressor room and the header's pressure at ${L.dev}. The compressors run themselves on their own pressure settings. UCP-1 tells people when something is wrong: an amber beacon over the compressor room door, and the alarms on its own HMI. Download and test runs its program on the integrator's bench: a short dip, low air, and a fault on each compressor. The program works as it is: read it, change it, and see what the test says.`,
+      req: [`The beacon comes on when ${L.dev} reads under ${AL.air.toFixed(1)} bar for 3 s, and not for a short dip`, 'The low-air alarm latches: it stays on until RESET on the HMI', 'A compressor fault turns the beacon on at once'],
+      learn: ['Every machine\'s regulator is set at 5.5 bar and needs about 0.3 bar more coming in. So 5.8 bar at the header is the last moment to act, not the first moment the line stops.',
+        'The alarm contacts are normally closed and open on a fault. A broken wire or a dead compressor controller then looks like a fault, not like everything being fine.',
+        'A delay on an alarm (the timer) keeps short dips from crying wolf. People stop looking at a beacon that comes on every hour.',
+        'A latched alarm tells you it happened, even after it went away. Then RESET says that someone has seen it.'],
+      hints: ['The timer\'s done bit latches AIR_LOW with an OTL. RESET unlatches it with an OTU.', 'The beacon\'s rung has a branch for each reason: AIR_LOW, and each compressor\'s alarm contact as an "is it off?" contact.'],
+      answer: good, starter: good, test: airTest(pl)
+    };
+  }
+
   // ---------- The I/O list as a machine's io map (wiring.js devices() reads cls, panel.js reads dev/what) ----------
   function ioOf(pl) {
     const io = {};
@@ -229,6 +296,7 @@
     for (const x of pl.ins.concat(pl.outs)) io[x.addr] = { tag: x.tag, desc: x.desc, cls: x.cls };
     for (const x of pl.ai) io[x.addr] = { tag: x.tag, desc: x.desc, dev: x.dev, what: x.what, zero: 'Loop test at 4 mA', zeroText: 'its 4 mA zero', range: x.range };
     for (const x of pl.ao || []) io[x.addr] = { tag: x.tag, desc: x.desc, dev: x.dev, what: x.what, ao: true };
+    Object.assign(io, pl.extra || {});
     const B = pl.bits, T = pl.tmrs;
     if (B.open) io[B.open] = { tag: 'VALVES_OPEN', desc: 'Every air-operated valve reports open (its switch top)' };
     if (B.vflt) io[B.vflt] = { tag: 'VALVE_FLT', desc: 'Valve fault: a valve was not where it was sent for 5 s (latched until RESET)' };
@@ -256,6 +324,7 @@
       const ch = pt(x.addr), r = x.range;
       R.push(rung(`Scale ${x.tag}_RAW (4-20 mA) into ${x.tag}, ${r[0]}-${r[1]} ${r[2]}`, [[]], { op: 'CPT', addr: x.addr, expr: L.scaleExpr(ch, r[0], r[1]) }));
     }
+    if (pl.site) return { version: 1, rungs: R.concat(airRungs(pl, { c, cmp, ote, ton, otl, otu })) };
     // the valves: open while the filler runs, shut on a valve fault
     for (const v of pl.xvs.concat(pl.svs)) R.push(ote(`Open ${v.id} while the filler runs${B.vflt ? ' (a valve fault shuts it)' : ''}`, [[c('XIC', FR)].concat(B.vflt ? [c('XIO', B.vflt)] : [])], v.sol));
     if (pl.xvs.length) {
@@ -669,7 +738,13 @@
     setAO(a) { this.ao = a ? a.slice(0, 4) : [0, 0, 0, 0]; }
     step(dt) {
       this.t += dt;
-      const rt = this.pipe(); if (!rt) return;
+      const rt = this.pipe();
+      if (!rt) { // no product piping (a ready-made plant's UCP-1): the compressors' disconnects and the alarms
+        const LP = this.m && this.m.lotoPts, A = this.line && this.line.air;
+        if (LP && A && A.lockout) for (const c of A.pl.cs) A.lockout(c.id, !!(LP[c.id] && LP[c.id].power === false));
+        this.acc += dt; if (this.acc >= 0.1) { this.alarms(this.acc); this.acc = 0; }
+        return;
+      }
       // (Part 5b) TV-1xx's positioner follows the output card's 4-20 mA at the actuator's speed; no signal (a broken
       // wire, the card off) and the spring shuts it (air to open)
       const tc = this.pl.tic;
@@ -753,6 +828,7 @@
       if (t.lsh && !I(t.lsh)) out.push({ id: t.id + ':lsh', text: `${t.id} high level: LSH-${t.n} is open.` });
     }
     for (const c of pl.comps) if (!I(c.ok)) out.push({ id: c.id + ':flt', text: `${c.id} fault: its controller's alarm contact opened. Go and look at its display in the compressor room.` });
+    if (pl.low && B(pl.low.bit) && A(pl.low.pt) >= AL.air) out.push({ id: 'airlow', text: `Low air: it was under ${AL.air.toFixed(1)} bar, and it is back. Find out why (a compressor off or tripped, a big leak), then RESET on UCP-1's HMI turns the beacon off.` });
     if (pl.cp && !I(pl.cp.ok)) out.push({ id: 'cp301', text: 'CP-301 alarm: the sump\'s high-level alarm contact opened. Go and look at the pit.' });
     for (const x of pl.ai) {
       const ma = R(x.addr), v = A(x.addr), u = x.range[2];
@@ -808,12 +884,14 @@
       answer: good, starter: ticStarter(pl, good), test: { kind: 'loop' }
     };
   }
-  function machine(pl, line) {
+  // o (a ready-made plant's, site.js): its id and the back wall's z
+  function machine(pl, line, o) {
+    o = o || {};
     useRanges(pl);
     const io = ioOf(pl), good = program(pl), sim = new Cell(pl, line);
     const Sim = function () { return new Bench(pl); };
-    const wos = [wo(pl, good)].concat(pl.tic ? [ticWO(pl, good)] : []);
-    const m = { id: ID, kind: 'utility', st: TYPE, name: NAME, short: SHORT, origin: [SPOT.cx, SPOT.z0], rot: 0, io, wos, init: [], good, loads: [], sim, Sim, line, air: false, util: pl, ukey: pl.key };
+    const wos = pl.site ? [airWO(pl, good)] : [wo(pl, good)].concat(pl.tic ? [ticWO(pl, good)] : []);
+    const m = { id: o.id || ID, kind: 'utility', st: TYPE, name: NAME, short: SHORT, origin: [SPOT.cx, o.z === undefined ? SPOT.z0 : o.z], rot: 0, io, wos, init: [], good, loads: [], sim, Sim, line, air: false, util: pl, ukey: pl.key };
     sim.m = m;
     return m;
   }
@@ -869,7 +947,8 @@
   function readout(m) {
     const pl = m.util, s = m.sim, rows = [], plc = m.plc;
     if (!pl) return rows;
-    rows.push(['Filler', s.W.filler() ? 'Running: UCP-1 runs the utilities' : 'Stopped']);
+    if (pl.site) for (const c of pl.comps) { const x = s.W.comp(c.id), md = m.line.air.read(c.id).mode; rows.push([c.id, !x.ok ? 'Fault or no power' : md === 'off' ? 'Switched OFF' : x.run ? 'Running' : 'Standing by', !x.ok ? 'bad' : md === 'off' ? 'warm' : '']); }
+    else rows.push(['Filler', s.W.filler() ? 'Running: UCP-1 runs the utilities' : 'Stopped']);
     for (const p of pl.pumps) {
       const run = s.W.run(p.id), hoa = s.W.hoa(p.id), tr = plc && ((p.fts && plc.read(p.fts.bit)) ? 'failed to start' : (p.dryT && plc.read(p.dryT.bit)) ? 'dry run' : '');
       rows.push([p.id, tr ? `Tripped: ${tr}` : `${run ? 'Running' : 'Stopped'} (${hoa === 'auto' ? 'Auto' : hoa === 'hand' ? 'Hand' : 'Off'})`, tr ? 'bad' : hoa !== 'auto' ? 'warm' : '']);
@@ -887,7 +966,7 @@
     const pl = m.util, s = m.sim, plc = m.plc, G = [];
     if (!pl || !plc) return G;
     const I = a => !!plc.I[pt(a)], B = b => !!plc.read(b);
-    const pr = [['Filler', I(pl.filler) ? 'Running' : 'Stopped', I(pl.filler) ? 'ok' : '']];
+    const pr = pl.site ? [] : [['Filler', I(pl.filler) ? 'Running' : 'Stopped', I(pl.filler) ? 'ok' : '']];
     for (const p of pl.pumps) {
       if (p.aodd) { pr.push([p.id, plc.out()[pt(p.air)] ? 'Air on' : 'Air off', plc.out()[pt(p.air)] ? 'ok' : '']); continue; }
       const tr = p.fts && B(p.fts.bit) ? 'Failed to start' : p.dryT && B(p.dryT.bit) ? 'Dry run trip' : '';
@@ -897,12 +976,13 @@
     for (const v of pl.svs) pr.push([v.id, plc.out()[pt(v.sol)] ? 'Coil on' : 'Coil off', plc.out()[pt(v.sol)] ? 'ok' : '']);
     for (const t of pl.tanks) { if (t.lsl) pr.push([`LSL-${t.n}`, I(t.lsl) ? 'Covered' : 'LOW', I(t.lsl) ? '' : 'bad']); if (t.lsh) pr.push([`LSH-${t.n}`, I(t.lsh) ? 'Below' : 'HIGH', I(t.lsh) ? '' : 'bad']); }
     for (const w of pl.sws) pr.push([w.id, w.kind === 'ps' ? (I(w.addr) ? 'Pressure' : 'No pressure') : (I(w.addr) ? 'Flow' : 'No flow'), I(w.addr) ? 'ok' : '']);
-    G.push(['Product system', pr]);
+    if (pr.length) G.push(['Product system', pr]);
     if (pl.ai.length) G.push(['Transmitters', pl.ai.map(x => { const ma = plc.IR ? +plc.IR[pt(x.addr)] : 0, bad = ma < AL.lo || ma > AL.hi; return [x.dev, bad ? `Signal fault (${ma.toFixed(1)} mA)` : `${LX().fmt(+plc.AI[pt(x.addr)] || 0, x.addr)} ${x.range[2]}`, bad ? 'bad' : '']; })]);
     const ut = [];
     for (const c of pl.comps) ut.push([c.id, !I(c.ok) ? 'FAULT' : I(c.run) ? 'Running' : 'Standing by', !I(c.ok) ? 'bad' : I(c.run) ? 'ok' : '']);
     if (pl.cp) ut.push(['CP-301 sump', !I(pl.cp.ok) ? 'HIGH LEVEL ALARM' : I(pl.cp.run) ? 'Pumping' : 'Standing by', !I(pl.cp.ok) ? 'bad' : I(pl.cp.run) ? 'ok' : '']);
-    if (ut.length) G.push(['Air and sump', ut]);
+    if (pl.low) ut.push(['Low-air alarm', B(pl.low.bit) ? 'ON: press RESET' : 'Off', B(pl.low.bit) ? 'bad' : ''], ['Beacon BCN-1', plc.out()[pt(pl.beacon)] ? 'ON' : 'Off', plc.out()[pt(pl.beacon)] ? 'warm' : '']);
+    if (ut.length) G.push([pl.site ? 'Compressed air' : 'Air and sump', ut]);
     return G;
   }
   // The HUD row for UCP-1 (the factory readout)
@@ -1041,7 +1121,7 @@
   }
 
   const UTIL = { ID, TYPE, NAME, SHORT, SPOT, STROKE, AIR_OPEN, TMR, AL, RANGE, N_IN, RESET_PT, LP,
-    ctxOf, plan, planFrom, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO,
+    ctxOf, plan, planFrom, planAir, ioOf, useRanges, program, readIns, readAI, stroke, Bench, test, benchRun, benchMachine, Cell, conditions, TIC, LOOP, loopRun, TIC_WO,
     starterRungs, LCHK, loopCheck, ownCommission, OWN_WO, ownWO, ticStarter, ticWO, startProg, ofNew,
     wo, machine, attach, sync, spotRect, checks, readout, hmiRows, row, bomLines, faults, parts, lotoPt, lockedOut };
   if (root.PLCF) root.PLCF.UTIL = UTIL;

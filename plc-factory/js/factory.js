@@ -76,8 +76,8 @@
 
   // Where you use things: the 3D aim boxes sit at these points (x, y, z in metres, size of the box), and the tests check
   // that you can walk up to each one and reach it
-  function uses() {
-    const H = HALL, m = H.msb, c = H.comp, mx = (m.x0 + m.x1) / 2, sw = (m.x1 - m.x0) / 5, cd = (c.door[0] + c.door[1]) / 2;
+  function uses(hall) {
+    const H = Object.assign({ board: HALL.board }, hall || HALL), m = H.msb, c = H.comp, mx = (m.x0 + m.x1) / 2, sw = (m.x1 - m.x0) / 5, cd = (c.door[0] + c.door[1]) / 2;
     return [
       { action: 'jobboard', at: [H.board.x, 1.38, H.board.z + 0.25], size: 1.3, name: 'Use the job board: what this factory makes' },
       { action: 'msb', at: [mx - sw, 1.3, H.z0 + m.d + 0.3], size: 1.1, name: 'Look at the main switchboard (MSB-1)' },

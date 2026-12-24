@@ -21,6 +21,9 @@
   const PLANT = P.plant ? P.plant.current().id : 'training';
   const PLANT_MOD = ({ packaging: P.PACK, bottling: P.BOTTLE, bakery: P.BAKERY, water: P.WATER, carparts: P.CARPARTS })[PLANT] || null; // the plant's own module: machines, faults, readouts
   if (PLANT_MOD) MACHINES.splice(0, MACHINES.length, ...PLANT_MOD.machines());
+  // a plant with its own switchboard and compressed air (site.js): the air on its line, its feeders, and UCP-1
+  const SITE = PLANT_MOD && P.SITE && P.SITE.cur ? P.SITE : null;
+  if (SITE) SITE.attach(MACHINES);
   // Step 6: your own factory. Part 0 is the empty hall and the job; the line you lay out (Part 1) joins MACHINES once the save is read.
   const FAC = PLANT === 'factory' && P.FACTORY ? P.FACTORY : null;
   if (FAC) MACHINES.splice(0, MACHINES.length);
@@ -115,6 +118,7 @@
     m.plc.modules = id => (P.NET && P.NET.modStatus ? P.NET.modStatus(m, id) : null);
     m.loto = { power: true, lock: false, dumped: false, tried: false, who: '' };
   }
+  if (SITE) SITE.wire(MACHINES); // a machine is dead, or locked out, at its own disconnect or at its feeder on MSB-1
   // Was this program the machine's known-good program before SAFETY_OK (I:0/15) went into the seal-in? Or an old oven
   // program (it drove the gas valves itself on O:0/3) or an old press program (its own SAFE / SAFETY_FLT bits)?
   function oldGood(m, prog) {
@@ -735,7 +739,7 @@
     const s = m.sim;
     if (m.kind === 'utility' && P.UTIL) {
       const rows = P.UTIL.readout(m);
-      if (m.plc && m.plc.mode !== 'RUN') rows.push(['PLC', m.plc.mode === 'FAULT' && m.plc.fault ? `Major fault T03:C${m.plc.fault.code}` : `${m.plc.mode}: the pump runs only in Hand`, 'bad']);
+      if (m.plc && m.plc.mode !== 'RUN') rows.push(['PLC', m.plc.mode === 'FAULT' && m.plc.fault ? `Major fault T03:C${m.plc.fault.code}` : m.util && m.util.site ? `${m.plc.mode}: nobody watches the air` : `${m.plc.mode}: the pump runs only in Hand`, 'bad']);
       return rows;
     }
     if (m.kind === 'conveyor') {
